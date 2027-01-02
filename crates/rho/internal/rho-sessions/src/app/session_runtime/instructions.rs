@@ -32,7 +32,6 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     prompt::{agent_instructions, ModelPromptTemplate, PromptSource, PromptSourceKind},
     session::{tree::NodeId, Session as StoredSession, SessionOrigin},
-    tools::advisor::AdvisorSessionStore,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::prompt_policy::PromptPolicy;
@@ -77,7 +76,6 @@ pub(super) struct Running<'a> {
     pub(super) template: &'a mut Option<ModelPromptTemplate>,
     pub(super) prompt: &'a mut ActivePrompt,
     pub(super) diagnostics: &'a RuntimeDiagnostics,
-    pub(super) advisor: Option<&'a AdvisorSessionStore>,
 }
 
 impl Running<'_> {
@@ -93,7 +91,7 @@ impl Running<'_> {
             template: std::mem::replace(self.template, template),
             prompt: self.prompt.clone(),
         };
-        self.prompt.adopt(prompt, self.diagnostics, self.advisor);
+        self.prompt.adopt(prompt, self.diagnostics);
         previous
     }
 }
@@ -262,7 +260,6 @@ impl SessionRuntime {
             template: &mut self.built.prompt_template,
             prompt: &mut self.built.prompt,
             diagnostics: &self.built.diagnostics,
-            advisor: self.built.tools.advisor(),
         }
     }
 

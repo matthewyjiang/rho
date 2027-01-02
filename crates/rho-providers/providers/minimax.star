@@ -5,7 +5,7 @@ extension(
     description = "Use MiniMax models with an API key",
     providers = [provider(
         id = "minimax",
-        format = "anthropic",
+        format = Format.ANTHROPIC,
         url = "https://api.minimax.io/anthropic/v1",
         catalog = "minimax",
         default_model = "MiniMax-M3",

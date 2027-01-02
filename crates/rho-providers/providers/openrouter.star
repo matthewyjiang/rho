@@ -5,7 +5,7 @@ extension(
     description = "Use OpenRouter models with a browser sign-in or an API key",
     providers = [provider(
         id = "openrouter",
-        format = "chat-completions",
+        format = Format.CHAT_COMPLETIONS,
         url = "https://openrouter.ai/api/v1",
         catalog = "openrouter",
         # "anthropic/claude-sonnet-4" is "claude-sonnet-4" of "anthropic" on models.dev.
@@ -20,6 +20,6 @@ extension(
         ],
         # Every thinking model can be told "none", and a model that models.dev
         # doesn't know gets the level as chosen.
-        effort = {"field": "reasoning.effort", "off_as_none": True, "send_unknown": ["*"]},
+        effort = effort(field = EffortField.REASONING_OBJECT, off_as_none = True, send_unknown = ["*"]),
     )],
 )

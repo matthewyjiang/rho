@@ -261,10 +261,10 @@ fn scoop_update_command_refreshes_buckets_then_updates_rho() {
 // Covers: `install.ps1` finds a release, or says why not, in the Windows
 // PowerShell people run it in, whose web requests and JSON differ from
 // PowerShell 7's, which `scripts/install_tests.sh` tests on Linux.
-// Owner: install.ps1 release lookup
+// Owner: install.ps1
 #[cfg(windows)]
 #[test]
-fn install_ps1_lookup_works_in_windows_powershell() {
+fn install_ps1_works_in_windows_powershell() {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../scripts/install_tests.ps1");
     let output = std::process::Command::new("powershell.exe")

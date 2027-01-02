@@ -1,4 +1,5 @@
-# Tests how install.ps1 finds a release, against a server on this machine. Runs
+# Tests how install.ps1 finds a release, against a server on this machine, and
+# how it puts the program in place. Runs
 # in Windows PowerShell (update_tests.rs) and PowerShell 7 (install_tests.sh).
 $ErrorActionPreference = "Stop"
 
@@ -79,6 +80,32 @@ foreach ($Case in $Cases) {
 $Server.Stop()
 $Version = "latest"
 Assert-Lookup "GitHub can't be reached" "Can't reach GitHub (*). Check this machine's internet connection, proxy or firewall, then try again"
+
+# Covers: a rho that doesn't run never takes the place of one that does, and one
+# that runs takes it even while the old one is running, as the daemon is, and in
+# a folder whose name PowerShell would read as a pattern.
+$Dir = Join-Path ([System.IO.Path]::GetTempPath()) "rho-[install]-test-$([System.Guid]::NewGuid())"
+New-Item -ItemType Directory -Path $Dir | Out-Null
+$Installed = Join-Path $Dir "rho.exe"
+$Broken = Join-Path $Dir "broken"
+Set-Content -LiteralPath $Broken "not a program"
+if ($env:OS -eq "Windows_NT") {
+    $Old, $New, $Wait = "$env:SystemRoot\System32\PING.EXE", "$env:SystemRoot\System32\curl.exe", "-n 60 127.0.0.1"
+} else {
+    $Old, $New, $Wait = (Get-Command sh).Source, (Get-Command curl).Source, '-c "while :; do sleep 1; done"'
+}
+[System.IO.File]::Copy($Old, $Installed)
+$Running = [System.Diagnostics.Process]::Start($Installed, $Wait)
+foreach ($Case in @(@{ Name = "a broken rho"; Source = $Broken; Expected = $Old }, @{ Name = "a new rho"; Source = $New; Expected = $New })) {
+    try { Move-IntoPlace $Case.Source $Installed } catch { Write-Host "$($Case.Name): $($_.Exception.Message)" }
+    if ((Get-FileHash -LiteralPath $Installed).Hash -ne (Get-FileHash $Case.Expected).Hash -or (Get-ChildItem -LiteralPath $Dir -Filter "rho.new-*")) {
+        Write-Host "error: $($Case.Name) over a running one left $(Get-ChildItem -LiteralPath $Dir)"
+        $Failed++
+    }
+}
+$Running | Stop-Process
+$Running.WaitForExit()
+Remove-Item -Recurse -Force -LiteralPath $Dir
 if ($Failed) { exit 1 }
-Write-Host "install.ps1 lookup tests passed"
+Write-Host "install.ps1 tests passed"
 exit 0

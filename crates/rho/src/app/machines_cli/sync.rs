@@ -5,11 +5,11 @@
 
 use std::{fmt::Display, future::Future, time::Duration};
 
-use rho_protocol::{Client, DaemonFeature, DaemonIdentity, LinkedMachine};
+use rho_protocol::{Client, DaemonIdentity, LinkedMachine};
 use serde::Serialize;
 
 use super::{
-    could_not_say, need,
+    could_not_say,
     prompt::{Choice, Person, PersonLeft},
     sync_text as say,
 };
@@ -61,7 +61,6 @@ pub(super) async fn run(
     json: bool,
 ) -> anyhow::Result<()> {
     let what = "sync settings";
-    need(client, DaemonFeature::SharedSetup, what)?;
     let view = settled(client)
         .await
         .map_err(|error| could_not_say(what, &error.to_string()))?;

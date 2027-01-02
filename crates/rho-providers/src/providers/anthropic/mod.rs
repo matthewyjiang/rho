@@ -50,7 +50,7 @@ pub struct AnthropicProvider {
     /// a hydrate cannot rewrite thinking params and bust the message cache. See
     /// [`Self::thinking_budget_ceiling`] for a hydrate that lowers it.
     thinking_budget_ceiling: OnceLock<u32>,
-    session_headers: super::opencode::SessionHeaders,
+    session_headers: super::session_headers::SessionHeaders,
     compression: super::request_body::EndpointCompression,
     /// Set for Bedrock, whose runtime serves the same Messages API over a
     /// signed AWS transport instead of `x-api-key` on `api_base`.
@@ -73,7 +73,7 @@ impl AnthropicProvider {
             cold_max_tokens: ANTHROPIC_COLD_CATALOG_MAX_TOKENS,
             max_tokens_override: Some(DEFAULT_MAX_TOKENS),
             thinking_override,
-            session_headers: super::opencode::SessionHeaders::new("anthropic"),
+            session_headers: super::session_headers::SessionHeaders::new("anthropic"),
             compression: super::request_body::EndpointCompression::Verified,
             thinking_budget_ceiling: OnceLock::new(),
             bedrock: None,
@@ -171,7 +171,7 @@ impl AnthropicProvider {
             cold_max_tokens,
             max_tokens_override: None,
             thinking_override: None,
-            session_headers: super::opencode::SessionHeaders::new(identity_provider),
+            session_headers: super::session_headers::SessionHeaders::new(identity_provider),
             compression: super::request_body::EndpointCompression::Verified,
             thinking_budget_ceiling: OnceLock::new(),
             bedrock: None,

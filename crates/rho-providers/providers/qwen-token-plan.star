@@ -5,7 +5,7 @@ extension(
     description = "Use Qwen models with a Token Plan key",
     providers = [provider(
         id = "qwen-token-plan",
-        format = "chat-completions",
+        format = Format.CHAT_COMPLETIONS,
         # Singapore, for accounts outside China.
         url = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         catalog = "alibaba-token-plan",
@@ -16,6 +16,6 @@ extension(
             hint = "Use your Qwen Token Plan key from",
         )],
         # Qwen can leave out a tool call's id.
-        tool_calls = "lenient",
+        tool_calls = ToolCalls.LENIENT,
     )],
 )

@@ -1,9 +1,10 @@
-//! Directories a host adds to a session's workspace between its turns.
+//! Directories a host adds to a session's workspace, or removes from it,
+//! between its turns.
 //!
 //! The set is saved with the session's snapshot (`persist.rs`). Changing it
 //! rebuilds the SDK runtime, so the next tool call sees the new roots.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rho_sdk::model::Message;
 
@@ -41,8 +42,7 @@ impl SessionRuntime {
         dir: PathBuf,
         process_config: &Config,
     ) -> Result<(), AddDirError> {
-        let previous = self.added_dirs.clone();
-        let mut added = previous.clone();
+        let mut added = self.added_dirs.clone();
         // `dir` is canonical, so the workspace it is checked against must
         // be: one opened through a symlink still covers what is under it.
         let workspace = &self.permission.workspace_root;
@@ -52,9 +52,47 @@ impl SessionRuntime {
         if let Insertion::Covered(root) = added.insert(&workspace, dir.clone()) {
             return Err(AddDirError::Covered { dir, root });
         }
+        self.change_added_dirs(
+            added,
+            |new_files| crate::prompt::added_dir_context(&dir, new_files),
+            process_config,
+        )
+        .await
+        .map_err(AddDirError::Change)
+    }
+
+    /// Takes the added directory at `path` out of the session's workspace
+    /// scope and saves a row saying so, as [`Self::add_dir`] adds one; it
+    /// may be gone from the disk. Returns it as the session held it. On
+    /// error the session keeps the directories it had.
+    pub async fn remove_dir(
+        &mut self,
+        path: &Path,
+        process_config: &Config,
+    ) -> Result<PathBuf, SettingChangeError> {
+        let mut added = self.added_dirs.clone();
+        let dir = added.remove(path).ok_or_else(|| not_added(path))?;
+        self.change_added_dirs(
+            added,
+            |_| crate::prompt::removed_dir_context(&dir),
+            process_config,
+        )
+        .await?;
+        Ok(dir)
+    }
+
+    /// Replaces the added directories with `added`, and saves a row with
+    /// what `context` says of it, to the model and to the person, given the
+    /// AGENTS.md files the session had not loaded before.
+    async fn change_added_dirs(
+        &mut self,
+        added: AddedDirs,
+        context: impl FnOnce(&[(PathBuf, String)]) -> (String, String),
+        process_config: &Config,
+    ) -> Result<(), SettingChangeError> {
+        let previous = self.added_dirs.clone();
         self.install_added_dirs(added.clone(), process_config)
-            .await
-            .map_err(AddDirError::Change)?;
+            .await?;
         let new_files = self
             .built
             .prompt_template
@@ -62,7 +100,7 @@ impl SessionRuntime {
             .map(|template| template.set_added_dirs(&added))
             .unwrap_or_default();
         // The row also advances the revision the saved set rides on.
-        let (model, display) = crate::prompt::added_dir_context(&dir, &new_files);
+        let (model, display) = context(&new_files);
         if let Err(error) = self.append_context(
             model,
             Message::user_text(display),
@@ -76,7 +114,7 @@ impl SessionRuntime {
                 Ok(()) => error,
                 Err(rollback) => error.context(format!("rollback failed: {rollback}")),
             };
-            return Err(AddDirError::Change(SettingChangeError::Apply(error)));
+            return Err(SettingChangeError::Apply(error));
         }
         self.report_prompt_problems();
         Ok(())
@@ -103,6 +141,14 @@ impl SessionRuntime {
         }
         Ok(())
     }
+}
+
+/// Refuses to remove `path`, which the session was never given.
+pub(crate) fn not_added(path: &Path) -> SettingChangeError {
+    SettingChangeError::Unsupported(format!(
+        "{} is not one of the session's added directories",
+        rho_other_agents::paths::display(path)
+    ))
 }
 
 #[cfg(test)]

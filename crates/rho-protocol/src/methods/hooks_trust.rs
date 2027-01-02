@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// It decides for a request whose `environment` leaves
 /// `RHO_TRUST_PROJECT_HOOKS` out, from a client that knows it
-/// ([`super::HelloQuery::hooks_setting`]). A session keeps the trust it
+/// ([`super::HelloParams::hooks_setting`]). A session keeps the trust it
 /// opened with. One the daemon opens again with no client keeps it too while
 /// this is on, loses it while this is off, and is not opened at all while
 /// this was never set.

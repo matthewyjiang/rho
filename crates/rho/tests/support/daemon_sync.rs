@@ -314,7 +314,6 @@ async fn mcp_secret_status_finds_keys_outside_the_server_list() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_mcp_server_starts_on_another_machine_with_its_stored_secret() {
-    use rho_protocol::DaemonFeature;
     use rho_providers::credentials::FileCredentialStore;
 
     use super::{
@@ -334,11 +333,6 @@ async fn an_mcp_server_starts_on_another_machine_with_its_stored_secret() {
     let to = target.start_daemon("tool-call").await;
     store_secret(&source, "probe", "TOKEN", VALUE);
     store_secret(&target, "probe", "TOKEN", "fake-token-of-target");
-    for daemon in [&from, &to] {
-        assert!(daemon
-            .daemon_features()
-            .contains(&DaemonFeature::StoredMcpSecrets));
-    }
     let token = SecretItem::mcp_stored("probe", "TOKEN");
     let sync = SyncId::new("press-1");
 

@@ -6,7 +6,10 @@ use std::sync::Arc;
 use rho_protocol::{
     ClientEnvironment, ErrorCode, LimitsReadParams, LimitsReadResponse, LimitsScope, RpcError,
 };
-use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
+use rho_providers::{
+    credentials::{CredentialStore, CredentialStoreBackend},
+    provider_limits::ProviderLimits,
+};
 
 use super::auth::client_credentials;
 pub(super) use crate::usage_limits::cliproxyapi::Audience;
@@ -21,7 +24,6 @@ const HTTP_INPUTS: &[&str] = &[
     ENV_BACKEND,
     "CODEX_ACCESS_TOKEN",
     "CODEX_ACCOUNT_ID",
-    "KIMI_ACCESS_TOKEN",
     "OPENCODE_API_KEY",
     "XAI_ACCESS_TOKEN",
 ];
@@ -31,9 +33,15 @@ const HTTP_INPUTS: &[&str] = &[
 pub(super) fn project(models: &ClientEnvironment) -> Option<ClientEnvironment> {
     super::sessions::session_environment(models).ok()?;
     let value = |key: &str| find(models.iter(), key);
+    let files = ProviderLimits::all()
+        .iter()
+        .flat_map(|limits| limits.provider.auth_modes())
+        .filter_map(|mode| mode.auth_kind.env_var());
     let credentials = HTTP_INPUTS
         .iter()
-        .filter_map(|key| value(key).map(|v| ((*key).to_owned(), v.to_owned())));
+        .copied()
+        .chain(files)
+        .filter_map(|key| value(key).map(|v| (key.to_owned(), v.to_owned())));
     let different_home = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
         .iter()
         .any(|key| {

@@ -6,9 +6,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{MeshGrantSet, MeshLink, MeshLinkCode, SessionSteerQueried},
-    AnyPairing, Client, DaemonFeature, ErrorCode, IdempotencyKey, JobState, LinkGrant,
-    MeshGrantSetParams, MeshLinkCodeParams, MeshLinkParams, SessionEvent, SessionId,
-    SessionSteerParams, SessionSteerQuery, SteerId,
+    Client, ErrorCode, IdempotencyKey, JobState, LinkGrant, MeshGrantSetParams, MeshLinkCodeParams,
+    MeshLinkParams, Pairing, SessionEvent, SessionId, SessionSteerParams, SessionSteerQuery,
+    SteerId,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use serde_json::json;
@@ -100,9 +100,6 @@ async fn a_steer_sent_again_under_its_key_applies_once() {
 
     assert_eq!(
         (
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::SteerRetries),
             while_running,
             after_the_turn,
             new_key,
@@ -112,7 +109,6 @@ async fn a_steer_sent_again_under_its_key_applies_once() {
             empty,
         ),
         (
-            true,
             Ok(first.clone()),
             Ok(first.clone()),
             Err(Some(ErrorCode::NotSteerable)),
@@ -140,7 +136,7 @@ pub(super) async fn as_linked(
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
         .await
         .unwrap();
-    let Ok(AnyPairing::Code(pairing)) = minted.pairing.parse::<AnyPairing>() else {
+    let Ok(Pairing::Code(pairing)) = minted.pairing.parse::<Pairing>() else {
         panic!("a v2 pairing string, not {}", minted.pairing);
     };
     here_client

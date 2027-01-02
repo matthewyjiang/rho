@@ -6,7 +6,7 @@ use crate::{Client, ClientError};
 
 /// A connection to a daemon older than this client that refused its hello
 /// but serves updating or restarting it, as
-/// [`crate::VersionRefusal::connection`] says: a person's frontend brings
+/// [`crate::VersionMismatch::connection`] says: a person's frontend brings
 /// the daemon up to date without a console, then connects again. It sends
 /// only what such a connection serves, in shapes every version reads, and
 /// hears no notifications.
@@ -45,20 +45,9 @@ impl RefusedClient {
 
     /// [`DAEMON_UPDATE_CHECK`]: whether a newer rho is available, where the
     /// refusal's [`crate::RefusedConnection::update_check`] says the
-    /// connection serves it.
-    pub async fn update_check(&self) -> Result<DaemonUpdateCheck, ClientError> {
-        self.update_check_with(&DaemonUpdateCheckParams::default())
-            .await
-    }
-
-    /// [`Self::update_check`], asking as `params` say. A channel only where
-    /// [`crate::RefusedConnection::release_channels`] says the connection
-    /// takes one.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): give RefusedClient::update_check the params and drop update_check_with.
-    pub async fn update_check_with(
+    /// connection serves it. `params` name a release channel only where
+    /// [`crate::RefusedConnection::release_channels`] says it takes one.
+    pub async fn update_check(
         &self,
         params: &DaemonUpdateCheckParams,
     ) -> Result<DaemonUpdateCheck, ClientError> {

@@ -10,6 +10,7 @@ pub use removed::removed_command_notice;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandId {
     AddDir,
+    RemoveDir,
     Advisor,
     New,
     Login,
@@ -523,6 +524,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         usage: "/remember [global] <text>",
         description: "append a standing instruction to AGENTS.md without a model turn",
         argument_choices: REMEMBER_ARGUMENT_CHOICES,
+    },
+    CommandSpec {
+        id: CommandId::RemoveDir,
+        name: "remove-dir",
+        usage: "/remove-dir <path>",
+        description: "remove an added directory from this session's workspace scope",
+        argument_choices: &[],
     },
     CommandSpec {
         id: CommandId::Resume,

@@ -108,7 +108,7 @@ pub struct OpenAiProvider {
     codex_ws: CodexWsTransport,
     hosted_web_search: bool,
     async_tools: BTreeSet<String>,
-    session_headers: super::opencode::SessionHeaders,
+    session_headers: super::session_headers::SessionHeaders,
     compression: super::request_body::EndpointCompression,
 }
 
@@ -181,7 +181,7 @@ impl OpenAiProvider {
             crate::model::models_dev::current_model_metadata(profile.provider(), profile.model()),
         );
         let codex_ws = CodexWsTransport::new(&api_base);
-        let session_headers = super::opencode::SessionHeaders::new(profile.provider());
+        let session_headers = super::session_headers::SessionHeaders::new(profile.provider());
         Self {
             client,
             auth,

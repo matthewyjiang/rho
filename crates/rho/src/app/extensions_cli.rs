@@ -5,8 +5,7 @@ use std::io::{self, IsTerminal, Write};
 
 use anyhow::{ensure, Context, Result};
 use rho_protocol::{
-    ExtensionAction, ExtensionOrigin, ExtensionsApplyParams, ExtensionsPrepareParams,
-    ExtensionsPrepareResponse,
+    ExtensionAction, ExtensionsApplyParams, ExtensionsPrepareParams, ExtensionsPrepareResponse,
 };
 use rho_sessions::extensions::{
     apply_install, check, inventory, permission_list, prepare, set_enabled, Entry, Status,
@@ -16,61 +15,27 @@ use super::confirm;
 use crate::cli::ExtensionsCommand;
 
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
-    let entries = || inventory(&std::env::current_dir()?);
-    let find = |id: &str| {
-        let entries = entries()?;
-        let named = |entry: &Entry, same: fn(&str, &str) -> bool| {
-            let name = entry.id.split_once('/').map(|(_, name)| name);
-            same(&entry.id, id) || name.is_some_and(|name| same(name, id))
-        };
-        // Lists show a declared name that differs only in case without this one.
-        let exact = entries.iter().any(|entry| named(entry, |a, b| a == b));
-        let same = if exact {
-            |a: &str, b: &str| a == b
-        } else {
-            str::eq_ignore_ascii_case
-        };
-        let mut matches = entries.into_iter().filter(|entry| named(entry, same));
-        let entry = matches.next().with_context(|| {
-            format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
-        })?;
-        if let Some(other) = matches.next() {
-            anyhow::bail!(
-                "more than one extension is named {}; use {} or {}",
-                id.escape_debug(),
-                entry.id.escape_debug(),
-                other.id.escape_debug()
-            );
-        }
-        Ok::<_, anyhow::Error>(entry)
-    };
+    let find = |name: &str| find(inventory()?, name);
     let mut out = io::stdout();
     match command {
         ExtensionsCommand::Add {
             source,
             path,
             git_ref,
-            project,
             yes,
         } => {
-            let origin = if *project {
-                ExtensionOrigin::Project
-            } else {
-                ExtensionOrigin::User
-            };
             manage(
                 ExtensionAction::Add {
                     source: source.clone(),
                     path: path.clone(),
                     git_ref: git_ref.clone(),
-                    origin,
                 },
                 /*name*/ None,
                 *yes,
             )
             .await?;
         }
-        ExtensionsCommand::Update { id: None, .. } => check_updates(entries()?).await?,
+        ExtensionsCommand::Update { id: None, .. } => check_updates(inventory()?).await?,
         ExtensionsCommand::Update { id: Some(id), yes } => {
             let entry = find(id)?;
             manage(
@@ -103,8 +68,17 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let sample = check(file, command.clone(), result).await?;
             writeln!(out, "{}", serde_json::to_string(&sample)?)?;
         }
-        ExtensionsCommand::List => {
-            let entries = entries()?;
+        ExtensionsCommand::List { built_in } => {
+            let mut entries = inventory()?;
+            entries.retain(|entry| entry.location().is_none() == *built_in);
+            if entries.is_empty() {
+                let none = if *built_in {
+                    "Your own extensions replace every extension included with Rho."
+                } else {
+                    "No extensions yet. Run `rho extensions list --built-in` to see extensions included with Rho."
+                };
+                writeln!(out, "{none}")?;
+            }
             for (index, entry) in entries.iter().enumerate() {
                 if index != 0 {
                     writeln!(out)?;
@@ -309,4 +283,21 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
     }
     ensure!(!failed, "some extensions could not be checked");
     Ok(())
+}
+
+/// The entry called `name`. Lists show a declared name that differs only in
+/// case without this one, so any case will do, unless two differ in nothing
+/// else: turning one on lets its code run.
+fn find(mut entries: Vec<Entry>, name: &str) -> anyhow::Result<Entry> {
+    if let Some(exact) = entries.iter().position(|entry| entry.name() == name) {
+        return Ok(entries.swap_remove(exact));
+    }
+    entries.retain(|entry| entry.name().eq_ignore_ascii_case(name));
+    if let [one, two, ..] = &entries[..] {
+        let (one, two) = (one.name(), two.name());
+        anyhow::bail!("{name} could be {one} or {two}; type the exact name");
+    }
+    entries.pop().with_context(|| {
+        format!("unknown extension {name:?}; run `rho extensions list` to see yours")
+    })
 }

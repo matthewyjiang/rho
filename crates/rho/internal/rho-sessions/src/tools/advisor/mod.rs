@@ -5,8 +5,6 @@
 //! agent with no tools and returns only advice text. While the request is in
 //! flight, live phase and text snapshots stream into the tool card.
 
-mod transcript;
-
 use crate::config::agent_keys::{internal_agent_requires_model, ADVISOR_AGENT_ID};
 use std::{
     path::{Path, PathBuf},
@@ -14,7 +12,7 @@ use std::{
 };
 
 use rho_sdk::{
-    model::{ModelUsage, ToolSpec},
+    model::{ContentBlock, ToolSpec},
     tool::{
         OperationKind, Tool as SdkTool, ToolContext, ToolError, ToolErrorKind, ToolFuture,
         ToolInvocation, ToolMetadata, ToolOutput, ToolProgress, ToolProgressSender, ToolSecurity,
@@ -37,8 +35,6 @@ use rho_other_agents::{
     ambient::Ambient,
     one_shot_progress::{OneShotPhase, OneShotUpdate},
 };
-
-use transcript::{TranscriptBudget, DEFAULT_TRANSCRIPT_BUDGET};
 
 pub(crate) const TOOL_NAME: &str = "advisor";
 
@@ -94,12 +90,7 @@ pub(super) fn advisor_tool(
     store: AdvisorSessionStore,
     environment: SessionEnvironment,
 ) -> Arc<dyn SdkTool> {
-    Arc::new(AdvisorTool::new(
-        ledger,
-        store,
-        DEFAULT_TRANSCRIPT_BUDGET,
-        environment,
-    ))
+    Arc::new(AdvisorTool::new(ledger, store, environment))
 }
 
 /// Live session state the `advisor` tool reads when the executor calls it.
@@ -116,15 +107,12 @@ pub struct AdvisorSessionStore {
 #[derive(Default)]
 struct AdvisorSessionState {
     session: Option<Session>,
-    system_prompt: Option<String>,
     model: Option<InternalAgentModelConfig>,
     /// The session's configured providers, which a Rho advisor model is
     /// looked up on. The session refreshes them when its config's change
     /// (see `SessionRuntime::begin_prompt`), between turns, so a call reads
     /// those of the turn it runs in.
     providers: ProviderConfigs,
-    /// Provider-reported advisor spend not yet folded into the parent TUI total.
-    unclaimed_cost_usd_micros: u64,
 }
 
 impl AdvisorSessionStore {
@@ -133,26 +121,8 @@ impl AdvisorSessionStore {
     }
 
     /// Points the advisor at the session the executor is running.
-    ///
-    /// Changing the session id drops unclaimed advisor spend so a new
-    /// conversation never inherits cost from the previous one. Same-id rebinds
-    /// (runtime policy rebuilds) keep the accumulator.
     pub fn bind_session(&self, session: Session) {
-        let mut state = self.lock();
-        let same_session = state
-            .session
-            .as_ref()
-            .is_some_and(|current| current.id() == session.id());
-        if !same_session {
-            state.unclaimed_cost_usd_micros = 0;
-        }
-        state.session = Some(session);
-    }
-
-    /// Records the executor system prompt, which the advisor reviews alongside
-    /// the messages.
-    pub fn bind_system_prompt(&self, prompt: Option<String>) {
-        self.lock().system_prompt = prompt;
+        self.lock().session = Some(session);
     }
 
     /// Replaces the advisor model, so a `/advisor` model change applies to the
@@ -172,37 +142,13 @@ impl AdvisorSessionStore {
         self.lock().providers = providers;
     }
 
-    /// Fold provider-reported cost from a finished advisor call into the
-    /// unclaimed total.
-    ///
-    /// Only `cost_usd_micros` counts — same contract as subagent terminal
-    /// costs. Tokens-only providers and models without a provider cost stay
-    /// silent; the TUI does not estimate advisor spend from metadata.
-    pub fn note_usage(&self, usage: &ModelUsage) {
-        let Some(cost) = usage.cost_usd_micros.filter(|cost| *cost > 0) else {
-            return;
-        };
-        let mut state = self.lock();
-        state.unclaimed_cost_usd_micros = state.unclaimed_cost_usd_micros.saturating_add(cost);
-    }
-
-    #[cfg(test)]
-    fn unclaimed_cost_usd_micros(&self) -> u64 {
-        self.lock().unclaimed_cost_usd_micros
-    }
-
-    #[cfg(test)]
-    pub fn system_prompt(&self) -> Option<String> {
-        self.lock().system_prompt.clone()
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, AdvisorSessionState> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn request(&self, budget: TranscriptBudget) -> Result<AdvisorRequest, ToolError> {
+    fn request(&self) -> Result<AdvisorRequest, ToolError> {
         let state = self.lock();
         let model = state
             .model
@@ -219,11 +165,7 @@ impl AdvisorSessionStore {
             model,
             providers: state.providers.clone(),
             session_id: session.id().clone(),
-            transcript: transcript::render_transcript(
-                state.system_prompt.as_deref(),
-                &messages,
-                budget,
-            ),
+            conversation: crate::conversation::pieces(&messages),
         })
     }
 }
@@ -233,13 +175,13 @@ struct AdvisorRequest {
     model: InternalAgentModelConfig,
     providers: ProviderConfigs,
     session_id: SessionId,
-    transcript: String,
+    /// The session so far, see [`crate::conversation::pieces`].
+    conversation: Vec<String>,
 }
 
 pub(crate) struct AdvisorTool {
     ledger: crate::usage::Ledger,
     store: AdvisorSessionStore,
-    budget: TranscriptBudget,
     /// The session's environment, which a Claude Code advisor runs in as it
     /// is when called (#1659).
     environment: SessionEnvironment,
@@ -249,13 +191,11 @@ impl AdvisorTool {
     pub(crate) fn new(
         ledger: crate::usage::Ledger,
         store: AdvisorSessionStore,
-        budget: TranscriptBudget,
         environment: SessionEnvironment,
     ) -> Self {
         Self {
             ledger,
             store,
-            budget,
             environment,
         }
     }
@@ -294,8 +234,8 @@ impl SdkTool for AdvisorTool {
                 .workspace_root()
                 .map(std::path::Path::to_path_buf)
                 .ok_or_else(|| execution_error(NO_WORKSPACE_MESSAGE))?;
-            let request = self.store.request(self.budget)?;
-            let (advice, usage) = consult_advisor(
+            let request = self.store.request()?;
+            let advice = consult_advisor(
                 self.ledger,
                 request,
                 workspace_path,
@@ -304,8 +244,6 @@ impl SdkTool for AdvisorTool {
                 context.progress().clone(),
             )
             .await?;
-            // Note before the empty-guidance check: the provider already spent.
-            self.store.note_usage(&usage);
             if advice.is_empty() {
                 return Err(execution_error(NO_GUIDANCE_MESSAGE));
             }
@@ -315,13 +253,12 @@ impl SdkTool for AdvisorTool {
     }
 }
 
-/// Runs the advisor and returns its guidance plus provider usage.
+/// Runs the advisor and returns its guidance.
 ///
 /// Every failure comes back as a tool error, never as a run failure, so a
-/// broken advisor leaves the executor's turn intact. Successful provider runs
-/// (including empty text) return usage so the caller can fold cost into the
-/// parent session total. Live updates stream into `progress` as plain guidance
-/// text plus a phase in metadata; the final tool output stays plain guidance.
+/// broken advisor leaves the executor's turn intact. Live updates stream into
+/// `progress` as plain guidance text plus a phase in metadata; the final tool
+/// output stays plain guidance.
 async fn consult_advisor(
     ledger: crate::usage::Ledger,
     request: AdvisorRequest,
@@ -329,12 +266,12 @@ async fn consult_advisor(
     environment: &SessionEnvironment,
     cancellation: CancellationToken,
     progress: ToolProgressSender,
-) -> Result<(String, ModelUsage), ToolError> {
+) -> Result<String, ToolError> {
     let AdvisorRequest {
         model,
         providers,
         session_id,
-        transcript,
+        conversation,
     } = request;
     let reasoning = advisor_effective_reasoning(&model);
     match &model.target {
@@ -362,7 +299,7 @@ async fn consult_advisor(
                     definition: internal_definition(ADVISOR_AGENT_ID),
                     usage_purpose: USAGE_PURPOSE,
                     reasoning: Some(reasoning),
-                    input: vec![rho_sdk::model::ContentBlock::Text(transcript)],
+                    input: conversation.into_iter().map(ContentBlock::Text).collect(),
                     cancellation,
                     session_id: &session_id,
                     workspace_path: &workspace_path,
@@ -377,7 +314,7 @@ async fn consult_advisor(
                 reasoning,
                 &workspace_path,
                 environment.current(),
-                transcript,
+                conversation.concat(),
                 cancellation,
                 progress,
             )
@@ -389,17 +326,16 @@ async fn consult_advisor(
 /// Runs the advisor on Claude Code, over `claude-agent-acp`.
 ///
 /// Same contract as the Rho path: one turn, no tools, guidance text back. The
-/// call bills to the user's Claude subscription, so the cost Claude reports
-/// folds into the parent total exactly as a provider's does.
+/// call bills to the user's Claude subscription.
 async fn consult_advisor_with_claude_cli(
     model: Option<String>,
     reasoning: rho_providers::reasoning::ReasoningLevel,
     workspace_path: &Path,
     environment: Ambient,
-    transcript: String,
+    conversation: String,
     cancellation: CancellationToken,
     progress: ToolProgressSender,
-) -> Result<(String, ModelUsage), ToolError> {
+) -> Result<String, ToolError> {
     let (updates_tx, updates_rx) =
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
     let started = rho_other_agents::claude_runtime::one_shot::run_one_shot(
@@ -407,7 +343,7 @@ async fn consult_advisor_with_claude_cli(
             conversation: rho_other_agents::claude_runtime::one_shot::ClaudeConversation::New {
                 system_prompt: crate::agent::ADVISOR_PROMPT.to_owned(),
             },
-            input: transcript,
+            input: conversation,
             model,
             reasoning: Some(reasoning),
             cwd: workspace_path.to_path_buf(),
@@ -426,7 +362,7 @@ async fn consult_advisor_with_claude_cli(
             execution_error(format!("the advisor request failed: {detail}"))
         }
     })?;
-    Ok((result.text, result.usage))
+    Ok(result.text)
 }
 
 async fn consult_advisor_with_provider(
@@ -434,17 +370,16 @@ async fn consult_advisor_with_provider(
     provider: &dyn rho_sdk::provider::ModelProvider,
     request: OneShotAgentRequest<'_>,
     progress: ToolProgressSender,
-) -> Result<(String, ModelUsage), ToolError> {
+) -> Result<String, ToolError> {
     let usage_recording = ledger.recording().await;
     let (updates_tx, updates_rx) =
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
     let started = run_one_shot_with_provider(provider, request, usage_recording, Some(updates_tx));
     let forward_progress = forward_advisor_progress(updates_rx, progress);
     let (result, ()) = tokio::join!(started, forward_progress);
-    let result =
+    let texts =
         result.map_err(|error| execution_error(format!("the advisor request failed: {error}")))?;
-    let advice = result.texts.join("\n").trim().to_owned();
-    Ok((advice, result.usage))
+    Ok(texts.join("\n").trim().to_owned())
 }
 
 /// Forwards latest-wins one-shot snapshots into tool progress.
@@ -484,3 +419,7 @@ fn execution_error(message: impl Into<String>) -> ToolError {
 #[cfg(test)]
 #[path = "advisor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "advisor_wire_tests.rs"]
+mod wire_tests;

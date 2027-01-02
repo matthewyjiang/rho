@@ -1,7 +1,6 @@
 //! How a daemon connection routes each request: the handshake and the
 //! protocol's own answers in place, the rest to the [`Service`].
 
-use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::methods::*;
@@ -18,7 +17,7 @@ use crate::{
     server_streams::{AttachRequest, StreamRequest},
     server_upload::UploadCall,
     BuildSkew, CompressionDeclined, ConnectionId, ErrorCode, RefusedConnection, RpcError,
-    VersionFix, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
+    VersionFix, VersionMismatch, PROTOCOL_VERSION,
 };
 
 /// One connection, `this`, whose host calls open `streams`, and where its
@@ -28,7 +27,7 @@ pub(crate) struct Connection {
     streams: HostStreams,
     state: Handshake,
     limits_environment: Option<ClientEnvironment>,
-    /// What its accepted hello said ([`HelloQuery::hooks_setting`]).
+    /// What its accepted hello said ([`HelloParams::hooks_setting`]).
     knows_hooks_setting: bool,
 }
 
@@ -70,7 +69,7 @@ pub(crate) enum Route {
     /// machine, the answer carries it once the host read it. Boxed for
     /// `clippy::large_enum_variant`.
     Hello {
-        answer: Box<HelloAnswer>,
+        answer: Box<HelloResponse>,
         host_reader: Option<Caller>,
         client: ClientInfo,
         compression: Result<Option<Compressing>, CompressionDeclined>,
@@ -293,86 +292,54 @@ impl Connection {
                 let caller = Caller::with_streams(self.this, client, self.streams.clone());
                 self.state = Handshake::Refused(caller);
                 let features = service.features();
-                RefusedConnection::new(features.contains(&DaemonFeature::DaemonUpdate), true)
-                    .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
-                    .with_release_channels(features.contains(&DaemonFeature::ReleaseChannels))
+                RefusedConnection::new(
+                    features.contains(&DaemonFeature::DaemonUpdate),
+                    /*restart*/ true,
+                )
+                .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
+                .with_release_channels(features.contains(&DaemonFeature::ReleaseChannels))
             });
-            let mismatch = VersionRefusal::new(
-                VersionMismatch {
-                    restart,
-                    ..mismatch
-                },
+            let mismatch = VersionMismatch {
+                restart,
                 connection,
-            );
+                ..mismatch
+            };
             return Err(
                 RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
                     .with_data(encode(&mismatch)?),
             );
         }
-        let offer = server_compression::offer(params.as_ref());
-        // Read leniently, as the offer is: only `true` asks.
-        let wants_host_info = params
-            .as_ref()
-            .and_then(|params| params.get("host_info"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        // Read leniently as well: only `true` says so.
-        let knows_hooks_setting = params
-            .as_ref()
-            .and_then(|params| params.get("hooks_setting"))
-            == Some(&Value::Bool(true));
-        // Read leniently too: a value that is not a string names nothing.
-        let generation = params
-            .as_ref()
-            .and_then(|p| p.get("bridge_generation"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let bridge_device = params
-            .as_ref()
-            .and_then(|params| params.get("bridge_device"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        // Read strictly: one the daemon cannot read must not leave the
-        // connection a client's, which may do more. `null` names none, as
-        // the schema allows.
-        let bridge_peer = params
-            .as_ref()
-            .and_then(|params| params.get("bridge_peer"))
-            .filter(|peer| !peer.is_null())
-            .map(|peer| {
-                DaemonIdentity::deserialize(peer).map_err(|error| {
-                    RpcError::new(
-                        ErrorCode::InvalidParams,
-                        format!("the hello's bridge_peer is not a linked machine: {error}"),
-                    )
-                })
-            })
-            .transpose()?;
+        let mut hello = decode_params::<Hello>(params)?;
+        let bridge_peer = hello.bridge_peer.take();
+        let bridge_device = hello.bridge_device.take();
+        let generation = hello.bridge_generation.take();
+        let build = hello.build.take();
+        let HelloParams {
+            host_info,
+            hooks_setting,
+            ..
+        } = hello;
+        let offer = std::mem::take(&mut hello.compression);
         let opener = match (&bridge_peer, &bridge_device) {
             (Some(_), _) => Opener::LinkedMachine,
             (None, Some(_)) => Opener::Device,
             (None, None) => Opener::Client,
         };
-        let hello = decode_params::<Hello>(params)?;
-        let build = hello.build.clone();
         let (declared, client) = Declared::accept(hello, opener)?;
         let skew = build
             .filter(|build| *build != info.build)
             .map(|build| BuildSkew {
                 restart: service.skewed(&client, &build),
             });
-        let response = HelloResponse {
-            protocol: PROTOCOL_VERSION,
-            daemon: info.clone(),
-            skew,
-        };
-        // Only to a connection that may make `rho/host/info` itself.
-        let reads_host = wants_host_info && declared.permit(HOST_INFO).is_ok();
-        let mut answer = HelloAnswer::new(response, service.features());
+        let mut answer = HelloResponse::new(info.clone());
+        answer.skew = skew;
+        answer.features = service.features();
         answer.identity = service.identity();
+        // Only to a connection that may make `rho/host/info` itself.
+        let reads_host = host_info && declared.permit(HOST_INFO).is_ok();
         let compression = server_compression::choose(&offer, Switch::from_env(), &SLOTS);
         if let Ok(Some(_)) = compression {
-            answer = answer.with_compression(Compression::Zstd);
+            answer.compression = Some(Compression::Zstd);
         }
         let mut caller = Caller::with_streams(self.this, client.clone(), self.streams.clone());
         caller.frontend = declared.permit(HOST_INFO).is_ok();
@@ -389,7 +356,7 @@ impl Connection {
         }
         let host_reader = reads_host.then(|| caller.for_call());
         let bridged = caller.is_bridged().then(|| caller.for_call());
-        self.knows_hooks_setting = knows_hooks_setting;
+        self.knows_hooks_setting = hooks_setting;
         self.state = Handshake::Ready(declared, caller);
         Ok(Route::Hello {
             answer: Box::new(answer),
@@ -404,7 +371,7 @@ impl Connection {
 impl ServiceCall {
     /// Marks the environment of a call that opens or prompts a session, or
     /// lists the hooks one would load, as from a client that knows the
-    /// daemon's hooks setting ([`HelloQuery::hooks_setting`]).
+    /// daemon's hooks setting ([`HelloParams::hooks_setting`]).
     fn know_hooks_setting(&mut self) {
         let environment = match self {
             Self::NewSession(params) => &mut params.environment,

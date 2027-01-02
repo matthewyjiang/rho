@@ -155,10 +155,6 @@ pub struct ListedTrigger {
 impl ListedTrigger {
     /// Builds a person's, none of whose runs failed, from each of its other
     /// fields.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): take `added_by` and `last_failure` in ListedTrigger::new and remove ListedTrigger::added_by and ListedTrigger::last_failure.
     pub fn new(
         trigger: Trigger,
         next_run: Option<u64>,
@@ -237,10 +233,6 @@ pub struct TriggerRun {
 
 impl TriggerRun {
     /// Builds it from each of its other fields, with no `mode_limit`.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): take `mode_limit` in TriggerRun::new.
     pub fn new(at: u64, due: Option<u64>, session: SessionId, state: JobState) -> Self {
         Self {
             at,
@@ -310,10 +302,6 @@ pub struct TriggersSaveParams {
 
 impl TriggersSaveParams {
     /// A person's request.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersSaveParams::new and remove TriggersSaveParams::asked_by.
     pub fn new(trigger: Trigger) -> Self {
         Self {
             trigger,
@@ -377,10 +365,6 @@ pub struct TriggersPauseParams {
 
 impl TriggersPauseParams {
     /// A person's request.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): take `session` in TriggersPauseParams::new and remove TriggersPauseParams::asked_by.
     pub fn new(name: impl Into<String>, paused: bool) -> Self {
         Self {
             name: name.into(),

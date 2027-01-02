@@ -75,10 +75,8 @@ pub const SESSION_REWIND_PREVIEW: &str = "rho/session/rewind/preview";
 /// answers [`crate::ErrorCode::MethodNotFound`].
 pub const SESSION_REWIND: &str = "rho/session/rewind";
 
-/// One node of a session's saved tree: what [`SESSION_REWIND`] takes, and
-/// [`super::SessionChange::SelectNode`] and
-/// [`super::SessionChange::RewindWorkspace`] take as a string until the
-/// next major (see [`super::SessionChange::SelectNode`]).
+/// One node of a session's saved tree: what [`SESSION_REWIND`] and
+/// [`super::SessionChange::SelectNode`] take.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

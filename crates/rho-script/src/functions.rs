@@ -10,16 +10,16 @@ use starlark::{
     eval::Evaluator,
     starlark_module,
     values::{
-        dict::DictRef,
         list::UnpackList,
         none::{NoneOr, NoneType},
         structs::AllocStruct,
-        Value,
+        Heap, Value,
     },
 };
 
 use crate::{
     json::{from_json_text, to_json_text},
+    things::Thing,
     End, EngineLimits, Ran, Run, Runner, Unanswered,
 };
 
@@ -85,13 +85,6 @@ fn ended(eval: &Evaluator<'_, '_, '_>, end: End, message: &str) -> Result<NoneTy
 
 #[starlark_module]
 pub(crate) fn shared(builder: &mut GlobalsBuilder) {
-    /// Read from the file's text ([`crate::declaration`]), so running it does
-    /// nothing.
-    fn extension<'v>(#[starlark(kwargs)] fields: DictRef<'v>) -> anyhow::Result<NoneType> {
-        let _ = fields;
-        Ok(NoneType)
-    }
-
     fn run<'v>(
         argv: UnpackList<&'v str>,
         #[starlark(default = NoneOr::None)] timeout: NoneOr<i32>,
@@ -195,4 +188,22 @@ fn json_members(builder: &mut GlobalsBuilder) {
 
 pub(crate) fn json_api(builder: &mut GlobalsBuilder) {
     builder.namespace("json", json_members);
+}
+
+/// What the functions of a provider's file can call.
+#[starlark_module]
+pub fn provider(builder: &mut GlobalsBuilder) {
+    fn bar<'v>(#[starlark(kwargs)] fields: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        made::<crate::language::Bar>(fields, heap)
+    }
+}
+
+/// A thing that a script makes, once its fields are right.
+fn made<'v, T: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    fields: Value<'v>,
+    heap: Heap<'v>,
+) -> anyhow::Result<Value<'v>> {
+    let most = EngineLimits::default().max_heap_bytes;
+    let fields = serde_json::from_str(&to_json_text(fields, most, None)?)?;
+    Ok(heap.alloc(Thing::of::<T>().call(fields)?))
 }

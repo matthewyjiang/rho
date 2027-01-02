@@ -22,7 +22,7 @@ use rho_browser::tab::Viewport;
 use rho_browser::{CloseReason, Connection};
 use rho_protocol::DaemonEndpoint;
 use rho_protocol::{
-    BrowserDestination, BrowserFrames, BrowserTabAction, BrowserWatchId, BrowserWatchResponse,
+    BrowserDestination, BrowserRelay, BrowserTabAction, BrowserWatchId, BrowserWatchResponse,
     ConnectionId,
 };
 use rho_sdk::SessionId;
@@ -576,7 +576,7 @@ impl SessionBrowser {
         &self,
         tab: &str,
         fit: Fit,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), WatchRefused> {
+    ) -> Result<(BrowserWatchResponse, BrowserRelay), WatchRefused> {
         let target = self.target_of(tab).ok_or(WatchRefused::NoTab)?;
         // A watch never starts the browser: one that closed since the view
         // listed the tab took the tab along.

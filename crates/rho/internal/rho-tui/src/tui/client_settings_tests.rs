@@ -1,7 +1,9 @@
 use pretty_assertions::assert_eq;
 
 use super::{TuiSettings, TUI_SETTINGS};
-use rho_sessions::config::{default_fits_kind, StreamingMode};
+use rho_sessions::config::{
+    default_fits_kind, unknown_keys, ConfigDocument, ConfigWarning, StreamingMode,
+};
 use rho_sessions::keybindings::{EditingMode, Keybindings};
 
 fn write(dir: &std::path::Path, relative: &str, text: &str) {
@@ -114,6 +116,37 @@ fn unknown_keys_are_ignored() {
             ..TuiSettings::default()
         }
     );
+}
+
+// Covers: a chord under a name Rho 4.0 renamed is ignored, and the warning
+// gives a name that works.
+// Owner: TUI settings
+#[test]
+fn a_renamed_key_gives_its_new_name() {
+    for (old, new) in Keybindings::RENAMED {
+        let text = format!(
+            "[keybindings]\n{} = \"ctrl+y\"\n",
+            old.replace("keybindings.", "")
+        );
+        let doc = ConfigDocument::parse(&text).unwrap();
+        let (warnings, errors) = unknown_keys(
+            &doc,
+            TUI_SETTINGS,
+            /*tables*/ &[],
+            &Keybindings::RENAMED,
+        );
+        let messages: Vec<_> = warnings.iter().map(ConfigWarning::message).collect();
+        assert_eq!(
+            (messages, errors),
+            (
+                vec![format!(
+                    "ignoring `{old}` (line 2, column 1); rename it to `{new}`"
+                )],
+                Vec::new()
+            )
+        );
+        assert!(Keybindings::names().iter().any(|name| name == new), "{new}");
+    }
 }
 
 // Covers: saving a theme changes only the `theme` of `tui.toml`, comments

@@ -119,13 +119,12 @@ impl Linked {
     }
 
     /// [`Self::start`] with the default grant, and `a` dialing `b`'s bridge
-    /// through a [`Gate`], which is open and `hides` a feature of `b`'s, if
-    /// one is named.
-    async fn start_gated(hides: Option<&'static str>) -> (Self, Gate) {
+    /// through a [`Gate`], which is open.
+    async fn start_gated() -> (Self, Gate) {
         let b = Sandbox::new();
         b.set_permission_mode("bypass");
         let b_client = b.start_titling_daemon("tool-call").await;
-        let (bridge, address, gate) = Gate::serve_bridge(&b, hides).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&b).await;
         gate.open();
         let served = (bridge, address);
         let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
@@ -465,7 +464,7 @@ async fn a_linked_machine_judges_a_folder_named_there() {
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
-    let (linked, gate) = Linked::start_gated(/*hides*/ None).await;
+    let (linked, gate) = Linked::start_gated().await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked

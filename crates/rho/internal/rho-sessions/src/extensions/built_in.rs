@@ -12,34 +12,28 @@ use std::{path::Path, sync::Arc};
 
 pub(super) fn add(root: &Root, entries: &mut Vec<Entry>) {
     for (name, source) in BUILT_IN {
-        let named = |scope: Scope| format!("{}/{name}", scope.prefix());
-        if entries.iter().any(|entry| entry.id == named(Scope::User)) {
+        if entries.iter().any(|entry| entry.name() == name) {
             continue;
         }
-        let project = entries
-            .iter_mut()
-            .find(|entry| entry.id == named(Scope::Project));
-        let entry = Entry {
-            ambiguous: project.is_some(),
+        entries.push(Entry {
             grant: root.state_of(name).join("off"),
             text: Some(source.to_owned()),
             ..root.entry(name, format!("{name}.star").into(), Status::Disabled)
-        };
-        if let Some(project) = project {
-            project.ambiguous = true;
-        }
-        entries.push(entry);
+        });
     }
 }
 
 /// The Git host scripts that are on, as they were approved, the person's own
-/// first. An approval that can't be read turns off only its own extension.
+/// first, and the built-in ones that are off. An approval that can't be read turns off only its own extension.
 pub fn host_scripts(home: &Path) -> Result<Vec<ScriptFile>> {
-    let roots = Roots::new(home, /*cwd*/ None)?;
+    let roots = Roots::new(home)?;
     let entries = roots.reviewed(roots.files().into_values().collect());
     Ok(entries
         .into_iter()
-        .filter(|entry| entry.status == Status::Enabled)
+        .filter(|entry| match entry.scope {
+            Scope::BuiltIn => matches!(entry.status, Status::Enabled | Status::Disabled),
+            Scope::User => entry.status == Status::Enabled,
+        })
         .filter(|entry| {
             let definition = entry.definition.as_ref();
             definition.is_some_and(|definition| !definition.git_hosts.is_empty())
@@ -48,8 +42,9 @@ pub fn host_scripts(home: &Path) -> Result<Vec<ScriptFile>> {
             Some(ScriptFile {
                 from: match entry.scope {
                     Scope::BuiltIn => ForgeSource::BuiltIn,
-                    Scope::User | Scope::Project => ForgeSource::Extension,
+                    Scope::User => ForgeSource::Extension,
                 },
+                on: entry.status == Status::Enabled,
                 name: entry.id,
                 source: entry.text?,
             })

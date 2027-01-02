@@ -7,22 +7,15 @@ use rho_sdk::model::{
 };
 use serde_json::json;
 
-use super::{render_transcript, TranscriptBudget, DEFAULT_TRANSCRIPT_BUDGET};
-
-fn generous() -> TranscriptBudget {
-    TranscriptBudget {
-        body_bytes: 1_000_000,
-        ..DEFAULT_TRANSCRIPT_BUDGET
-    }
-}
+use super::{bytes, pieces, pieces_within, Limits};
 
 // Covers: the advisor model sees every role in session order with its own
 // header; interrupted replies are covered by the empty-args test.
-// Owner: advisor transcript renderer
+// Owner: conversation renderer
 #[test]
 fn renders_every_role_in_session_order() {
     let messages = vec![
-        Message::System("session rules".into()),
+        Message::System("You are a coding agent.".into()),
         Message::user_text("fix the failing test"),
         Message::assistant(AssistantMessage::from_content(vec![
             ContentBlock::Text("Looking at the suite.".into()),
@@ -42,7 +35,7 @@ fn renders_every_role_in_session_order() {
         ),
     ];
 
-    let rendered = render_transcript(Some("You are a coding agent."), &messages, generous());
+    let rendered = pieces(&messages).concat();
 
     assert_eq!(
         rendered,
@@ -51,10 +44,6 @@ fn renders_every_role_in_session_order() {
          You are a coding agent.\n\
          \n\
          # Session transcript\n\
-         \n\
-         ## system\n\
-         \n\
-         session rules\n\
          \n\
          ## user\n\
          \n\
@@ -81,7 +70,7 @@ fn renders_every_role_in_session_order() {
 // separate empty object looked like a missing payload. Both made advisor
 // runs invent "empty args failed" guidance. Empty incomplete buffers stay
 // bare; null/[]/"" and non-empty incomplete JSON stay on an arguments line.
-// Owner: advisor transcript renderer
+// Owner: conversation renderer
 #[test]
 fn keeps_empty_object_args_on_the_call_line() {
     let messages = vec![
@@ -132,7 +121,7 @@ fn keeps_empty_object_args_on_the_call_line() {
         })),
     ];
 
-    let rendered = render_transcript(None, &messages, generous());
+    let rendered = pieces(&messages).concat();
 
     assert_eq!(
         rendered,
@@ -161,108 +150,95 @@ fn keeps_empty_object_args_on_the_call_line() {
     );
 }
 
+// Covers: one huge item must not crowd out the rest of the conversation, and
+// a clip never splits a character.
+// Owner: conversation renderer
 #[test]
-fn clips_oversized_items_to_their_own_budgets() {
-    let budget = TranscriptBudget {
-        body_bytes: 1_000_000,
-        system_prompt_bytes: 10,
-        tool_call_bytes: 12,
-        tool_result_bytes: 8,
-    };
-    let messages = vec![
-        Message::Assistant(
-            (vec![ContentBlock::ToolCall(ToolCall::new(
-                "call-1".into(),
-                "bash".into(),
-                json!({ "command": "echo a very long command line" }),
-            ))])
-            .into(),
+fn clips_oversized_items_on_their_own() {
+    // Two bytes each after the first one, so every limit falls inside one.
+    let long = format!("a{}", "é".repeat(15_000));
+    for (case, message, kept, clipped) in [
+        ("text", Message::user_text(long.clone()), 19_999, 10_002),
+        (
+            "compaction summary",
+            Message::compaction_summary(rho_sdk::CompactionTrigger::Automatic, long.clone()),
+            19_999,
+            10_002,
         ),
-        Message::ToolResult(ToolResult::succeeded("call-1", "a very long tool result").into()),
-    ];
+        (
+            "tool result",
+            Message::ToolResult(ToolResult::succeeded("call-1", long.clone()).into()),
+            3_999,
+            26_002,
+        ),
+        // The arguments' opening quote makes two bytes before the first `é`.
+        (
+            "tool call",
+            Message::Assistant(
+                vec![ContentBlock::ToolCall(ToolCall::new(
+                    "call-1".into(),
+                    "bash".into(),
+                    json!(long),
+                ))]
+                .into(),
+            ),
+            2_000,
+            28_003,
+        ),
+    ] {
+        let rendered = pieces(&[message]).concat();
+        let mark = format!("\n[... {clipped} bytes clipped ...]\n");
 
-    let rendered = render_transcript(
-        Some("a system prompt far past the budget"),
-        &messages,
-        budget,
-    );
-
-    assert_eq!(
-        rendered,
-        "# Executor system prompt\n\
-         \n\
-         a system p\n\
-         [... 25 bytes clipped ...]\n\
-         \n\
-         # Session transcript\n\
-         \n\
-         ## assistant\n\
-         \n\
-         tool call: bash (id call-1)\n\
-         arguments: {\"command\":\"\n\
-         [... 31 bytes clipped ...]\n\
-         \n\
-         ## tool result call-1 (ok)\n\
-         \n\
-         a very l\n\
-         [... 15 bytes clipped ...]\n"
-    );
-}
-
-#[test]
-fn elides_the_middle_and_keeps_both_ends_of_a_long_session() {
-    let budget = TranscriptBudget {
-        body_bytes: 2_000,
-        ..DEFAULT_TRANSCRIPT_BUDGET
-    };
-    let mut messages = vec![Message::user_text("the original request")];
-    for index in 0..200 {
-        messages.push(Message::assistant_text(format!("step {index}")));
+        let (before, after) = rendered.split_once(&mark).expect(case);
+        assert_eq!(after, "", "{case}");
+        let item = &before[before.find("aé").expect(case)..];
+        let quote = usize::from(case == "tool call");
+        assert_eq!(item.len() + quote, kept, "{case}");
     }
-    messages.push(Message::user_text("the latest request"));
-
-    let rendered = render_transcript(None, &messages, budget);
-
-    assert!(rendered.contains("the original request"), "{rendered}");
-    assert!(rendered.contains("the latest request"), "{rendered}");
-    assert!(rendered.contains("step 0"), "{rendered}");
-    assert!(!rendered.contains("step 100"), "{rendered}");
-    assert!(
-        rendered.contains("bytes of the middle of the session elided"),
-        "{rendered}"
-    );
-    let body = rendered
-        .strip_prefix("# Session transcript\n")
-        .expect("transcript header");
-    assert!(body.len() <= budget.body_bytes, "body was {}", body.len());
 }
 
+// Covers: a piece that changes between two calls costs the whole cached
+// conversation again, so pieces may only move when the middle is left out,
+// which must stay rare, and never the opening with the original request.
+// Owner: conversation pieces
 #[test]
-fn clips_on_character_boundaries() {
-    let budget = TranscriptBudget {
-        body_bytes: 1_000_000,
-        system_prompt_bytes: 5,
-        ..DEFAULT_TRANSCRIPT_BUDGET
+fn pieces_stay_the_same_while_the_session_grows() {
+    let limits = Limits {
+        piece: 100,
+        opening: 300,
+        full: 1_500,
+        recent: 600,
     };
+    let mut history = vec![
+        Message::System("rules".into()),
+        Message::user_text("the original request"),
+    ];
+    let mut before = pieces_within(&history, limits);
+    let mut moved = 0;
+    for step in 0..400 {
+        history.push(Message::assistant_text(format!("step {step}")));
+        let now = pieces_within(&history, limits);
 
-    let rendered = render_transcript(Some("héllo wörld"), &[], budget);
-
-    assert_eq!(
-        rendered,
-        "# Executor system prompt\n\
-         \n\
-         héll\n\
-         [... 8 bytes clipped ...]\n\
-         \n\
-         # Session transcript\n\
-         \n\
-         The session has no messages yet.\n"
-    );
+        let settled = &before[..before.len() - 1];
+        if !now.starts_with(settled) {
+            moved += 1;
+            // Header and opening stay even then.
+            assert_eq!(now[..3], before[..3], "step {step}");
+        }
+        assert!(now[1].contains("the original request"), "step {step}");
+        assert!(now.last().unwrap().ends_with(&format!("step {step}\n")));
+        // What is given beyond `full` is the header, the mark and the
+        // growing piece.
+        assert!(bytes(&now) <= limits.full + 250, "step {step}");
+        before = now;
+    }
+    // 400 steps are about 10,000 bytes, and each cut makes room for 600 or more.
+    assert!((8..=16).contains(&moved), "moved {moved} times");
 }
 
 // Covers: summaries and host-restated checklists reach the advisor with their
 // attribution intact, never under the `## user` header.
-// Owner: advisor transcript renderer
+// Owner: conversation renderer
 #[test]
 fn labels_compaction_context_without_user_attribution() {
     let todo = crate::tools::todo::TodoState::default();
@@ -285,7 +261,7 @@ fn labels_compaction_context_without_user_attribution() {
         Message::user_text("continue"),
     ];
 
-    let rendered = render_transcript(None, &messages, generous());
+    let rendered = pieces(&messages).concat();
 
     assert_eq!(
         rendered,

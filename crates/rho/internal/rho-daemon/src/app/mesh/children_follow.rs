@@ -4,8 +4,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use rho_protocol::{
-    methods::JobList, Client, DaemonFeature, DaemonId, FinishedJobs, JobChangedParams, JobKind,
-    JobListParams, JobSummary, SessionId,
+    methods::JobList, Client, DaemonId, FinishedJobs, JobChangedParams, JobKind, JobListParams,
+    JobSummary, SessionId,
 };
 use serde::{Serialize, Serializer};
 use tokio::{sync::mpsc, task::JoinSet};
@@ -19,12 +19,6 @@ pub(in crate::app::mesh) fn follow(
     client: &Arc<Client>,
 ) -> Option<mpsc::Sender<JobChangedParams>> {
     let reach = MeshReach::get()?;
-    if !client
-        .daemon_features()
-        .contains(&DaemonFeature::LinkedJobChanges)
-    {
-        return None;
-    }
     // Hand off one delta at a time. Persistence never runs on this path.
     let (send, mut changes) = mpsc::channel(1);
     let client = Arc::clone(client);

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{AuthKey, AuthList, DevicePair, LimitsRead},
-    AnyPairing, AuthKeyParams, AuthListParams, DaemonFeature, DevicePairParams, ErrorCode,
-    LimitsFailure, LimitsReadParams, LimitsScope, LimitsSectionId, PairRequest, PairResponse,
+    AuthKeyParams, AuthListParams, DevicePairParams, ErrorCode, LimitsFailure, LimitsReadParams,
+    LimitsScope, LimitsSectionId, PairRequest, PairResponse, Pairing,
 };
 use rho_tui_pty::Key;
 
@@ -46,7 +46,7 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
     let pairing = owner
         .request::<DevicePair>(&DevicePairParams::unnamed())
         .await?;
-    let Ok(AnyPairing::Code(code)) = pairing.pairing.parse::<AnyPairing>() else {
+    let Ok(Pairing::Code(code)) = pairing.pairing.parse::<Pairing>() else {
         panic!("expected code")
     };
     let device: PairResponse = reqwest::Client::builder()
@@ -88,9 +88,6 @@ async fn paired_proxy_limits_follow_model_access() -> anyhow::Result<()> {
         .sections
         .is_empty());
 
-    assert!(phone
-        .daemon_features()
-        .contains(&DaemonFeature::DeviceLimits));
     let direct = snapshot.clone().with_direct_providers();
     let local = owner.request::<LimitsRead>(&snapshot).await?;
     let paired = phone.request::<LimitsRead>(&direct).await?;

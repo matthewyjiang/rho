@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Something a daemon does that one of an earlier release may not, which it
-/// names in [`super::HelloAnswer::features`]. Later releases may add features.
+/// names in [`super::HelloResponse::features`]. Later releases may add features.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]

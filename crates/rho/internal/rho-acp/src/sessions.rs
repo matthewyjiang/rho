@@ -281,7 +281,6 @@ impl Attacher for Daemon {
     ) -> Pin<Box<dyn Future<Output = Result<SessionAttachResponse, AcpError>> + Send + 'a>> {
         Box::pin(async move {
             let link = self.link().await.map_err(daemon::unreachable)?;
-            refuse_unapplied_system_prompt(&link, setup)?;
             let params =
                 SessionAttachParams::new(session.clone(), ClientEnvironment::of_this_process())
                     .with_after(after.cloned())
@@ -343,20 +342,6 @@ impl Attacher for Daemon {
             }
         });
     }
-}
-
-/// Refuses `setup`'s system prompt when the daemon behind `link` does not
-/// apply one ([`rho_protocol::DaemonFeature::SystemPrompts`]): it would open
-/// the session without it, and v2 requires a refusal of a prompt the agent
-/// can't apply.
-fn refuse_unapplied_system_prompt(link: &Link, setup: &SessionSetup) -> Result<(), AcpError> {
-    if setup.system_prompt.is_none() || link.applies_system_prompts() {
-        return Ok(());
-    }
-    Err(AcpError::invalid_params().data(
-        "the running rho daemon is too old to apply systemPrompt; \
-         run `rho daemon restart` to replace it with this build",
-    ))
 }
 
 /// One session open on this host.
@@ -615,7 +600,6 @@ impl Adapter {
             self.negotiated.get(),
         );
         let link = self.daemon.link().await.map_err(daemon::unreachable)?;
-        refuse_unapplied_system_prompt(&link, &setup)?;
         let created = link
             .request::<SessionNew>(
                 &SessionNewParams::new(cwd, ClientEnvironment::of_this_process())
@@ -685,12 +669,9 @@ impl Adapter {
             system_prompt,
             self.negotiated.get(),
         );
-        // Before the session's attachment is touched; the attach checks
-        // again on the connection it goes over.
-        refuse_unapplied_system_prompt(
-            &*self.daemon.link().await.map_err(daemon::unreachable)?,
-            &setup,
-        )?;
+        // Before the session's attachment is touched, which a daemon that
+        // can't be reached leaves as it is.
+        self.daemon.link().await.map_err(daemon::unreachable)?;
         if let Some(live) = self.sessions.get(&session_id.0) {
             let attachment = *live.shared.attachment.borrow();
             match (if_open, attachment) {

@@ -13,7 +13,7 @@
 
 use std::time::Instant;
 
-use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
+use rho_protocol::{PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
     daemon_failure::DaemonFailure,
@@ -21,7 +21,6 @@ use super::{
     daemon_session::{CameBack, PromptNotSent},
     drafts,
     during_turn::RunningTerminalError,
-    message_queue::RESTART_TO_QUEUE,
     App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
     TurnPrompt,
 };
@@ -100,7 +99,7 @@ impl App {
         };
         self.show_taken_daemon_views(terminal).await?;
         if let Err(error) = &opened {
-            self.insert_entry(&Entry::Error(format!("{failure}: {error:#}")));
+            self.insert_failure(failure, error);
         }
         Ok(opened.ok())
     }
@@ -183,15 +182,8 @@ impl App {
             Some(
                 TurnOutcome::Failed { .. } | TurnOutcome::Cancelled | TurnOutcome::TimedOut { .. },
             ) => {}
-            None if failure.and_then(DaemonFailure::error_code) == Some(ErrorCode::SessionBusy)
-                && !self.info.session.daemon.keeps_messages() =>
-            {
-                self.say_refused(RESTART_TO_QUEUE.to_owned());
-            }
             // Not sent, or ended in a way this rho cannot show.
-            Some(_) | None => self.insert_entry(&Entry::Error(format!(
-                "could not send the prompt: {error:#}"
-            ))),
+            Some(_) | None => self.insert_failure("could not send the prompt", &error),
         }
         let mut draft = drafts::unsent(&turn.display, &paste_segments, &media);
         draft.message.copies.unanswered = unanswered.into_iter().collect();

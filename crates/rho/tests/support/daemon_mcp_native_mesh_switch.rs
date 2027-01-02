@@ -44,7 +44,7 @@ impl Machine {
         sandbox.set_permission_mode("bypass");
         write_identity(&sandbox.isolated.rho_home(), name, id);
         let client = sandbox.start_titling_daemon("tool-call").await;
-        let (bridge, address, gate) = Gate::serve_bridge(&sandbox, /*hides*/ None).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&sandbox).await;
         Self {
             sandbox,
             client,

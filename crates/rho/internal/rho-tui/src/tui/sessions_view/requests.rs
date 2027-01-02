@@ -11,10 +11,7 @@ use rho_protocol::{
 };
 
 use super::{keys::NewSession, leftovers::Leftover, reads::Update, SessionsView};
-use crate::tui::{
-    message_queue::RESTART_TO_STEER,
-    session_requests::{message, new_session, open, prompt},
-};
+use crate::tui::session_requests::{message, new_session, open, prompt};
 use rho_daemon_link::daemon_client::Daemon;
 
 impl SessionsView {
@@ -92,24 +89,16 @@ impl SessionsView {
     }
 
     pub(super) fn send_message(&self, session: SessionId, text: String) {
-        let under_way = self
-            .nodes
-            .iter()
-            .any(|node| node.session.as_ref() == Some(&session) && node.in_progress);
         let typed = Leftover::message(session.clone(), text.clone());
         let typed = self.outlet.under_way(typed);
         self.request(|daemon| async move {
             let sent = message(daemon, session.clone(), text.clone()).await;
             typed.answered();
-            match sent {
-                Ok(false) if under_way => Some(Update::Refused(RESTART_TO_STEER.to_owned())),
-                Ok(_) => None,
-                Err(error) => Some(Update::NotSent {
-                    session,
-                    text,
-                    why: format!("could not send the message: {error}"),
-                }),
-            }
+            sent.err().map(|error| Update::NotSent {
+                session,
+                text,
+                why: format!("could not send the message: {error}"),
+            })
         });
     }
 

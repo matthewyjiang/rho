@@ -1,11 +1,10 @@
 //! A stand-in for the daemon host, so transport tests need no app code.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use rho_protocol::{
-    BuildId, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus, ErrorCode,
-    JobListResponse, ReplaceParams, ReplaceResponse, RpcError, Service, SettingsService,
-    StoreSelectedBy, PROTOCOL_VERSION,
+    BuildId, CredentialStoreKind, CredentialStoreStatus, DaemonStatus, ErrorCode, JobListResponse,
+    ReplaceParams, ReplaceResponse, RpcError, Service, SettingsService, StoreSelectedBy,
 };
 
 use super::{
@@ -51,24 +50,16 @@ impl RefusingListener {
 
 /// Answers `status` with [`test_status`] and, like the real host, ends the
 /// daemon on `rho/daemon/stop`, `rho/daemon/restart`, and
-/// `rho/daemon/replace` by requesting its shutdown, naming the features it
-/// was made with. It hosts no sessions, and leaves every other method to
+/// `rho/daemon/replace` by requesting its shutdown. It hosts no sessions, and leaves every other method to
 /// [`Service`]'s defaults.
 pub struct StubHost {
     shutdown: Shutdown,
-    features: BTreeSet<DaemonFeature>,
 }
 
 impl StubHost {
     pub fn new(shutdown: &Shutdown) -> Arc<Self> {
-        Self::naming(shutdown, BTreeSet::new())
-    }
-
-    /// A stub whose hello answer names `features`.
-    pub fn naming(shutdown: &Shutdown, features: BTreeSet<DaemonFeature>) -> Arc<Self> {
         Arc::new(Self {
             shutdown: shutdown.clone(),
-            features,
         })
     }
 }
@@ -81,22 +72,16 @@ const UNUSED: rho_protocol::RestartCost = rho_protocol::RestartCost {
 
 /// What [`StubHost`] reports, distinct from any real daemon's status.
 pub(super) fn test_status() -> DaemonStatus {
-    DaemonStatus {
-        pid: 0,
-        version: "test".to_owned(),
-        protocol: PROTOCOL_VERSION,
-        started_at: 0,
-        uptime_secs: 0,
-        jobs: 0,
-        in_progress: 0,
-        socket: "/test/daemon.sock".into(),
-        credential_store: CredentialStoreStatus {
+    DaemonStatus::new(
+        0,
+        "test",
+        "/test/daemon.sock",
+        CredentialStoreStatus {
             store: CredentialStoreKind::File,
             selected_by: StoreSelectedBy::Environment,
             unreachable: None,
         },
-        upgrade: None,
-    }
+    )
 }
 
 impl Service for StubHost {
@@ -118,10 +103,6 @@ impl Service for StubHost {
 
     async fn stop(&self) {
         self.shutdown.request(Ending::Stop, |_| {});
-    }
-
-    fn features(&self) -> BTreeSet<DaemonFeature> {
-        self.features.clone()
     }
 
     async fn replace(&self, _: ReplaceParams) -> Result<ReplaceResponse, RpcError> {

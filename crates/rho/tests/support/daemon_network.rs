@@ -5,7 +5,7 @@
 use futures_util::{SinkExt, StreamExt};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{StatusAnswered, DAEMON_STOPPING},
+    methods::{Status, DAEMON_STOPPING},
     NetworkAddress, NetworkService, StatusParams, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
@@ -97,7 +97,7 @@ impl Bridge {
         sandbox
             .poll_until("the daemon to serve the bridge", async || {
                 let client = sandbox.connect().await;
-                let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+                let status = client.request::<Status>(&StatusParams {}).await;
                 let network = status.unwrap().network?;
                 let mut addresses = network.addresses.into_iter();
                 let on = addresses.find(|on| on.serves.contains(&NetworkService::Bridge))?;
@@ -134,10 +134,7 @@ impl Bridge {
 /// Where the daemon says it was set to listen.
 async fn addresses(sandbox: &Sandbox) -> Vec<NetworkAddress> {
     let client = sandbox.connect().await;
-    let status = client
-        .request::<StatusAnswered>(&StatusParams {})
-        .await
-        .unwrap();
+    let status = client.request::<Status>(&StatusParams {}).await.unwrap();
     let network = status.network.expect("the daemon was set to listen");
     assert_eq!(network.problem, None);
     network.addresses

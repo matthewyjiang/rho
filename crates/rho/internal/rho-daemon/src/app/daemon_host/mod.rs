@@ -34,7 +34,7 @@ use std::{
 use rho_protocol::methods::*;
 use rho_protocol::{
     BuildId, ConfigWatch, JobWatch, LoginStream, ModelWatch, ProtocolVersion, RestartCost,
-    RpcError, Service, SettingsService, Subscription, PROTOCOL_VERSION,
+    RpcError, Service, SettingsService, Subscription,
 };
 use rho_providers::credentials::CredentialStoreBackend;
 
@@ -335,33 +335,25 @@ impl DaemonHost {
 
 impl Service for DaemonHost {
     async fn status(&self) -> DaemonStatus {
-        let in_progress = self.jobs.in_progress();
-        DaemonStatus {
-            pid: std::process::id(),
-            version: env!("RHO_APP_VERSION").to_owned(),
-            protocol: PROTOCOL_VERSION,
-            started_at: self.started_at,
-            uptime_secs: self.started.elapsed().as_secs(),
-            jobs: u64::try_from(in_progress).unwrap_or(u64::MAX),
-            in_progress: self.in_progress(),
-            socket: self.socket.clone(),
-            credential_store: store::status(self.store_environment).await,
-            upgrade: self.upgrades.pending().map(|version| PendingUpgrade {
-                version,
-                waiting_for: self.in_progress(),
-            }),
-        }
-    }
-
-    async fn answer_status(&self) -> DaemonStatusAnswer {
+        let credential_store = store::status(self.store_environment).await;
+        let version = env!("RHO_APP_VERSION");
+        let mut status =
+            DaemonStatus::new(std::process::id(), version, &*self.socket, credential_store);
+        status.started_at = self.started_at;
+        status.uptime_secs = self.started.elapsed().as_secs();
+        status.jobs = u64::try_from(self.jobs.in_progress()).unwrap_or(u64::MAX);
+        status.in_progress = self.in_progress();
+        status.upgrade = self.upgrades.pending().map(|version| PendingUpgrade {
+            version,
+            waiting_for: status.in_progress,
+        });
         // The asking connection is one of them.
-        let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
-        let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
-        let now = self.network.as_ref();
-        let network = now.and_then(|now| now.borrow().clone());
-        answer.network = network.map(|network| network.report());
-        answer.service = crate::app::daemon_http::setup::service_state().await;
-        answer
+        status.clients = Some(self.clients.load(Ordering::Relaxed).saturating_sub(1));
+        let network = self.network.as_ref();
+        let network = network.and_then(|network| network.borrow().clone());
+        status.network = network.map(|network| network.report());
+        status.service = crate::app::daemon_http::setup::service_state().await;
+        status
     }
 
     fn identity(&self) -> Option<DaemonIdentity> {
@@ -373,16 +365,12 @@ impl Service for DaemonHost {
         self.upgrades.heard(client);
     }
 
-    fn left(&self) {
-        self.clients.fetch_sub(1, Ordering::Relaxed);
-    }
-
     fn host(&self) -> &impl rho_protocol::HostService {
         &self.machine
     }
 
-    fn left_connection(&self, connection: rho_protocol::ConnectionId) {
-        self.left();
+    fn left(&self, connection: rho_protocol::ConnectionId) {
+        self.clients.fetch_sub(1, Ordering::Relaxed);
         #[cfg(feature = "browser")]
         self.sessions.browser_connection_left(connection);
         self.monitor.discard(connection);
@@ -876,7 +864,7 @@ impl Service for DaemonHost {
     ) -> Result<
         (
             rho_protocol::BrowserWatchResponse,
-            rho_protocol::BrowserFrames,
+            rho_protocol::BrowserRelay,
         ),
         RpcError,
     > {
@@ -900,7 +888,7 @@ impl Service for DaemonHost {
     }
 
     #[cfg(feature = "browser")]
-    async fn control_browser_from(
+    async fn control_browser(
         &self,
         connection: rho_protocol::ConnectionId,
         params: rho_protocol::BrowserControlParams,

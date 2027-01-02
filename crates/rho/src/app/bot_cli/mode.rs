@@ -1,6 +1,5 @@
 //! The mode that work started from a channel runs in.
 
-use anyhow::Context as _;
 use rho_protocol::{methods, BotChannel, BotChannelDefaultModeParams, PermissionMode as Wire};
 
 use super::{added, Selected, RESTART};
@@ -18,7 +17,7 @@ pub(super) async fn set(
     if channel.default_mode.is_none() {
         anyhow::bail!("the Rho that runs is older than this one; {RESTART}");
     }
-    let bot = client.id.clone().context(RESTART)?;
+    let bot = client.id.clone();
     let params = BotChannelDefaultModeParams::new(bot, channel.id.clone(), mode);
     client
         .rpc

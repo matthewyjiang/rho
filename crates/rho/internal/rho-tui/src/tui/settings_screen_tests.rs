@@ -17,7 +17,7 @@ use crate::tui::{
     model_names::tests::with_catalog_names,
     streaming_mode::StreamingMode,
     sync_config::ConfigScope,
-    sync_state::SyncUpdate,
+    sync_state::{SyncReading, SyncUpdate},
     tests::test_app,
     text_input::TextInput,
 };
@@ -314,6 +314,7 @@ fn open_config(page: &ConfigPage, row: &str, held: Held) -> App {
         no_values(),
         no_values(),
         ListedModels::Unlisted(String::new()),
+        SyncReading::Failed(String::new()),
     ));
     app.show_sync_update(read(held));
     let mut category = app.config_page_picker(&agent_page()).unwrap();

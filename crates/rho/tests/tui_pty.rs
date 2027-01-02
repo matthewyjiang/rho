@@ -27,6 +27,8 @@ mod devin_login;
 mod key_checking_provider;
 #[path = "support/tui_pty_login.rs"]
 mod login;
+#[path = "support/tui_pty_older_window.rs"]
+mod older_window;
 #[path = "support/tui_pty_seen.rs"]
 mod seen;
 #[path = "support/seen_state.rs"]
@@ -2177,8 +2179,9 @@ fn daemon_session_takes_context_added_without_a_turn() {
 }
 
 // Covers: `/add-dir` widens the daemon's session, which a reopening TUI
-// still lists, and `/context` and `/hooks` show the daemon's reports; `/hooks`
-// never calls a hooks file it could not read not found.
+// still lists, `/remove-dir` narrows it, also across a daemon restart, and
+// `/context` and `/hooks` show the daemon's reports; `/hooks` never calls a
+// hooks file it could not read not found.
 // Owner: interactive TUI as a daemon client (#1667)
 #[test]
 fn daemon_session_adds_a_directory_and_reports_on_itself() {

@@ -15,26 +15,21 @@ use thiserror::Error;
 use rho_sessions::credential_store::renewals::usage_renewal;
 
 use {
-    rho_providers::auth::{
-        account_login::AccountError,
-        account_token::{AccountSignIn, AccountTokenSource},
-        xai_token::refresh_xai_tokens,
-    },
+    rho_providers::auth::xai_token::refresh_xai_tokens,
     rho_providers::credentials::{
-        load_codex_tokens, load_provider_api_key, load_xai_tokens, save_refreshed_xai_tokens,
-        AccountTokens, CodexTokens, CredentialStore, XaiTokens,
+        load_codex_tokens, load_xai_tokens, save_refreshed_xai_tokens, CodexTokens,
+        CredentialStore, XaiTokens,
     },
     rho_providers::provider::XAI_TOKENS_ACCOUNT,
+    rho_providers::provider_limits::{Bar, BarWindow, LimitsLogin, ProviderLimits},
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
 
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const CODEX_ACCOUNT_HEADER: &str = "ChatGPT-Account-Id";
-const KIMI_USAGE_URL: &str = "https://api.kimi.com/coding/v1/usages";
 const XAI_BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const XAI_TOKEN_AUTH_HEADER: &str = "xai-grok-cli";
 const XAI_CLIENT_VERSION: &str = "0.2.93";
-const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ProviderUsageLimits {
@@ -42,7 +37,35 @@ pub(crate) struct ProviderUsageLimits {
     pub partial: bool,
 }
 
+/// What of a label or note is shown. Rho's own are far shorter; a
+/// provider's file can hold somebody else's words.
+const WORDS_MAX_CHARS: usize = 40;
+
 impl ProviderUsageLimits {
+    /// The bars that a provider's file read.
+    fn from_bars(bars: Vec<Option<Bar>>) -> Self {
+        let words = |text: String| -> String {
+            let clean = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+            clean.take(WORDS_MAX_CHARS).collect()
+        };
+        Self::reported(bars.into_iter().map(|bar| {
+            let bar = bar?;
+            let resets_at_unix = match bar.resets {
+                Some(time) => Some(parse_unix_timestamp(&time)?),
+                None => None,
+            };
+            Some(UsageLimitWindow {
+                label: match bar.window {
+                    BarWindow::Seconds(seconds) => window_label(seconds),
+                    BarWindow::Named(name) => words(name),
+                },
+                remaining_percent: Some((bar.left * 100.0).clamp(0.0, 100.0)),
+                resets_at_unix,
+                note: bar.note.map(words),
+            })
+        }))
+    }
+
     /// Only reported meters belong here. A missing optional meter isn't an
     /// error, but a meter we could not read must not erase the last good set.
     fn reported(meters: impl IntoIterator<Item = Option<UsageLimitWindow>>) -> Self {
@@ -72,8 +95,8 @@ pub struct UsageLimitWindow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UsageProviderKind {
     Codex,
-    KimiCode,
-    OpenCodeGo,
+    /// A provider whose file reads its limits, by id.
+    File(&'static str),
     Xai,
     /// `agy usage --json`, when `agy` is on the user's `PATH`.
     Antigravity,
@@ -155,6 +178,32 @@ async fn decode_usage_payload<T: serde::de::DeserializeOwned>(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| UsageLimitsError::InvalidReport)
+}
+
+/// Asks the provider, and has its file read the answer.
+async fn read_file_limits(
+    client: &reqwest::Client,
+    limits: &ProviderLimits,
+    login: &LimitsLogin,
+) -> Result<ProviderUsageLimits, UsageLimitsError> {
+    let provider = limits.provider.display_name;
+    let response = limits.request(client, login).await.map_err(|error| {
+        tracing::warn!(target: "rho_coding_agent::usage_limits", %error, provider, "could not ask for limits");
+        UsageLimitsError::InvalidReport
+    })?;
+    file_bars(limits, decode_usage_payload(response, provider).await?).await
+}
+
+async fn file_bars(
+    limits: &ProviderLimits,
+    answer: serde_json::Value,
+) -> Result<ProviderUsageLimits, UsageLimitsError> {
+    let bars = limits.bars(answer).await.map_err(|error| {
+        let provider = limits.provider.display_name;
+        tracing::warn!(target: "rho_coding_agent::usage_limits", %error, provider, "its file could not read the limits");
+        UsageLimitsError::InvalidReport
+    })?;
+    Ok(ProviderUsageLimits::from_bars(bars))
 }
 
 /// Finishes the request/refresh/retry ladder shared by every usage source.
@@ -412,91 +461,6 @@ impl UsageProvider for CodexUsage {
     }
 }
 
-struct KimiUsage;
-
-impl KimiUsage {
-    fn sign_in() -> &'static AccountSignIn {
-        AccountSignIn::find("kimi-oauth").expect("Kimi Code is built in")
-    }
-}
-
-impl UsageProvider for KimiUsage {
-    type Tokens = AccountTokens;
-    type Payload = KimiUsagePayload;
-
-    const PROVIDER: &'static str = "Kimi Code";
-    const LOGIN: &'static str = "/login kimi-code";
-    const URL: &'static str = KIMI_USAGE_URL;
-
-    fn configured_tokens(
-        store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<AccountTokens, TokenAuthSource> {
-        Ok(Self::sign_in().tokens(store)?.map(|(source, tokens)| {
-            let source = match source {
-                AccountTokenSource::Env => TokenAuthSource::Env,
-                AccountTokenSource::Store => TokenAuthSource::Store,
-            };
-            (tokens, source)
-        }))
-    }
-
-    fn authorize(
-        request: reqwest::RequestBuilder,
-        tokens: &AccountTokens,
-    ) -> reqwest::RequestBuilder {
-        request
-            .bearer_auth(&tokens.access_token)
-            .header(reqwest::header::ACCEPT, "application/json")
-    }
-
-    fn refresh<'a>(
-        client: &'a reqwest::Client,
-        store: &'a dyn CredentialStore,
-        tokens: &'a AccountTokens,
-        source: TokenAuthSource,
-    ) -> RefreshFuture<'a, AccountTokens> {
-        Box::pin(async move {
-            if source != TokenAuthSource::Store {
-                return Ok(None);
-            }
-            let (gate, pinned) = store.renewal_gate(Self::sign_in().account())?;
-            let _guard = usage_renewal(gate).await?;
-            let store = pinned.as_deref().unwrap_or(store);
-            let Some(current) = fresh_tokens::<AccountTokens>(store, Self::sign_in().account())?
-            else {
-                return Ok(None);
-            };
-            if &current != tokens
-                && current
-                    .expires_at_unix
-                    .is_none_or(|expiry| expiry > now_unix())
-            {
-                return Ok(Some(current));
-            }
-            let Some(refresh_token) = current.refresh_token.as_deref() else {
-                return Ok(None);
-            };
-            let refreshed =
-                Self::sign_in()
-                    .renew(client, refresh_token)
-                    .await
-                    .map_err(|error| UsageLimitsError::Refresh {
-                        provider: Self::PROVIDER,
-                        detail: match error {
-                            AccountError::Timeout => "timed out; try again".into(),
-                            error => error.to_string(),
-                        },
-                    })?;
-            Self::sign_in().save_renewed(store, &current, &refreshed)?;
-            Ok(Some(refreshed))
-        })
-    }
-
-    fn windows(payload: KimiUsagePayload) -> ProviderUsageLimits {
-        payload.windows()
-    }
-}
-
 struct XaiUsage;
 
 impl XaiUsage {
@@ -594,70 +558,6 @@ impl UsageProvider for XaiUsage {
     }
 }
 
-struct OpenCodeGoUsage;
-
-#[derive(Clone, PartialEq, Eq, Serialize)]
-struct OpenCodeGoKey(String);
-
-/// Redacted so assertion and log output never print the secret; credential
-/// types in this codebase must not expose their value through `Debug`.
-impl std::fmt::Debug for OpenCodeGoKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("OpenCodeGoKey(redacted)")
-    }
-}
-
-impl OpenCodeGoUsage {
-    fn configured_tokens_from(
-        store: &dyn CredentialStore,
-        env_api_key: Option<String>,
-    ) -> ConfiguredTokens<OpenCodeGoKey, TokenAuthSource> {
-        if let Some(api_key) = env_api_key.filter(|key| !key.trim().is_empty()) {
-            return Ok(Some((OpenCodeGoKey(api_key), TokenAuthSource::Env)));
-        }
-        Ok(load_provider_api_key(store, "opencode-go")?
-            .filter(|key| !key.trim().is_empty())
-            .map(|key| (OpenCodeGoKey(key), TokenAuthSource::Store)))
-    }
-}
-
-impl UsageProvider for OpenCodeGoUsage {
-    type Tokens = OpenCodeGoKey;
-    type Payload = OpenCodeGoUsagePayload;
-
-    const PROVIDER: &'static str = "OpenCode Go";
-    const LOGIN: &'static str = "/login opencode-go";
-    const URL: &'static str = OPENCODE_GO_USAGE_URL;
-
-    fn configured_tokens(
-        store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<OpenCodeGoKey, TokenAuthSource> {
-        Self::configured_tokens_from(store, store.environment_variable("OPENCODE_API_KEY"))
-    }
-
-    fn authorize(
-        request: reqwest::RequestBuilder,
-        tokens: &OpenCodeGoKey,
-    ) -> reqwest::RequestBuilder {
-        request
-            .bearer_auth(&tokens.0)
-            .header(reqwest::header::ACCEPT, "application/json")
-    }
-
-    fn refresh<'a>(
-        _client: &'a reqwest::Client,
-        _store: &'a dyn CredentialStore,
-        _tokens: &'a OpenCodeGoKey,
-        _source: TokenAuthSource,
-    ) -> RefreshFuture<'a, OpenCodeGoKey> {
-        Box::pin(async move { Ok(None) })
-    }
-
-    fn windows(payload: OpenCodeGoUsagePayload) -> ProviderUsageLimits {
-        payload.windows()
-    }
-}
-
 #[derive(Deserialize)]
 struct CodexUsagePayload {
     rate_limit: Option<CodexRateLimit>,
@@ -700,113 +600,6 @@ impl From<CodexLimitWindow> for UsageLimitWindow {
             resets_at_unix: Some(window.reset_at),
             note: None,
         }
-    }
-}
-
-#[derive(Deserialize)]
-struct KimiUsagePayload {
-    usage: Option<KimiUsageDetail>,
-    #[serde(default)]
-    limits: Vec<KimiUsageLimit>,
-}
-
-#[derive(Deserialize)]
-struct KimiUsageLimit {
-    window: Option<KimiUsageWindow>,
-    detail: KimiUsageDetail,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KimiUsageWindow {
-    duration: i64,
-    time_unit: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KimiUsageDetail {
-    limit: KimiNumber,
-    used: Option<KimiNumber>,
-    remaining: Option<KimiNumber>,
-    reset_time: String,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum KimiNumber {
-    Number(f64),
-    String(String),
-}
-
-impl KimiNumber {
-    fn value(&self) -> Option<f64> {
-        match self {
-            Self::Number(value) => Some(*value),
-            Self::String(value) => value.parse::<f64>().ok().filter(|n| n.is_finite()),
-        }
-    }
-}
-
-impl KimiUsagePayload {
-    fn windows(self) -> ProviderUsageLimits {
-        ProviderUsageLimits::reported(
-            self.limits
-                .into_iter()
-                .map(|limit| {
-                    let label = limit
-                        .window
-                        .as_ref()
-                        .and_then(KimiUsageWindow::label)
-                        .unwrap_or_else(|| "Usage".into());
-                    limit.detail.into_window(label)
-                })
-                .chain(
-                    self.usage
-                        .into_iter()
-                        .map(|detail| detail.into_window("Weekly".into())),
-                ),
-        )
-    }
-}
-
-impl KimiUsageWindow {
-    fn label(&self) -> Option<String> {
-        let seconds = if self.time_unit.contains("MINUTE") {
-            self.duration.checked_mul(60)?
-        } else if self.time_unit.contains("HOUR") {
-            self.duration.checked_mul(60 * 60)?
-        } else if self.time_unit.contains("DAY") {
-            self.duration.checked_mul(24 * 60 * 60)?
-        } else {
-            return None;
-        };
-        Some(window_label(seconds))
-    }
-}
-
-impl KimiUsageDetail {
-    fn into_window(self, label: String) -> Option<UsageLimitWindow> {
-        let limit = self.limit.value()?;
-        if limit <= 0.0 {
-            return None;
-        }
-        let remaining = self
-            .remaining
-            .as_ref()
-            .and_then(KimiNumber::value)
-            .or_else(|| {
-                self.used
-                    .as_ref()
-                    .and_then(KimiNumber::value)
-                    .map(|used| limit - used)
-            })?;
-        Some(UsageLimitWindow {
-            label,
-            remaining_percent: Some((remaining / limit * 100.0).clamp(0.0, 100.0)),
-            resets_at_unix: Some(parse_unix_timestamp(&self.reset_time)?),
-            note: None,
-        })
     }
 }
 
@@ -858,58 +651,6 @@ impl XaiBillingPayload {
             resets_at_unix: Some(resets_at_unix),
             note: None,
         })])
-    }
-}
-
-#[derive(Deserialize)]
-struct OpenCodeGoUsagePayload {
-    usage: Option<OpenCodeGoUsageWindows>,
-}
-
-#[derive(Deserialize)]
-struct OpenCodeGoUsageWindows {
-    rolling: Option<OpenCodeGoUsageWindow>,
-    weekly: Option<OpenCodeGoUsageWindow>,
-    monthly: Option<OpenCodeGoUsageWindow>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OpenCodeGoUsageWindow {
-    status: Option<String>,
-    percent: Option<f64>,
-    resets_at: Option<String>,
-}
-
-impl OpenCodeGoUsagePayload {
-    fn windows(self) -> ProviderUsageLimits {
-        let Some(usage) = self.usage else {
-            return ProviderUsageLimits::default();
-        };
-        ProviderUsageLimits::reported(
-            [
-                ("5-hour", usage.rolling),
-                ("Weekly", usage.weekly),
-                ("Monthly", usage.monthly),
-            ]
-            .into_iter()
-            .filter_map(|(label, window)| window.map(|window| window.into_window(label))),
-        )
-    }
-}
-
-impl OpenCodeGoUsageWindow {
-    fn into_window(self, label: &str) -> Option<UsageLimitWindow> {
-        let used = self.percent?;
-        Some(UsageLimitWindow {
-            label: label.into(),
-            remaining_percent: Some((100.0 - used).clamp(0.0, 100.0)),
-            resets_at_unix: self.resets_at.as_deref().and_then(parse_unix_timestamp),
-            note: match self.status.as_deref() {
-                Some("rate-limited") => Some("rate-limited".into()),
-                _ => None,
-            },
-        })
     }
 }
 

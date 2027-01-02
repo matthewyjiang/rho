@@ -106,7 +106,6 @@ impl App {
     /// Opens `/config`. The daemon looks for hand edits of `config.toml` only
     /// when something asks it for the settings, which reading what syncs does,
     /// also on a machine that doesn't sync; what it finds refreshes the page.
-    /// One too old to sync isn't asked.
     pub(super) fn open_daemon_config(&mut self) {
         self.config_scope = Some(ConfigScope::AllMachines);
         self.read_sync();

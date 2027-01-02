@@ -735,7 +735,7 @@ fn reattach_params(attachment: &Attachment, launch: &DaemonLaunch) -> SessionAtt
     launch.attach_query(
         SessionAttachParams::new(attachment.id.clone(), ClientEnvironment::of_this_process())
             .with_after(attachment.position.cursor().cloned())
-            .with_setup(launch.setup.clone()),
+            .with_setup(launch.setup_again()),
     )
 }
 

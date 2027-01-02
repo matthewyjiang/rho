@@ -11,16 +11,9 @@
 use rho_protocol::{SessionCapability, SessionQueue, TurnId};
 
 use super::{
-    daemon_prompt::prompt_content, drafts, during_turn::Delivery, notifications::Notification,
+    daemon_prompt::prompt_content, during_turn::Delivery, notifications::Notification,
     program_status::ProgramStatus, App, ChatMedia, DefaultTerminal, PasteSegment, TurnPrompt,
 };
-
-/// Said of a daemon from before the queue: this rho is newer, so restarting
-/// brings one that has it.
-pub(super) const RESTART_TO_QUEUE: &str = "Restart Rho to queue messages";
-
-/// Said of a daemon that only runs messages after the turn.
-pub(super) const RESTART_TO_STEER: &str = "This runs after the turn. Restart Rho to steer";
 
 impl App {
     /// Shows `queue`, what waits in the session now.
@@ -76,21 +69,12 @@ impl App {
     ) -> anyhow::Result<()> {
         self.clear_submitted_input();
         // What the person wants next is this, not what waits.
-        let daemon = &mut self.info.session.daemon;
-        daemon.forget_stop();
-        if !daemon.keeps_messages() {
-            self.show_draft(drafts::unsent(&prompt.display, &pastes, &media));
-            self.notify_status(RESTART_TO_QUEUE);
-            return Ok(());
-        }
+        self.info.session.daemon.forget_stop();
         let turn_reads = self.daemon_compact_turn.is_none() && self.takes_steers();
         let delivery = match delivery {
             Delivery::Steer if turn_reads => Delivery::Steer,
             Delivery::Steer | Delivery::AfterTurn => Delivery::AfterTurn,
         };
-        if delivery == Delivery::Steer && !self.info.session.daemon.keeps_steers() {
-            self.notify_status(RESTART_TO_STEER);
-        }
         let content = prompt_content(&prompt, &media);
         let sent = self
             .info

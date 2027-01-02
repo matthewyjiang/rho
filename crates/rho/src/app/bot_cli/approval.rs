@@ -1,7 +1,7 @@
 //! What needs the owner's approval in a channel.
 
 use anyhow::Context as _;
-use rho_protocol::{methods, BotChannel, BotChannelWorkApprovalParams, BotWorkApproval};
+use rho_protocol::{methods, BotApprovalSetting, BotChannel, BotChannelApprovalParams};
 
 use super::{added, Selected, RESTART};
 
@@ -30,9 +30,8 @@ pub(super) async fn set(
         .with_context(|| format!("the Rho that runs is older than this one; {RESTART}"))?;
     // Setting it anew would withdraw what waits.
     if now.required != required {
-        let bot = client.id.clone().context(RESTART)?;
-        let params =
-            BotChannelWorkApprovalParams::new(bot, channel.id.clone(), now.revision, required);
+        let bot = client.id.clone();
+        let params = BotChannelApprovalParams::new(bot, channel.id.clone(), now.revision, required);
         let rpc = client.rpc;
         let set = match what {
             Approval::Work => {
@@ -57,7 +56,7 @@ pub(super) async fn set(
 /// Both settings of `channel`.
 pub(super) fn line(channel: &BotChannel) -> String {
     // A daemon that doesn't say always asks.
-    let shown = |setting: &Option<BotWorkApproval>| match setting {
+    let shown = |setting: &Option<BotApprovalSetting>| match setting {
         Some(setting) if !setting.required => "off",
         _ => "on",
     };

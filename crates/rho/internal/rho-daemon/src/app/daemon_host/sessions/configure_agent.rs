@@ -39,6 +39,7 @@ pub(super) async fn agent_change(
         | Change::PersistentReasoning { .. }
         | Change::Context { .. }
         | Change::AddDirectory(_)
+        | Change::RemoveDirectory(_)
         | Change::ModelCatalog
         | Change::SelectNode(_)
         | Change::RewindWorkspace { .. } => {

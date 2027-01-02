@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ProtocolVersion, VersionFix, VersionMismatch, PROTOCOL_VERSION};
+use rho_protocol::{ProtocolVersion, VersionMismatch, PROTOCOL_VERSION};
 use tempfile::TempDir;
 
 use super::*;
@@ -45,12 +45,8 @@ async fn a_daemon_of_another_protocol_is_reported_as_incompatible() {
     let root = TempDir::new().unwrap();
     let paths = paths(&root);
     let mut listener = RefusingListener::bind(&paths);
-    let mismatch = VersionMismatch {
-        daemon: ProtocolVersion::new(0, 0),
-        client: PROTOCOL_VERSION,
-        fix: VersionFix::RestartDaemon,
-        restart: None,
-    };
+    let mismatch = VersionMismatch::between(ProtocolVersion::new(0, 0), PROTOCOL_VERSION)
+        .expect("they differ");
     let daemon = tokio::spawn(async move { listener.refuse_next(mismatch).await });
 
     let answer = ask(&paths, DEADLINE).await;

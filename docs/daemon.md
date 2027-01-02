@@ -499,7 +499,7 @@ A program that starts the daemon, such as a desktop client over SSH, can run `rh
 | --- | --- |
 | `Daemon` | The daemon's version is different from yours, or can't work with it ([Versions](#versions)). |
 | `Daemon socket` | The socket or its directory is open to other users. |
-| `Service` | A systemd unit of Rho's (`rho-daemon-http.service`), or one you saved for an MCP server (`rho-mcp.service`), is there but not enabled ([Running as a service](#running-as-a-service)). |
+| `Service` | The bridge's systemd unit (`rho-daemon-http.service`) is there but not enabled ([Running as a service](#running-as-a-service)), or a service you saved for an MCP server (`rho-mcp.service`, `dev.rho.mcp`) still is ([From separate services](#from-separate-services)). |
 | `Daemon environment` | The daemon's proxy settings or `RHO_LOG` differ from your shell's (Linux), or the daemon runs outside your login at the screen, where it can't use the login keychain (macOS). |
 | `Daemon credential store` | The daemon can't reach its credential store ([Credentials](#credentials)). |
 

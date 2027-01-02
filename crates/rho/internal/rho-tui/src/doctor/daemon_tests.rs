@@ -32,17 +32,18 @@ fn names(names: &[&str]) -> Vec<String> {
 fn row_severity_follows_what_was_observed() {
     use DoctorStatus::{Fail, Info, Ok, Warn};
 
-    let incompatible = |fix, restart: Option<(u64, u64)>| DaemonProcess::Incompatible {
-        mismatch: VersionMismatch {
-            daemon: ProtocolVersion::new(0, 0),
-            client: PROTOCOL_VERSION,
-            fix,
-            restart: restart.map(|(in_progress, clients)| RestartCost {
-                in_progress,
-                clients,
-            }),
-        },
-        recorded: Some((4242, "2.0.0".into())),
+    let incompatible = |fix, restart: Option<(u64, u64)>| {
+        let older = ProtocolVersion::new(0, 0);
+        let mut mismatch = VersionMismatch::between(older, PROTOCOL_VERSION).expect("they differ");
+        mismatch.fix = fix;
+        mismatch.restart = restart.map(|(in_progress, clients)| RestartCost {
+            in_progress,
+            clients,
+        });
+        DaemonProcess::Incompatible {
+            mismatch,
+            recorded: Some((4242, "2.0.0".into())),
+        }
     };
     let elsewhere = DaemonProcess::OtherSocket {
         pid: 4242,
@@ -108,7 +109,7 @@ fn row_severity_follows_what_was_observed() {
         (service_check(&DaemonService::NotInstalled), Info),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: rho_daemon_link::daemon::SYSTEMD_UNIT,
+                unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
                 enabled: true,
             }])),
             Ok,
@@ -128,7 +129,7 @@ fn row_severity_follows_what_was_observed() {
                 },
                 InstalledService::Systemd {
                     unit: rho_daemon_link::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
-                    enabled: false,
+                    enabled: true,
                 },
             ])),
             Warn,
@@ -138,6 +139,12 @@ fn row_severity_follows_what_was_observed() {
                 label: rho_daemon_link::daemon::DAEMON_HTTP_LAUNCHD_LABEL,
             }])),
             Ok,
+        ),
+        (
+            service_check(&DaemonService::Installed(vec![InstalledService::Launchd {
+                label: rho_daemon_link::daemon::LAUNCHD_LABEL,
+            }])),
+            Warn,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Task {

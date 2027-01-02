@@ -120,12 +120,12 @@ impl TuiSettings {
             .collect();
         for path in [&local_path, &client_path] {
             let doc = ConfigDocument::read_client(path)?;
-            let others: &[&str] = if *path == local_path {
-                &local_keys
+            let (others, renamed): (&[&str], &[_]) = if *path == local_path {
+                (&local_keys, &Keybindings::RENAMED)
             } else {
-                REMOVED_KEYS
+                (REMOVED_KEYS, &[])
             };
-            let (warnings, mut errors) = unknown_keys(&doc, TUI_SETTINGS, others);
+            let (warnings, mut errors) = unknown_keys(&doc, TUI_SETTINGS, others, renamed);
             emit_warnings(&path.display().to_string(), &warnings);
             load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
             if !errors.is_empty() {

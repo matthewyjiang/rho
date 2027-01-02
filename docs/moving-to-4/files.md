@@ -39,6 +39,14 @@ For people who wrote extensions, plugins, hooks or config files by hand. Plugins
 
 ## Extensions
 
+### Project extensions
+
+**What changed:** Rho no longer reads extensions from a project's `.rho/extensions`.
+
+**What to do:** Move the file to `~/.rho/extensions`, or use a [project hook](/hooks).
+
+### Names
+
 **What changed:** An extension's `name` is limited to 64 characters and cannot contain control or invisible characters. Rho skips extensions that break this rule.
 
 **What to do:** Shorten or clean the `name`, then run `rho extensions enable` with its file name to approve the edited file.

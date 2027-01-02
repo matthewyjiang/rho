@@ -96,7 +96,7 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         .configure(SessionConfigureParams {
             session: session_to_wire(session.id.clone()),
             change: SessionChange::SelectNode {
-                node: first.as_str().to_owned(),
+                node: rho_protocol::TreeNodeId::new(first.as_str()),
             },
         })
         .await

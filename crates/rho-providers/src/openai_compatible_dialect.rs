@@ -1,10 +1,7 @@
 use crate::{
-    protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy, OpenAiMessage},
+    protocol::openai_chat::{ChatReasoningReplay, ChatToolCallPolicy},
     provider::DeclaredThinking,
 };
-
-#[path = "mistral_history.rs"]
-mod mistral_history;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenAiCompatibleDialect {
@@ -20,10 +17,8 @@ pub enum OpenAiCompatibleDialect {
         lenient_tool_calls: bool,
         /// Replaces the catalog's levels and `reasoning_effort`.
         thinking: Option<DeclaredThinking>,
+        past_thinking: ChatReasoningReplay,
     },
-    /// Mistral La Plateforme. It rejects undeclared request fields and carries
-    /// reasoning as `thinking` content chunks instead of `reasoning_content`.
-    Mistral,
 }
 
 impl OpenAiCompatibleDialect {
@@ -35,7 +30,7 @@ impl OpenAiCompatibleDialect {
                 lenient_tool_calls: true,
                 ..
             } => ChatToolCallPolicy::Lenient,
-            Self::Standard | Self::Declared { .. } | Self::Mistral => ChatToolCallPolicy::Strict,
+            Self::Standard | Self::Declared { .. } => ChatToolCallPolicy::Strict,
         }
     }
 
@@ -48,7 +43,7 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn sends_prompt_cache_key(self) -> bool {
         match self {
             Self::Custom => false,
-            Self::Standard | Self::Declared { .. } | Self::Mistral => true,
+            Self::Standard | Self::Declared { .. } => true,
         }
     }
 
@@ -60,17 +55,8 @@ impl OpenAiCompatibleDialect {
     pub(crate) fn reasoning_replay(self) -> ChatReasoningReplay {
         match self {
             Self::Custom => ChatReasoningReplay::AsStreamed,
-            Self::Standard | Self::Declared { .. } | Self::Mistral => {
-                ChatReasoningReplay::ReasoningContent
-            }
-        }
-    }
-
-    /// Rewrites converted chat history into the shape this host accepts.
-    pub(crate) fn normalize_messages(self, messages: &mut [OpenAiMessage]) {
-        match self {
-            Self::Mistral => mistral_history::normalize(messages),
-            Self::Standard | Self::Custom | Self::Declared { .. } => {}
+            Self::Standard => ChatReasoningReplay::ReasoningContent,
+            Self::Declared { past_thinking, .. } => past_thinking,
         }
     }
 }

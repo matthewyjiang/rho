@@ -16,8 +16,12 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `SessionCancelQuery` | `SessionCancelParams` |
 | `SessionAnswerQuery` | `SessionAnswerParams` |
 | `JobListQuery` | `JobListParams` |
+| `HelloQuery` | `HelloParams` |
+| `BotChannelWorkApprovalParams` | `BotChannelApprovalParams` |
 | `SessionAttachAnswer` | `SessionAttachResponse` |
 | `SessionPromptAnswer` | `SessionPromptResponse` |
+| `HelloAnswer` | `HelloResponse` |
+| `DaemonStatusAnswer` | `DaemonStatus` |
 | `SessionEventEnvelope` | `SessionEventParams` |
 | `SessionBackgroundListAnswer` | `SessionBackgroundListResponse` |
 | `ListedSessionBackground` | `SessionBackground` |
@@ -28,10 +32,18 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `SessionMcpInventoryAnswer` | `SessionMcpInventory` |
 | `SessionMcpServerAnswer` | `SessionMcpServer` |
 | `SessionMcpReloadAnswer` | `SessionMcpReloadResponse` |
-| `SessionNewQueried`, `SessionAttachQueried`, `SessionObserveQueried`, `SessionCancelQueried`, `SessionAnswerQueried`, `JobListQueried` | Same name without `Queried` |
-| `SessionPromptAnswered`, `SessionProcessesAnswered`, `SessionBackgroundListAnswered`, `SessionMcpAnswered`, `SessionMcpReloadAnswered` | Same name without `Answered` |
+| `VersionRefusal` | `VersionMismatch` |
+| `Pairing`, for a token alone | `TokenPairing` |
+| `AnyPairing` | `Pairing` |
+| `BotWorkApproval` | `BotApprovalSetting` |
+| `BrowserFrameSender`, `BrowserFrames` | `BrowserRelaySender`, `BrowserRelay` |
+| `HandshakeOptions` | `ClientHello::compressed`, `with_host_info` and `with_hooks_setting` |
+| `HOST_STREAM_FAILURE_MAX_BYTES` | `HOST_STREAM_END_WORDS_MAX_BYTES` |
+| `SessionNewQueried`, `SessionAttachQueried`, `SessionObserveQueried`, `SessionCancelQueried`, `SessionAnswerQueried`, `JobListQueried`, `HelloQueried` | Same name without `Queried` |
+| `SessionPromptAnswered`, `SessionProcessesAnswered`, `SessionBackgroundListAnswered`, `SessionMcpAnswered`, `SessionMcpReloadAnswered`, `HelloAnswered`, `StatusAnswered` | Same name without `Answered` |
 | `DaemonNotification::SessionEventEnvelope` | `DaemonNotification::SessionEvent` |
 | `EndedBackgroundWork::process_title` | `EndedBackgroundWork::work.process_title` |
+| `SessionChange::SelectNode` with a string | `SessionChange::SelectNode` with a `TreeNodeId` |
 | `ProviderEntry::methods`, `SignInMethod` | `ProviderEntry::setup`, `ProviderOffer` |
 | `AuthKind::Keyless` | Removed |
 | `CliProxyApi…` types, `AUTH_CLIPROXYAPI_GET` and `AUTH_CLIPROXYAPI_SET` | `ProviderSetup` |
@@ -52,6 +64,17 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `Service::answer_session_mcp` | `session_mcp` |
 | `Service::answer_session_mcp_reload` | `session_mcp_reload` |
 | `Service::answer_session_background_list` | `list_session_background` |
+| `Service::answer_status` | `status` |
+| `Service::left_connection` | `left` |
+| `Service::control_browser_from` | `control_browser` |
+| `SettingsService::read_device_limits_query` | `read_device_limits` |
+| `Client::handshake_with_options`, `handshake_with_io_options` | `Client::handshake`, with the options on its `ClientHello` |
+| `LocalDaemon::with_handshake_options` | The same methods of `ClientHello` |
+| `Client::host_info` | `HelloResponse::host_info` |
+| `RefusedClient::update_check_with` | `update_check` |
+| `subscription_of`, `Publisher::try_publish_event` | `subscription`, `Publisher::try_publish` |
+| `browser_frames` | `browser_relay` |
+| `JobWatch::built` | `JobWatch::new` |
 | `ProviderListParams::new()` | `ProviderListParams::new(environment)` |
 | `SettingsService::get_cliproxyapi`, `set_cliproxyapi` | `setup_provider` |
 
@@ -67,11 +90,7 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `OpenRouterOAuthError` | `AuthenticationError` |
 | `KimiAuthManager` | `AccountAuthManager` |
 | `KimiTokens` | `AccountTokens` |
-| `load_kimi_tokens` | `AccountSignIn::tokens`, which reads `KIMI_ACCESS_TOKEN` first |
-| `save_kimi_tokens` | `AccountSignIn::save` |
-| `save_refreshed_kimi_tokens` | `AccountSignIn::save_renewed` |
-| `refresh_kimi_tokens` | `AccountSignIn::renew` |
-| `KIMI_TOKENS_ACCOUNT` | `AccountSignIn::account` |
+| `load_kimi_tokens`, `save_kimi_tokens`, `save_refreshed_kimi_tokens`, `refresh_kimi_tokens`, `KIMI_TOKENS_ACCOUNT` | Removed. Rho reads, saves and renews the tokens itself. |
 | `ProviderAuthKind::KimiOAuth` | `ProviderAuthKind::Account` |
 | `ProviderAuthKind::BearerCredential` | `ProviderAuthKind::BrowserKey` |
 | `BrowserOAuthFlow`, `BearerCredentialAcquisition` | `BrowserKeyLogin` |

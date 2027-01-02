@@ -6,7 +6,7 @@ use crate::tui::daemon_failure::{ask, ask_on};
 use rho_protocol::{
     methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
     ClientEnvironment, ConfigChangedParams, ConfigGetParams, ConfigRegisterParams,
-    ConfigSchemaParams, DaemonFeature, ModelListParams,
+    ConfigSchemaParams, ModelListParams,
 };
 use tokio::sync::mpsc;
 
@@ -128,9 +128,6 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     // Read whether or not this machine syncs, which subscribes it to when
     // that changes. A failure is shown in `/config` and `/machines`.
     let sync = async {
-        if !link.names(DaemonFeature::SharedSetup) {
-            return SyncReading::Unsupported;
-        }
         match View::read(link.client()).await {
             Ok(view) => SyncReading::Read(Box::new(view)),
             Err(error) => SyncReading::Failed(error.to_string()),
@@ -148,7 +145,12 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
         Ok(list) => ListedModels::Listed(list),
         Err(error) => ListedModels::Unlisted(error.to_string()),
     };
-    let mut settings = DaemonSettings::new(schema?, tui_specs, agent?.into(), tui.into(), models);
-    settings.set_sync(sync);
-    Ok(settings)
+    Ok(DaemonSettings::new(
+        schema?,
+        tui_specs,
+        agent?.into(),
+        tui.into(),
+        models,
+        sync,
+    ))
 }

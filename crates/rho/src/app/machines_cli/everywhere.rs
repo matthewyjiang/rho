@@ -10,12 +10,12 @@ use rho_protocol::{
         DeviceRevokeEverywhere, DeviceRevokes, DeviceRevokesDismiss, MeshAcceptVouched,
         MeshRemoveEverywhere,
     },
-    Client, DaemonFeature, DaemonId, DaemonIdentity, DeviceKind, DeviceRevokeEverywhereParams,
+    Client, DaemonId, DaemonIdentity, DeviceKind, DeviceRevokeEverywhereParams,
     DeviceRevokesDismissParams, DeviceRevokesParams, MeshAcceptVouchedParams,
     MeshRemoveEverywhereParams, PendingRevokeState,
 };
 
-use super::{could_not, could_not_say, devices, go_ahead, linked, machines, need, text};
+use super::{could_not, could_not_say, devices, go_ahead, linked, machines, text};
 use crate::cli::VouchSetting;
 use rho_daemon_link::machines_client::labels::and_list;
 
@@ -24,7 +24,6 @@ use rho_daemon_link::machines_client::labels::and_list;
 /// connected, after asking unless `yes`.
 pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::Result<()> {
     let what = format!("revoke {device} everywhere");
-    need(client, DaemonFeature::JoinOnce, &what)?;
     let paired = devices(client)
         .await
         .map_err(|error| could_not(&what, error))?;
@@ -84,7 +83,6 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
 /// is connected, after asking unless `yes`.
 pub(super) async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     let what = format!("remove {name} from every machine");
-    need(client, DaemonFeature::JoinOnce, &what)?;
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     let name = &machine.name;
@@ -140,7 +138,6 @@ fn asked(verb: &str, machines: Vec<DaemonIdentity>) -> String {
 /// before it took.
 pub(super) async fn dismiss(client: &Client, device: &str, machine: &str) -> anyhow::Result<()> {
     let what = format!("dismiss the revoke of {device} on {machine}");
-    need(client, DaemonFeature::JoinOnce, &what)?;
     let revokes = client
         .request::<DeviceRevokes>(&DeviceRevokesParams::default())
         .await
@@ -197,7 +194,6 @@ pub(super) async fn dismiss(client: &Client, device: &str, machine: &str) -> any
 /// or off, and says what it does now.
 pub(super) async fn allow_vouched(client: &Client, setting: VouchSetting) -> anyhow::Result<()> {
     let what = "change whether this machine accepts vouched devices";
-    need(client, DaemonFeature::JoinOnce, what)?;
     let accept = match setting {
         VouchSetting::On => true,
         VouchSetting::Off => false,

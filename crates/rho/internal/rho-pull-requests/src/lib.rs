@@ -66,7 +66,7 @@ use self::{
     forge::MachineForge,
     gh::{holds_sign_in, is_http_refusal, login_shell_finds, quiet_gh, GhCli, Sought},
     patch::{quoted, Cutter},
-    registry::{no_forge, Served},
+    registry::Served,
 };
 pub use self::{
     forge::{ForgeListing, ForgeLogin},

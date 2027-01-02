@@ -19,10 +19,10 @@ use std::{
 
 use rho_protocol::{
     methods::{DeviceList, DevicePair, DeviceRevoke, DeviceRevokes, MeshRename},
-    Client, ClientError, DaemonFeature, DaemonId, Device, DeviceKind, DeviceListParams,
-    DevicePairParams, DevicePairResponse, DeviceRevokeParams, DeviceRevokesParams, ErrorCode,
-    LinkGrantFolders, LinkedMachine, MeshGrantUpdateParams, MeshListResponse, MeshListenResponse,
-    MeshRenameParams, PermissionMode,
+    Client, ClientError, DaemonId, Device, DeviceKind, DeviceListParams, DevicePairParams,
+    DevicePairResponse, DeviceRevokeParams, DeviceRevokesParams, ErrorCode, LinkGrantFolders,
+    LinkedMachine, MeshGrantUpdateParams, MeshListResponse, MeshListenResponse, MeshRenameParams,
+    PermissionMode,
 };
 
 use super::confirm;
@@ -32,7 +32,7 @@ use rho_daemon_link::daemon_connect::{self, Reach};
 use rho_daemon_link::machines_client::{
     by_id, could_not, could_not_say,
     labels::{grant_sentence, Clock, Reader},
-    listen_quietly, listening_notes, machines, older_daemon,
+    listen_quietly, listening_notes, machines,
     steps::{change_access, list, unlink_machine},
     wait_for, WAIT_POLL,
 };
@@ -154,15 +154,11 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
 /// machine revoked or removed everywhere that some machines have yet to.
 async fn listing(client: &Client) -> anyhow::Result<Listing> {
     let mesh = list(client).await?;
-    let revokes = if has(client, DaemonFeature::JoinOnce) {
-        client
-            .request::<DeviceRevokes>(&DeviceRevokesParams::default())
-            .await
-            .map_err(|error| could_not("list the revokes still pending", error))?
-            .revokes
-    } else {
-        Vec::new()
-    };
+    let revokes = client
+        .request::<DeviceRevokes>(&DeviceRevokesParams::default())
+        .await
+        .map_err(|error| could_not("list the revokes still pending", error))?
+        .revokes;
     let devices = match client
         .request::<DeviceList>(&DeviceListParams::default())
         .await
@@ -176,16 +172,12 @@ async fn listing(client: &Client) -> anyhow::Result<Listing> {
         }
         Err(error) => return Err(could_not("list devices", error)),
     };
-    let sync = if has(client, DaemonFeature::SharedSetup) {
-        match View::read(client).await {
-            Ok(view) => Some(SyncState::of(&view)),
-            Err(error) => {
-                eprintln!("could not read whether settings sync: {error}");
-                None
-            }
+    let sync = match View::read(client).await {
+        Ok(view) => Some(SyncState::of(&view)),
+        Err(error) => {
+            eprintln!("could not read whether settings sync: {error}");
+            None
         }
-    } else {
-        None
     };
     Ok(Listing {
         sync,
@@ -246,7 +238,6 @@ async fn allow(
     change: GrantChange,
 ) -> anyhow::Result<()> {
     let what = format!("change what {name} may do");
-    need(client, DaemonFeature::GrantUpdates, &what)?;
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     // Only what the person named, so the daemon keeps every other part of
@@ -315,20 +306,6 @@ fn go_ahead(yes: bool, question: &str, left: &str, what: &str) -> anyhow::Result
         println!("{left}");
     }
     Ok(answer)
-}
-
-/// Whether this machine's daemon names `feature` in its hello.
-fn has(client: &Client, feature: DaemonFeature) -> bool {
-    client.daemon_features().contains(&feature)
-}
-
-/// `could not {what}` unless this machine's daemon [`has`] `feature`,
-/// saying what a person does.
-fn need(client: &Client, feature: DaemonFeature, what: &str) -> anyhow::Result<()> {
-    if has(client, feature) {
-        return Ok(());
-    }
-    Err(older_daemon(what))
 }
 
 /// `rho machines pair --json`: has this machine listen, mints a device's

@@ -13,7 +13,7 @@ use crate::{
     server_session_order::SessionOrder,
     server_settings::SettingsService,
     subscription::Subscription,
-    BrowserFrames, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
+    BrowserRelay, BuildId, CompressionHooks, ConnectionId, ProtocolVersion, RestartCost, RpcError,
 };
 
 /// The daemon's answers to post-handshake requests, one method per protocol
@@ -53,23 +53,11 @@ pub trait Service: SettingsService + Send + Sync {
     /// Called once a connection whose `rho/hello` was accepted stops
     /// reading, as its client leaves or the daemon shuts down; with
     /// [`Self::hello`], it lets an implementor count its connected clients.
-    /// It must return without waiting. Does nothing unless overridden.
-    fn left(&self) {}
-
-    /// Called as [`Self::left`] is, with the connection that left, which
-    /// may have taken a session's browser over with
-    /// [`Self::control_browser_from`]. Calls [`Self::left`] unless
-    /// overridden; an override should call it too.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): pass the connection to `left` and remove `left_connection`.
-    ///
-    /// A new parameter on `left` would break every implementor, so this
-    /// method carries the connection until the next major.
-    fn left_connection(&self, connection: ConnectionId) {
+    /// `connection` may have taken a session's browser over with
+    /// [`Self::control_browser`]. It must return without waiting. Does
+    /// nothing unless overridden.
+    fn left(&self, connection: ConnectionId) {
         let _ = connection;
-        self.left();
     }
 
     /// Called when the handshake refuses a client newer than the daemon,
@@ -92,14 +80,14 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// What the service does that a daemon of an earlier release may not,
     /// which every hello's answer names
-    /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
+    /// ([`crate::HelloResponse::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
     }
 
     /// Which daemon this is, which every hello's and status's answer names
-    /// ([`crate::HelloAnswer::identity`]); `None`, the default, names none.
+    /// ([`crate::HelloResponse::identity`]); `None`, the default, names none.
     /// It runs in the connection's read loop, so it must return without waiting.
     fn identity(&self) -> Option<DaemonIdentity> {
         None
@@ -117,25 +105,12 @@ pub trait Service: SettingsService + Send + Sync {
         None
     }
 
-    /// Answers `rho/daemon/status` unless [`Self::answer_status`] is
-    /// overridden.
+    /// Answers `rho/daemon/status`. It is called after [`Self::hello`] for
+    /// the asking connection, which a service counting with [`Self::hello`]
+    /// and [`Self::left`] has counted, so it leaves that one out of
+    /// [`DaemonStatus::clients`]. Without an identity, the answer gets
+    /// [`Self::identity`].
     fn status(&self) -> impl Future<Output = DaemonStatus> + Send;
-
-    /// Answers `rho/daemon/status` as [`Self::status`] does, also counting
-    /// the other connected clients ([`DaemonStatusAnswer`]). By default, the
-    /// answer of [`Self::status`], which counts none. It is called after
-    /// [`Self::hello`] for the asking connection, which a service counting
-    /// with [`Self::hello`] and [`Self::left`] has counted, so it leaves that
-    /// one out of `clients`.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-    fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
-        async move {
-            DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
-        }
-    }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
     /// resolving the `shutdown` future passed to [`crate::serve_connection`]. The
@@ -781,15 +756,15 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// Handles `rho/browser/watch`: start a screencast of the tab, which
     /// sends its frames, as the client's `rho/browser/frame_ack`s allow,
-    /// and its cursors, unacked, through the [`crate::BrowserFrameSender`]
-    /// whose [`BrowserFrames`] this returns (see [`crate::browser_frames()`]).
+    /// and its cursors, unacked, through the [`crate::BrowserRelaySender`]
+    /// whose [`BrowserRelay`] this returns (see [`crate::browser_relay()`]).
     /// The connection sends the response, then forwards them until the
     /// sender is gone or the connection ends, when it drops the stream: the
     /// watch's client left, so the service should stop the screencast.
     fn watch_browser(
         &self,
         params: BrowserWatchParams,
-    ) -> impl Future<Output = Result<(BrowserWatchResponse, BrowserFrames), RpcError>> + Send {
+    ) -> impl Future<Output = Result<(BrowserWatchResponse, BrowserRelay), RpcError>> + Send {
         let _ = params;
         unsupported(BROWSER_WATCH)
     }
@@ -846,34 +821,15 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(BROWSER_TAB)
     }
 
-    /// Handles `rho/browser/control` as [`Self::control_browser`] does,
-    /// from `connection`: a browser a person took over goes back to the
-    /// agent once the connection that took it leaves
-    /// ([`Self::left_connection`]). Calls [`Self::control_browser`] unless
-    /// overridden. The connection calls this, not that.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): pass the connection to `control_browser` and remove `control_browser_from`.
-    ///
-    /// A new parameter on `control_browser` would break every implementor,
-    /// so this method carries the connection until the next major.
-    fn control_browser_from(
+    /// Handles `rho/browser/control`: hand the browser to a person or back
+    /// to the agent, asked from `connection`. A browser a person took over
+    /// goes back once the connection that took it leaves ([`Self::left`]).
+    fn control_browser(
         &self,
         connection: ConnectionId,
         params: BrowserControlParams,
     ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
-        let _ = connection;
-        self.control_browser(params)
-    }
-
-    /// Handles `rho/browser/control`: hand the browser to a person or back
-    /// to the agent.
-    fn control_browser(
-        &self,
-        params: BrowserControlParams,
-    ) -> impl Future<Output = Result<BrowserControlResponse, RpcError>> + Send {
-        let _ = params;
+        let _ = (connection, params);
         unsupported(BROWSER_CONTROL)
     }
 

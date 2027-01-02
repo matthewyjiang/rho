@@ -13,6 +13,7 @@ mod commit_queue;
 pub mod compaction;
 mod compaction_metrics;
 pub mod config;
+mod conversation;
 mod credential_command;
 pub mod credential_store;
 pub mod decision;

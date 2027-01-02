@@ -12,7 +12,7 @@ use crate::config::{Config, InternalAgentModelConfig};
 
 use super::{
     advisor_effective_reasoning, advisor_model, consult_advisor_with_provider, AdvisorSessionStore,
-    AdvisorTool, DEFAULT_TRANSCRIPT_BUDGET, NO_MODEL_MESSAGE, NO_SESSION_MESSAGE,
+    AdvisorTool, NO_MODEL_MESSAGE, NO_SESSION_MESSAGE,
 };
 
 fn advisor_selection() -> InternalAgentModelConfig {
@@ -74,55 +74,12 @@ fn a_request_reports_its_missing_prerequisite() {
         }
 
         let error = store
-            .request(DEFAULT_TRANSCRIPT_BUDGET)
+            .request()
             .expect_err("an incomplete store cannot build a request");
 
         assert_eq!(error.kind(), ToolErrorKind::Execution, "{case}");
         assert_eq!(error.message(), expected, "{case}");
     }
-}
-
-// Covers: session rebinds keep or drop unclaimed spend by session id.
-// Owner: advisor cost ledger
-#[tokio::test]
-async fn rebinding_session_scopes_unclaimed_advisor_cost() {
-    use rho_sdk::{
-        model::{ContentBlock, ModelIdentity, ModelResponse, ModelUsage},
-        provider::{ScriptedProvider, ScriptedTurn},
-        Rho, SessionOptions, Workspace,
-    };
-
-    let root = tempfile::tempdir().unwrap();
-    let provider = ScriptedProvider::new(
-        ModelIdentity::new("scripted", "test", "model"),
-        [ScriptedTurn::completed(ModelResponse::Assistant(vec![
-            ContentBlock::Text("unused".into()),
-        ]))],
-    );
-    let rho = Rho::builder()
-        .provider(provider)
-        .workspace(Workspace::new(root.path()).unwrap())
-        .build()
-        .unwrap();
-    let first = rho.session(SessionOptions::default()).await.unwrap();
-    let second = rho.session(SessionOptions::default()).await.unwrap();
-    assert_ne!(first.id(), second.id());
-
-    let store = AdvisorSessionStore::new();
-    store.bind_session(first.clone());
-    store.note_usage(&ModelUsage {
-        cost_usd_micros: Some(9_000),
-        ..ModelUsage::default()
-    });
-    assert_eq!(store.unclaimed_cost_usd_micros(), 9_000);
-
-    // Same-id rebind (policy rebuild) keeps the accumulator.
-    store.bind_session(first);
-    assert_eq!(store.unclaimed_cost_usd_micros(), 9_000);
-
-    // A new conversation must not inherit the previous total.
-    store.bind_session(second);
-    assert_eq!(store.unclaimed_cost_usd_micros(), 0);
 }
 
 // Covers: partial advisor progress is visible while the provider is still
@@ -263,7 +220,7 @@ async fn streams_progress_before_completion_with_plain_final_output() {
     }
 
     release_tx.send(()).expect("release gated provider");
-    let (advice, _usage) = consult.await.expect("advisor consultation");
+    let advice = consult.await.expect("advisor consultation");
 
     assert_eq!(advice, "prefer the simple path");
     assert!(!advice.contains(crate::title::WRITING));
@@ -281,7 +238,6 @@ fn the_description_never_names_the_reviewer_model() {
     let tool = AdvisorTool::new(
         crate::usage::Ledger::Disabled,
         store.clone(),
-        DEFAULT_TRANSCRIPT_BUDGET,
         crate::session_environment::SessionEnvironment::default(),
     );
     let baseline = tool.spec().description;

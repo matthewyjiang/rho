@@ -8,7 +8,7 @@ use rho_sdk::{
 };
 
 use crate::{
-    agent::{AgentCapabilities, ToolCapability},
+    agent::AgentCapabilities,
     app::{
         active_prompt::ActivePrompt,
         session_assembly::BuiltSession,
@@ -19,17 +19,14 @@ use crate::{
     model_identity::PromptModel,
     prompt,
     session::Session as StoredSession,
-    tools::{
-        advisor::AdvisorSessionStore,
-        sdk_registry::{AppToolSet, ToolSetOptions},
-    },
+    tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
 
-// Covers: a model switch must replace the advisor's cached executor prompt
-// together with its live history, including model-specific replacements.
+// Covers: a model switch must replace the prompt in the live history,
+// including model-specific replacements.
 // Owner: session runtime model switch, without credential/network discovery
 #[tokio::test]
-async fn model_prompt_switch_rebinds_advisor_with_live_history() {
+async fn model_prompt_switch_replaces_the_prompt_in_live_history() {
     let home = tempfile::tempdir().unwrap();
     let directory = home.path().join(".rho/model-prompts");
     std::fs::create_dir_all(&directory).unwrap();
@@ -64,23 +61,14 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
         .unwrap();
     let config = Config::with_model("test", "next", "none");
     let diagnostics = RuntimeDiagnostics::new(&config, crate::usage::Ledger::Disabled);
-    let advisor = AdvisorSessionStore::new();
-    advisor.bind_session(session.clone());
     let tools = AppToolSet::new(
         crate::tools::sdk_registry::test_host(),
         &config,
         diagnostics.clone(),
-        ToolSetOptions::new(AgentCapabilities::new(
-            [ToolCapability::Advisor].into_iter().collect(),
-        ))
-        .advisor(advisor.clone()),
+        ToolSetOptions::new(AgentCapabilities::new([].into())),
     );
     let mut active = ActivePrompt::default();
-    active.adopt(
-        ActivePrompt::from_prepared(prepared),
-        &diagnostics,
-        Some(&advisor),
-    );
+    active.adopt(ActivePrompt::from_prepared(prepared), &diagnostics);
     let built = BuiltSession {
         runtime,
         session,
@@ -110,7 +98,6 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
         .unwrap();
     let read = crate::credential_store::AppCredentialStore::generation();
     runtime.switch_provider(next, &config, read).unwrap();
-    assert_eq!(advisor.system_prompt(), Some(expected.text.clone()));
     assert_eq!(
         &runtime.built.session.history()[..2],
         &[

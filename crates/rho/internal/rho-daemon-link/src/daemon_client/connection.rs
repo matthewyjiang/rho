@@ -126,17 +126,9 @@ pub struct Link {
     daemon: DaemonInfo,
     /// Set when that daemon is another build than this process.
     skew: Option<BuildSkew>,
-    /// Whether that daemon answers a prompt sent again with its key as
-    /// sent again ([`DaemonFeature::PromptRetries`]).
-    answers_retries: bool,
-    /// Whether that daemon applies a setup's system prompt
-    /// ([`DaemonFeature::SystemPrompts`]).
-    applies_system_prompts: bool,
     /// Whether that daemon opens a new session on its setup's model
     /// ([`DaemonFeature::SetupModels`]).
     applies_setup_models: bool,
-    /// Whether that daemon follows a job list ([`DaemonFeature::JobChanges`]).
-    follows_jobs: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -204,18 +196,12 @@ impl Daemon {
             closed.clone(),
         )));
         let features = client.daemon_features();
-        let answers_retries = features.contains(&DaemonFeature::PromptRetries);
-        let applies_system_prompts = features.contains(&DaemonFeature::SystemPrompts);
         let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
-        let follows_jobs = features.contains(&DaemonFeature::JobChanges);
         Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
-            answers_retries,
-            applies_system_prompts,
             applies_setup_models,
-            follows_jobs,
             closed,
             fences,
         })
@@ -320,17 +306,6 @@ impl Link {
         self.skew
     }
 
-    /// Whether the daemon knows a prompt's idempotency key for as long as
-    /// its message is saved, says when a prompt was sent again, and answers
-    /// `rho/session/prompt_sent`. An earlier daemon does none of these.
-    pub fn answers_retries(&self) -> bool {
-        self.answers_retries
-    }
-
-    pub fn applies_system_prompts(&self) -> bool {
-        self.applies_system_prompts
-    }
-
     /// Whether the daemon named `feature` in its hello.
     pub fn names(&self, feature: DaemonFeature) -> bool {
         self.client.daemon_features().contains(&feature)
@@ -340,12 +315,6 @@ impl Link {
     /// earlier one ignores it, so its client switches after the open.
     pub fn applies_setup_models(&self) -> bool {
         self.applies_setup_models
-    }
-
-    /// Whether the daemon follows a job list with `rho/job/changed`; an
-    /// earlier daemon answers it once, so its client polls.
-    pub fn follows_jobs(&self) -> bool {
-        self.follows_jobs
     }
 
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {

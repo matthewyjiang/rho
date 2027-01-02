@@ -11,7 +11,8 @@ use crate::{
 use anyhow::{Context, Result};
 
 const TRAIN: &str = r#"fixture tools call {"tool":"process","arguments":{"action":"start","command":"python train.py --device cuda"}}"#;
-const FILE: &str = ".rho/extensions/build.star";
+/// From the workspace.
+const FILE: &str = "../home/.rho/extensions/build.star";
 const SCRIPT: &str = r#"extension(api="experimental-1", name="Build", version="0.1.0", description="Summarize build failures", runs=["cargo"])
 def guard_command(cmd):
     if "--device cuda" in cmd.text:
@@ -20,10 +21,9 @@ def guard_command(cmd):
 
 fn setup(home: &IsolatedHome) -> Result<()> {
     write_daemon_config(home)?;
-    fs::create_dir_all(home.workspace.join(".rho/extensions"))?;
-    fs::write(home.workspace.join(FILE), SCRIPT)?;
     let dir = home.rho_home().join("extensions");
     fs::create_dir_all(&dir)?;
+    fs::write(dir.join("build.star"), SCRIPT)?;
     fs::write(
         dir.join("work.star"),
         r#"extension(api="experimental-1",name="Work forge",version="0.1.0",runs=["forge"],env=["WORK_TOKEN"],git_hosts={"git.example":{"name":"Work"}})
@@ -52,7 +52,7 @@ fn edit(harness: &mut PtyHarness) -> Result<()> {
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "extensions",
-    "Review, decline, approve and revoke a changed project extension",
+    "Review, decline, approve and revoke a changed extension",
     PtySize {
         rows: 36,
         cols: 100,

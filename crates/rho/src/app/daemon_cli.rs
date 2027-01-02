@@ -17,8 +17,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use rho_protocol::{
-    methods, DaemonStatus, DaemonStatusAnswer, JobListParams, JobSummary, PendingUpgrade,
-    RestartParams, StatusParams,
+    methods, DaemonStatus, JobListParams, JobSummary, PendingUpgrade, RestartParams, StatusParams,
 };
 use rho_sessions::credential_store;
 
@@ -193,9 +192,7 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
     let client = daemon::connect(paths, ConnectAs::Command.hello())
         .await?
         .client;
-    let status = client
-        .request::<methods::StatusAnswered>(&StatusParams {})
-        .await?;
+    let status = client.request::<methods::Status>(&StatusParams {}).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
@@ -230,26 +227,28 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
 
 /// The status text, with the worktrees of `worktree_jobs`, the session
 /// jobs whose worktree is still there, flagging stale ones (#1673).
-fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> String {
+fn status_text(status: &DaemonStatus, worktree_jobs: &[JobSummary]) -> String {
     let DaemonStatus {
         pid,
         version,
         protocol,
         uptime_secs,
         jobs,
-        in_progress: _,
         socket,
         credential_store,
         upgrade,
-        started_at: _,
-    } = &answer.status;
+        clients,
+        identity,
+        network,
+        ..
+    } = status;
     let uptime = humantime::format_duration(Duration::from_secs(*uptime_secs));
-    let machine = match &answer.identity {
+    let machine = match identity {
         None => String::new(),
         Some(identity) => format!("\n  machine      {} ({})", identity.name, identity.id),
     };
     // Other than this command's connection.
-    let clients = match answer.clients {
+    let clients = match clients {
         None => String::new(),
         Some(clients) => format!("\n  clients      {clients}"),
     };
@@ -262,7 +261,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
             format!("\n  upgrade      pending to {version} ({waiting_for} in progress)")
         }
     };
-    let network = status_text::rows(answer.network.as_ref());
+    let network = status_text::rows(network.as_ref());
     let (store, chosen) = credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),

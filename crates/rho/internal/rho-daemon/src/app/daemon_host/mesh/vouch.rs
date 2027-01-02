@@ -5,9 +5,8 @@
 //! client on our own socket needs no pairing here, but our bridge must be
 //! running, before the other machine is asked and still when its code is
 //! handed out. Through the bridge the client must have paired here
-//! directly, not by vouch. The linked machine must be connected and take
-//! vouches ([`DaemonFeature::JoinOnce`]). It is then asked over the live
-//! link for a code, which is handed to the client as that machine's
+//! directly, not by vouch. The linked machine must be connected. It is then
+//! asked over the live link for a code, which is handed to the client as that machine's
 //! pairing string; its token never passes through here.
 //! A device paired here keeps that this machine vouched for it there, so its
 //! row says so ([`DeviceOrigins::vouched_to`]).

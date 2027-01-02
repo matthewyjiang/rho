@@ -54,12 +54,12 @@ const EVERYWHERE: &str = "everywhere";
 const RESTORE: &str = "restore";
 
 impl App {
-    /// The rows about syncing; none on a daemon that can't.
+    /// The rows about syncing; none until the settings are read.
     pub(super) fn sync_machine_rows(&self) -> SyncRows {
         let section = Some("Sync settings".to_owned());
         let reading = (self.daemon_settings.as_ref()).map(|settings| settings.sync_reading());
         let view = match reading {
-            None | Some(SyncReading::Unsupported) => return SyncRows::default(),
+            None => return SyncRows::default(),
             Some(SyncReading::Failed(why)) => {
                 return SyncRows {
                     waiting: Vec::new(),

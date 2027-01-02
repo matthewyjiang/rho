@@ -336,7 +336,6 @@ impl SessionRuntime {
             self.built.prompt.adopt(
                 crate::app::active_prompt::ActivePrompt::from_prepared(prompt),
                 &self.built.diagnostics,
-                self.built.tools.advisor(),
             );
             self.report_prompt_problems();
         }

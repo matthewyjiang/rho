@@ -183,7 +183,9 @@ impl ConfigStore {
 
     fn unloaded(&self, errors: &[WireError]) -> ConfigUnloaded {
         let doc = self.seen().as_ref().and_then(|seen| seen.document().ok());
-        if let Some(message) = doc.and_then(|doc| from_2x(self.shown_path(), &doc)) {
+        if let Some(message) =
+            doc.and_then(|doc| from_2x(self.shown_path(), Some(&self.agent_path), &doc))
+        {
             return ConfigUnloaded::From2x(message);
         }
         ConfigUnloaded::Invalid {

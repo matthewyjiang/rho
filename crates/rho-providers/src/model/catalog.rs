@@ -102,55 +102,17 @@ pub fn locally_known_models() -> Vec<ModelCatalogEntry> {
 struct CrossProviderLoginGroup {
     id: &'static str,
     prompt: &'static str,
-    methods: &'static [CrossProviderLoginMethod],
+    /// Auth profile ids.
+    methods: &'static [&'static str],
 }
 
-struct CrossProviderLoginMethod {
-    auth: &'static str,
-    /// Row text when the auth kind's generic prompt ("API Key", "OAuth") would
-    /// not tell this group's methods apart. `None` uses the generic prompt.
-    prompt: Option<&'static str>,
-}
-
-impl CrossProviderLoginMethod {
-    const fn generic(auth: &'static str) -> Self {
-        Self { auth, prompt: None }
-    }
-
-    const fn named(auth: &'static str, prompt: &'static str) -> Self {
-        Self {
-            auth,
-            prompt: Some(prompt),
-        }
-    }
-}
-
-/// Cross-provider login groups that attach foreign auth modes under one picker entry.
-///
-/// Single-provider groups are derived from [`provider::providers`]; only groupings that
-/// span providers in Rust (OpenAI+Codex, OpenCode Go+Zen) need an explicit spec.
-///
-/// Auth prompts are derived from registry metadata so `ApiKey`/`OAuth` wording stays
-/// consistent with the provider descriptor. Each group lists auth profile ids; the
-/// prompt comes from the descriptor at build time unless a method names its own.
-const CROSS_PROVIDER_LOGIN_GROUPS: &[CrossProviderLoginGroup] = &[
-    CrossProviderLoginGroup {
-        id: "openai",
-        prompt: "OpenAI",
-        methods: &[
-            CrossProviderLoginMethod::generic("api-key"),
-            CrossProviderLoginMethod::generic("codex"),
-        ],
-    },
-    CrossProviderLoginGroup {
-        id: "opencode",
-        prompt: "OpenCode",
-        methods: &[
-            CrossProviderLoginMethod::named("opencode-api-key", "Zen pay-as-you-go"),
-            CrossProviderLoginMethod::named("opencode-go-api-key", "Go subscription"),
-        ],
-    },
-];
+/// Login groups that attach foreign auth modes under one picker entry, for
+/// providers in Rust. A provider's file says it with `login_entry`.
+const CROSS_PROVIDER_LOGIN_GROUPS: &[CrossProviderLoginGroup] = &[CrossProviderLoginGroup {
+    id: "openai",
+    prompt: "OpenAI",
+    methods: &["api-key", "codex"],
+}];
 
 pub fn login_groups() -> Vec<LoginGroup> {
     let mut claimed_auths = std::collections::BTreeSet::<&'static str>::new();
@@ -160,15 +122,12 @@ pub fn login_groups() -> Vec<LoginGroup> {
         let methods = group
             .methods
             .iter()
-            .map(|method| {
-                claimed_auths.insert(method.auth);
-                let (descriptor, mode) = provider::resolve_auth_mode(method.auth)
+            .map(|auth| {
+                claimed_auths.insert(auth);
+                let (descriptor, mode) = provider::resolve_auth_mode(auth)
                     .expect("login group targets must reference registered auth profiles");
                 LoginMethod {
-                    prompt: method
-                        .prompt
-                        .unwrap_or_else(|| login_method_prompt(mode.auth_kind))
-                        .to_string(),
+                    prompt: login_method_prompt(mode.auth_kind).into(),
                     target: LoginTarget {
                         provider: descriptor.name.into(),
                         auth: mode.id.into(),
@@ -191,7 +150,13 @@ pub fn login_groups() -> Vec<LoginGroup> {
         }
         let guests = providers
             .iter()
-            .filter(|guest| guest.login_entry == Some(descriptor.name));
+            .filter(|guest| guest.login_entry == Some(descriptor.name))
+            .collect::<Vec<_>>();
+        let prompt = if guests.is_empty() {
+            descriptor.display_name
+        } else {
+            provider::extension_name(descriptor.name).unwrap_or(descriptor.display_name)
+        };
         let modes = std::iter::once(descriptor)
             .chain(guests)
             .flat_map(|provider| provider.auth_modes().map(|mode| (provider.name, mode)))
@@ -206,11 +171,13 @@ pub fn login_groups() -> Vec<LoginGroup> {
         }
         groups.push(LoginGroup {
             id: descriptor.name.into(),
-            prompt: descriptor.display_name.into(),
+            prompt: prompt.into(),
             methods: modes
                 .into_iter()
                 .map(|(provider, mode)| LoginMethod {
-                    prompt: login_method_prompt(mode.auth_kind).into(),
+                    prompt: named_login_method_prompt(mode.id)
+                        .unwrap_or_else(|| login_method_prompt(mode.auth_kind))
+                        .into(),
                     target: LoginTarget {
                         provider: provider.into(),
                         auth: mode.id.into(),
@@ -241,15 +208,11 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
     }
 }
 
-/// The name a cross-provider login group gives the method of `auth` where
-/// its kind's generic prompt would not tell the group's methods apart, as
-/// OpenCode's "Zen pay-as-you-go"; `None` for a method shown by its kind.
+/// The name a provider's file gives the method of `auth` where its kind's
+/// generic prompt would not tell an entry's methods apart, as OpenCode's "Zen
+/// pay-as-you-go"; `None` for a method shown by its kind.
 pub fn named_login_method_prompt(auth: &str) -> Option<&'static str> {
-    CROSS_PROVIDER_LOGIN_GROUPS
-        .iter()
-        .flat_map(|group| group.methods)
-        .find(|method| method.auth == auth)
-        .and_then(|method| method.prompt)
+    provider::login_method_name(auth)
 }
 
 pub fn login_group(id: &str) -> Option<LoginGroup> {

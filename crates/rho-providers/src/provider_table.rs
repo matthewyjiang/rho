@@ -10,10 +10,8 @@ use super::{
     ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT,
     AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
     GOOGLE_API_KEY_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT,
-    MISTRAL_API_BASE, MISTRAL_API_KEY_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT,
-    OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE,
-    OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE, OPENCODE_GO_API_KEY_ACCOUNT,
-    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
+    OPENAI_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
@@ -329,102 +327,6 @@ pub(super) const IN_RUST: &[ProviderDescriptor] = &[
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: Some("muse-spark-1.2"),
     },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Standard,
-            default_api_base: OPENCODE_GO_API_BASE,
-            catalog_construction: CatalogConstruction::PreferModelsDevNpm,
-        },
-        name: "opencode-go",
-        display_name: "OpenCode Go",
-        auth_modes: &[AuthMode {
-            id: "opencode-go-api-key",
-            login_label: "OpenCode Go API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-                env_var: "OPENCODE_API_KEY",
-                account: OPENCODE_GO_API_KEY_ACCOUNT,
-                entry_label: "OpenCode Go API key",
-                missing_message: "missing OpenCode Go API key; run /login opencode-go in the TUI or set OPENCODE_API_KEY as a CI/dev override",
-            },
-        }],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "opencode-go",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Standard,
-            default_api_base: OPENCODE_API_BASE,
-            catalog_construction: CatalogConstruction::PreferModelsDevNpm,
-        },
-        name: "opencode",
-        display_name: "OpenCode Zen",
-        auth_modes: &[AuthMode {
-            id: "opencode-api-key",
-            login_label: "OpenCode Zen API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-                // Go already owns OPENCODE_API_KEY. A separate variable keeps
-                // one export from listing both gateways' models.
-                env_var: "OPENCODE_ZEN_API_KEY",
-                account: OPENCODE_API_KEY_ACCOUNT,
-                entry_label: "OpenCode Zen API key",
-                missing_message: "missing OpenCode Zen API key; run /login opencode in the TUI or set OPENCODE_ZEN_API_KEY as a CI/dev override",
-            },
-        }],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatiblePaid),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "opencode",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Mistral,
-            default_api_base: MISTRAL_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "mistral",
-        display_name: "Mistral AI",
-        auth_modes: &[AuthMode {
-            id: "mistral-api-key",
-            login_label: "Mistral API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-                env_var: "MISTRAL_API_KEY",
-                account: MISTRAL_API_KEY_ACCOUNT,
-                entry_label: "Mistral API key",
-                missing_message: "missing Mistral API key; run /login mistral in the TUI or set MISTRAL_API_KEY as a CI/dev override",
-            },
-        }],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "mistral",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        // models.dev advertises per-model `reasoning_effort` values, and they
-        // differ: Small and Medium take none/high, Large 4 low/medium/high.
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
-        default_model: Some("mistral-medium-latest"),
-    },
-    // Decision models only (Jev). No static catalog entries and no refresh, so
-    // chat model lists never show it.
     ProviderDescriptor {
         runtime: ProviderRuntime::Xai,
         name: "xai",

@@ -271,19 +271,9 @@ pub trait SettingsService: Send + Sync {
     /// Handles stored limits for a paired frontend. Only include direct providers
     /// when requested. Keep proxy quota anonymous and bound to selectable models.
     /// Hosts supporting [`DaemonFeature::DeviceLimits`] implement this method.
-    ///
-    /// NEXT_MAJOR(rho-protocol): take LimitsReadParams in read_device_limits and remove read_device_limits_query.
-    fn read_device_limits_query(
-        &self,
-        params: LimitsReadParams,
-    ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
-        self.read_device_limits(params.refresh)
-    }
-
-    /// A paired frontend's proxy-only read on hosts without direct providers.
     fn read_device_limits(
         &self,
-        _refresh: Option<LimitsSectionId>,
+        _params: LimitsReadParams,
     ) -> impl Future<Output = Result<LimitsReadResponse, RpcError>> + Send {
         std::future::ready(Err(RpcError::new(
             ErrorCode::LocalOnly,

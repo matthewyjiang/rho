@@ -135,9 +135,7 @@ impl SessionRuntime {
             let mut next = crate::app::active_prompt::ActivePrompt::from_prepared(built);
             // The model stays, and so does any problem with its file.
             next.refused = self.built.prompt.refused.clone();
-            self.built
-                .prompt
-                .adopt(next, &self.built.diagnostics, self.built.tools.advisor());
+            self.built.prompt.adopt(next, &self.built.diagnostics);
             if let SystemPrompt::Custom(text) = &self.built.prompt.system {
                 replace_system_prompt(&self.built.session, text)?;
             }

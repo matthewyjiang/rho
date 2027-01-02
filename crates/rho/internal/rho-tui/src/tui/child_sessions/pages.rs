@@ -1,6 +1,6 @@
 use rho_protocol::{
-    AgentRuntime, DaemonFeature, ModelRef, ModelSelection, PermissionMode, ReasoningLevel,
-    SettingKey, SettingValue, StartedSessionDefaults,
+    AgentRuntime, ModelRef, ModelSelection, PermissionMode, ReasoningLevel, SettingKey,
+    SettingValue, StartedSessionDefaults,
 };
 use rho_providers::reasoning::ReasoningLevel as Level;
 
@@ -135,15 +135,9 @@ impl App {
         };
         let active = catalog.active(saved);
         let unreadable = saved.permission_mode == Some(PermissionMode::Unknown);
-        let live = self.supports_children(DaemonFeature::StartedSessionsInherit);
-        let source = state
-            .source
-            .as_ref()
-            .filter(|s| live && s.session.is_some());
+        let source = state.source.as_ref().filter(|s| s.session.is_some());
         let repair_at_source = unreadable && source.is_some_and(|s| !s.overridden);
-        let reasoning = !unreadable
-            && !active.levels.is_empty()
-            && self.supports_children(DaemonFeature::StartedSessionReasoning);
+        let reasoning = !unreadable && !active.levels.is_empty();
         if let Some(field) = field {
             if repair_at_source || state.saving {
                 return None;
@@ -238,20 +232,18 @@ impl App {
         } else if unreadable {
             Some("Rho can't read the saved choice. Set the permission mode again.".into())
         } else {
-            active
-                .unavailable
-                .or_else(|| {
-                    let mode = saved.permission_mode?;
-                    let runtime = saved.runtime.unwrap_or(AgentRuntime::Rho);
-                    (!catalog.takes(saved, mode)).then(|| {
-                        format!(
-                            "{} can't run in {} mode now.",
-                            runtime_label(runtime),
-                            mode_label(Some(mode))
-                        )
-                    })
+            let unavailable = active.unavailable.or_else(|| {
+                let mode = saved.permission_mode?;
+                let runtime = saved.runtime.unwrap_or(AgentRuntime::Rho);
+                (!catalog.takes(saved, mode)).then(|| {
+                    format!(
+                        "{} can't run in {} mode now.",
+                        runtime_label(runtime),
+                        mode_label(Some(mode))
+                    )
                 })
-                .or_else(|| live.then(|| "Applies to new child sessions".into()))
+            });
+            Some(unavailable.unwrap_or_else(|| "Applies to new child sessions".into()))
         };
         Some(
             overlay("Child sessions".into(), items)

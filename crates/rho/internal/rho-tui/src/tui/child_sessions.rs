@@ -6,7 +6,7 @@ mod pages;
 mod requests;
 
 use rho_protocol::{
-    AgentRuntime, DaemonFeature, ModelRef, PermissionMode, ReasoningLevel, RuntimeInfo, SessionId,
+    AgentRuntime, ModelRef, PermissionMode, ReasoningLevel, RuntimeInfo, SessionId,
     StartedSessionDefaults, StartedSessionsSource,
 };
 use serde::{Deserialize, Serialize};
@@ -60,14 +60,6 @@ pub(super) enum Edit {
 }
 
 impl App {
-    fn supports_children(&self, feature: DaemonFeature) -> bool {
-        self.info
-            .session
-            .daemon
-            .settings_link()
-            .is_some_and(|link| link.names(feature))
-    }
-
     fn showing_child_sessions(&self) -> bool {
         matches!(self.input_ui.composer(), ComposerMode::Picker(picker)
             if matches!(picker.config_page(), Some(ConfigPage::ChildSessions(_))))
@@ -83,7 +75,7 @@ impl App {
     }
 
     fn read_child_catalog(&mut self, lookup: Lookup) {
-        if self.supports_children(DaemonFeature::StartedSessionRuntimes) {
+        if self.info.session.daemon.settings_link().is_some() {
             if let Err(error) = self.info.session.daemon.read_child_sessions(lookup) {
                 self.insert_entry(&Entry::Error(format!("could not list runtimes: {error}")));
             }

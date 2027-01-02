@@ -17,12 +17,12 @@ use crate::{
 
 /// A bash call that says it started, blocks until `go` exists, then says it
 /// ended.
-pub(super) fn blocked() -> Value {
+fn blocked() -> Value {
     bash_call("touch started; while [ ! -e go ]; do sleep 0.02; done; touch ended")
 }
 
 /// Waits until the turn [`blocked`] runs in `workspace` blocks.
-pub(super) async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
+async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
     sandbox
         .poll_until("the turn's command to start", async || {
             workspace.join("started").exists().then_some(())
@@ -31,7 +31,7 @@ pub(super) async fn blocks(sandbox: &Sandbox, workspace: &std::path::Path) {
 }
 
 /// How many of the messages `session` saved hold `text`.
-pub(super) fn times(sandbox: &Sandbox, session: &SessionId, text: &str) -> usize {
+fn times(sandbox: &Sandbox, session: &SessionId, text: &str) -> usize {
     sandbox
         .session_records(session)
         .iter()

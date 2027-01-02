@@ -485,8 +485,8 @@ where
         advisor.bind_session(session.clone());
     }
     // Host suffixes are appended after tool assembly. Reinstall the complete
-    // prompt so the advisor sees the same retained host instructions.
-    prompt.install(diagnostics, tool_set.advisor());
+    // prompt so diagnostics count them.
+    prompt.install(diagnostics);
     Ok(SessionAssembly {
         built: BuiltSession {
             runtime,

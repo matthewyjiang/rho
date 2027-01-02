@@ -4,15 +4,12 @@
 //! moot, and whether a person must hear of one whose machine was unlinked
 //! before it answered.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use rho_protocol::{
     methods::{MeshDeviceRevoke, MeshUnlinkPeer},
-    Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, DeviceClientId,
-    MeshDeviceRevokeParams, MeshUnlinkPeerParams,
+    Client, ClientError, DaemonId, DaemonIdentity, DeviceClientId, MeshDeviceRevokeParams,
+    MeshUnlinkPeerParams,
 };
 use serde::{Deserialize, Serialize};
 
@@ -75,15 +72,6 @@ impl PeerCommand {
             machine: link.peer.clone(),
             removed_at: unix_now(),
             link: link.link_id(),
-        }
-    }
-
-    /// Whether a machine whose rho names `features` takes it.
-    pub(crate) fn taken_by(&self, features: &BTreeSet<DaemonFeature>) -> bool {
-        match self {
-            Self::UnlinkPeer { .. } | Self::RevokeDevice { .. } => {
-                features.contains(&DaemonFeature::JoinOnce)
-            }
         }
     }
 

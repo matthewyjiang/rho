@@ -145,6 +145,7 @@ impl DaemonSettings {
         agent: NamespaceValues,
         tui: NamespaceValues,
         models: ListedModels,
+        sync: SyncReading,
     ) -> Self {
         let ConfigSchemaAnswer {
             mut schema,
@@ -168,7 +169,7 @@ impl DaemonSettings {
             agent,
             tui,
             models,
-            sync: SyncReading::Unsupported,
+            sync,
         }
     }
 
@@ -177,7 +178,7 @@ impl DaemonSettings {
     pub(super) fn sync(&self) -> Option<&View> {
         match &self.sync {
             SyncReading::Read(view) => Some(view),
-            SyncReading::Unsupported | SyncReading::Failed(_) => None,
+            SyncReading::Failed(_) => None,
         }
     }
 

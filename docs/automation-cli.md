@@ -461,7 +461,7 @@ rho update --beta    # switch this machine to 4.0 beta releases and update
 rho update --stable  # switch back to Stable
 ```
 
-[Moving to 4.0](/moving-to-4) lists what changes. Add `--check` to either to see what it would install. On the beta, `rho update` installs the newest release, betas included, and 4.0.0 once it is out. With no beta out yet, `--beta` changes nothing but the choice, and the next `rho update` after one comes out installs it. `--stable` installs the newest stable release, even though it is older than the beta you have. No other update ever goes to an older version. Sessions used in the beta may not open in Stable. They stay saved and will open again in 4.0.
+[Moving to 4.0](/moving-to-4) lists what changes. Add `--check` to either to see what it would install. On the beta, `rho update` installs the newest release, including betas. Once it installs 4.0.0, the machine switches back to Stable automatically, so later betas are a new choice. With no beta out yet, `--beta` changes nothing but the choice, and the next `rho update` after one comes out installs it. `--stable` installs the newest stable release, even though it is older than the beta you have. No other update ever goes to an older version.
 
 The choice is saved as `behavior.releases`: the beta once it is installed, and Stable before, so a switch back that fails leaves the beta you have but installs no newer one. Run it again to finish. Updates you start from a frontend, such as Rho UI, follow it too. Betas are only on GitHub, so the beta needs Rho from the install script, or built with Cargo where the installer has no Rho. With a package manager, `--beta` changes nothing and points to [Switching from a package manager](/installation#switching-from-a-package-manager).
 
@@ -571,12 +571,12 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho credential-store probe [os|file]` | Test a credential backend with a temporary secret. Defaults to `os`. |
 | `rho credential-store set <BACKEND>` | Save `os` or `file` as the credential backend in config (`behavior.credential_store`). |
 | `rho credential-store status` | Print the saved credential backend policy: `unset`, `os`, or `file`. |
-| `rho extensions add <SOURCE> [--project] [--path <PATH>] [--ref <REF>] [--yes]` | [Copy an extension](/integrations/extensions#add-and-remove-extensions) from a repository or local path. It starts disabled. |
+| `rho extensions add <SOURCE> [--path <PATH>] [--ref <REF>] [--yes]` | [Copy an extension](/integrations/extensions#add-and-remove-extensions) from a repository or local path. It starts disabled. |
 | `rho extensions update [NAME] [--yes]` | [Check for updates](/integrations/extensions#update-extensions) without installing anything, or give a name to review and apply one update. `--yes` requires a name. |
 | `rho extensions remove <NAME> [--yes]` | Remove an unedited copy Rho added and keep its settings. |
-| `rho extensions list` | List [extensions](/integrations/extensions) and their permissions without running them. |
+| `rho extensions list [--built-in]` | List your [extensions](/integrations/extensions) and their permissions without running them. `--built-in` lists those included with Rho instead. |
 | `rho extensions check <FILE> --command <COMMAND> [--failed]` | [Try a sample](/integrations/extensions#try-an-extension-without-running-commands) without enabling the file, starting programs or writing logs. |
-| `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable`, `disable`, `update` and `remove`, use the name (`rtk`) or qualify it (`user/rtk` or `project/rtk`) if both exist. |
+| `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable`, `disable`, `update` and `remove`, use the name of its file or folder (`rtk`). |
 | `rho extensions enable <NAME> [--yes]` | Review and enable an extension. |
 | `rho extensions disable <NAME>` | Disable an extension without deleting its files. |
 | `rho plugins list [--json]` | List discovered Agent Plugin packages (no package code execution). |

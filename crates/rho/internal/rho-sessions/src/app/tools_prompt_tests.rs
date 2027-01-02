@@ -196,27 +196,6 @@ async fn a_session_without_tools_is_told_of_none() {
     );
 }
 
-// Covers: the advisor must review the prompt the executor actually runs with.
-// Owner: root tool/prompt assembly.
-#[tokio::test]
-async fn the_advisor_receives_the_executor_system_prompt() {
-    let cwd = tempfile::tempdir().unwrap();
-    let config = advisor_config(true, true);
-    let fixture = Fixture::new(&config);
-
-    let assembled = assemble_tools_and_prompt(fixture.options(&config, cwd.path()))
-        .await
-        .unwrap();
-    let tools = assembled.tools;
-    let prompt = assembled.prompt.system;
-
-    let SystemPrompt::Custom(text) = prompt else {
-        panic!("expected a custom system prompt");
-    };
-    let store = tools.advisor().expect("advisor store");
-    assert_eq!(store.system_prompt(), Some(text));
-}
-
 // Covers: the assembled system prompt names the model this run actually bound,
 // so an agent that pins its own model is told that model, not the host's.
 // Owner: root tool/prompt assembly.

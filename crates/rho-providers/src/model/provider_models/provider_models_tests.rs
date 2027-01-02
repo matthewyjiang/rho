@@ -801,7 +801,7 @@ fn opencode_refresh_drops_catalog_free_models() {
             let (mut stream, _) = listener.accept().await.unwrap();
             let request = read_http_request(&mut stream).await;
             assert_eq!(request_target(&request), "GET /zen/v1/models HTTP/1.1");
-            let body = r#"{"data":[{"id":"big-pickle"},{"id":"claude-sonnet-5"},{"id":"new-model"},{"id":"cheap-input-only"},{"id":"jev-1.13"}]}"#;
+            let body = r#"{"data":[{"id":"big-pickle"},{"id":"claude-sonnet-5"},{"id":"new-model"},{"id":"cheap-input-only"},{"id":"jev-1.13","type":"decision"}]}"#;
             stream
                 .write_all(http_json_response("200 OK", body).as_bytes())
                 .await

@@ -44,12 +44,6 @@ Don't downgrade below 3.46. Older versions re-enable plugins you turned off.
 
 **What to do:** Update Rho UI and Rho on every linked machine. Existing links and paired devices stay intact.
 
-### A link can name the wrong machine
-
-**What changed:** If you create a link string on a Rho 3 machine and use it on a 4.0 machine, the error wrongly says to update the 4.0 machine.
-
-**What to do:** Update the Rho 3 machine, then link again with a new string.
-
 ### Some of Rho's files moved
 
 **What changed:** In `~/.rho`, the daemon's log is now `state/logs/daemon.log`, and new worktrees go to `work/worktrees/`. Worktrees you already have stay in `worktrees/` until they are removed. Rho also moves its caches, locks and your `plugins.toml` into `state/`.

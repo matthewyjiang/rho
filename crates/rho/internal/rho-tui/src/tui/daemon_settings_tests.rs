@@ -10,7 +10,7 @@ use rho_protocol::{
 
 use super::{Applied, DaemonSettings, ListedModels, NamespaceValues, SettingsNamespace};
 use crate::tui::config_row::ConfigRow;
-use crate::tui::{picker::PickerDetail, PickerItem};
+use crate::tui::{picker::PickerDetail, sync_state::SyncReading, PickerItem};
 
 fn spec(key: &str, label: &str, kind: SettingKind, applies: Applies) -> SettingSpec {
     SettingSpec {
@@ -234,6 +234,7 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
         agent,
         tui,
         ListedModels::Listed(models()),
+        SyncReading::Failed(String::new()),
     )
 }
 
@@ -396,6 +397,7 @@ fn empty_help_omits_leading_separators_and_blank_detail() {
         agent,
         values("t1", Vec::new(), Vec::new()),
         ListedModels::Listed(models()),
+        SyncReading::Failed(String::new()),
     );
     let details: Vec<(String, Option<String>)> =
         rows(settings.setting_rows(SettingsNamespace::Agent, "agent"))

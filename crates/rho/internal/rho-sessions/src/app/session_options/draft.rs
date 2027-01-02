@@ -15,7 +15,10 @@
 //! choice holds in the next new session until `config.toml` changes that
 //! setting ([`SettingOrigins::holding_on`]).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rho_protocol as wire;
 use rho_providers::{provider::model_reference, providers::fast_mode::supports_fast_mode};
@@ -117,6 +120,7 @@ impl Setting {
             | wire::SessionChange::Context { .. }
             | wire::SessionChange::AgentCatalog
             | wire::SessionChange::AddDirectory { .. }
+            | wire::SessionChange::RemoveDirectory { .. }
             | wire::SessionChange::ModelCatalog
             | wire::SessionChange::SelectNode { .. }
             | wire::SessionChange::RewindWorkspace { .. }
@@ -697,6 +701,14 @@ impl DraftOptions {
         }
         self.added_dirs.push(dir);
         Ok(())
+    }
+
+    /// Takes the added directory at `path` out of what it opens with, and
+    /// returns it; any other is refused, as the daemon refuses it.
+    pub fn remove_directory(&mut self, path: &Path) -> Result<PathBuf, SettingChangeError> {
+        crate::added_dirs::position(&self.added_dirs, path)
+            .map(|ix| self.added_dirs.remove(ix))
+            .ok_or_else(|| crate::app::session_runtime::not_added(path))
     }
 
     /// Gates the session's tool calls with `mode`, one it offers with the

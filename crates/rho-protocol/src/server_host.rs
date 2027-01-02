@@ -106,7 +106,7 @@ impl Caller {
 
     /// The name of the bridge token whose device opened the caller's
     /// connection: what the bridge set on the connection's
-    /// hello ([`crate::HelloQuery::bridge_device`]). `None` on a connection
+    /// hello ([`crate::HelloParams::bridge_device`]). `None` on a connection
     /// that did not come through the bridge, such as one over ssh or from
     /// this machine.
     ///
@@ -133,7 +133,7 @@ impl Caller {
     /// The linked machine whose token opened the caller's connection, by
     /// its daemon's id and the name this machine calls it: what
     /// the bridge set on the connection's hello
-    /// ([`crate::HelloQuery::bridge_peer`]). `None` on any other
+    /// ([`crate::HelloParams::bridge_peer`]). `None` on any other
     /// connection, a device's included.
     ///
     /// Such a connection may only control sessions
@@ -353,7 +353,7 @@ pub trait HostService: Send + Sync {
     }
 
     /// Answers `rho/host/info`: what the machine is. A hello that asks for
-    /// it ([`crate::methods::HelloQuery::host_info`]) waits for it in the
+    /// it ([`crate::methods::HelloParams::host_info`]) waits for it in the
     /// connection's read loop, so it should answer as fast as that call
     /// would.
     fn host_info(

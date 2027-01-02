@@ -29,7 +29,7 @@ use std::{
 use futures_util::FutureExt;
 use rho_protocol::{
     display::{Presentation, ToolCard, ToolHeader},
-    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, JobSummary, SessionId,
+    InputAnswer, InputAsker, InputRequest, InputRequestId, InputTimeout, SessionId,
 };
 use rho_sdk::{ApprovalDecision, HostInputRequest, ToolCallId};
 use tokio::sync::oneshot;
@@ -446,32 +446,6 @@ impl App {
             }
         }
         Ok(reply)
-    }
-
-    /// Asks the user for the open question its starter was given once `jobs`
-    /// list it as theirs again: a turn of the starter ended without
-    /// answering it, or the starter is gone. The fallback for a daemon
-    /// without [`rho_protocol::DaemonFeature::HeldQuestions`], which tells
-    /// no event when that happens (see [`Self::daemon_input_holder_changed`]).
-    pub(super) async fn ask_for_returned_question(&mut self, jobs: &[JobSummary]) {
-        let (Some(shown), Some(session)) =
-            (&self.daemon_answers.shown, self.info.session.daemon.id())
-        else {
-            return;
-        };
-        let returned = jobs
-            .iter()
-            .filter(|job| {
-                job.session
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == session)
-            })
-            .filter_map(|job| job.live.as_ref())
-            .flat_map(|live| &live.inputs)
-            .any(|request| request.id == shown.id && request.for_person());
-        if returned {
-            self.ask_user_for_questionnaire().await;
-        }
     }
 
     /// Closes the open prompt, if any, unanswered.

@@ -69,6 +69,7 @@ pub(super) fn command_route(command: CommandId) -> CommandRoute {
         | CommandId::Context
         | CommandId::Hooks
         | CommandId::AddDir
+        | CommandId::RemoveDir
         | CommandId::RefreshModels
         // The pickers and prompts are this screen's; the daemon checks and
         // saves the credential, runs the login, and signs out.

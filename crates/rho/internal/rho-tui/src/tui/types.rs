@@ -164,7 +164,7 @@ pub(super) struct UsageUi {
     pub(in crate::tui) current_context: Option<ContextUsage>,
     /// In-flight stream estimate while the provider has not reported usage yet.
     pub(in crate::tui) live_stream: super::usage_cost::LiveStreamUsageEstimate,
-    /// Non-main spend, claimed once per completed subagent/advisor/ping.
+    /// Non-main spend, claimed once per completed subagent/ping.
     pub(in crate::tui) extra: ExtraCosts,
     /// The keep-warm counter the followed daemon session's host last
     /// reported: `None` while it warms nothing.
@@ -190,15 +190,12 @@ impl UsageUi {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ExtraCosts {
     pub(super) subagent: u64,
-    pub(super) advisor: u64,
     pub(super) cache_warm: u64,
 }
 
 impl ExtraCosts {
     pub(super) fn total(self) -> u64 {
-        self.subagent
-            .saturating_add(self.advisor)
-            .saturating_add(self.cache_warm)
+        self.subagent.saturating_add(self.cache_warm)
     }
 }
 

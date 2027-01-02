@@ -3,7 +3,7 @@ use crate::tui::DefaultTerminal;
 use super::{
     command_palette::slash_command_args,
     daemon_gate::{command_route, CommandRoute},
-    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, TurnPrompt,
+    App, ChatMedia, CommandId, CommandInvocation, PasteSegment, TurnPrompt,
 };
 
 /// Fully-owned composer state transferred to a slash command.
@@ -96,6 +96,7 @@ impl App {
                 Ok(())
             }
             CommandId::AddDir => self.execute_add_dir_command(&invocation),
+            CommandId::RemoveDir => self.execute_remove_dir_command(&invocation),
             CommandId::Exit => self.execute_exit_command(),
             CommandId::New => self.execute_new_command(terminal).await,
             CommandId::Login => self.execute_login_command(invocation, terminal).await,
@@ -184,9 +185,7 @@ impl App {
             )
             .await
         {
-            self.insert_entry(&Entry::Error(format!(
-                "could not start new session: {error:#}"
-            )));
+            self.insert_failure("could not start new session", &error);
         }
         Ok(())
     }

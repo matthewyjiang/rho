@@ -31,9 +31,8 @@ const MAX_STREAM_BLOCK_INDEX: usize = 4096;
 /// `reasoning`, or Mistral-style `thinking` content chunks) are retained and
 /// replayed to later turns as provider context that remembers the field they
 /// streamed in. History conversion only replays that context to the exact
-/// model that produced it, under the same field. Thinking chunks replay as
-/// `reasoning_content`; a dialect whose host rejects that rewrites the field
-/// in `OpenAiCompatibleDialect::normalize_messages`.
+/// model that produced it, where `OpenAiCompatibleDialect::reasoning_replay`
+/// says.
 ///
 /// Usage is not forwarded per chunk: hosts restate usage as running or final
 /// snapshots (sometimes on several chunks, with non-monotonic input totals),

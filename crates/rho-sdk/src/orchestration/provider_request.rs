@@ -77,6 +77,25 @@ fn end_if_empty(result: TurnResult) -> TurnResult {
     }
 }
 
+/// Sends the text of a reply the provider returned whole, which no delta
+/// announced, so hosts hear it before the step's calls.
+async fn announce_text(
+    ModelResponse::Assistant(content): &ModelResponse,
+    control: &RunControl<'_>,
+) {
+    for block in content {
+        if let ContentBlock::Text(text) = block {
+            // A cancelled run ends at its next wait, with this reply whole.
+            let _ = emit(
+                control.events,
+                control.cancellation,
+                RunEvent::AssistantTextDelta { text: text.clone() },
+            )
+            .await;
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ProviderRequestScope<'a> {
     pub runtime: &'a Rho,
@@ -198,6 +217,9 @@ pub(super) async fn request_valid_response(
             }
         };
         let Some(issue) = issue_in(&response, &capture) else {
+            if !capture.streamed_text() {
+                announce_text(&response, control).await;
+            }
             return Ok((response, capture));
         };
         invalid_responses += 1;

@@ -145,7 +145,7 @@ impl App {
         let target_id = NodeId::from_string(value)?;
         self.input_ui.set_composer(ComposerMode::Input);
         self.configure_daemon(SessionChange::SelectNode {
-            node: target_id.to_string(),
+            node: rho_protocol::TreeNodeId::new(target_id.as_str()),
         })
     }
 }

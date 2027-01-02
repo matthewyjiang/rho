@@ -6,7 +6,7 @@
 //!
 //! | Method | Params | Result |
 //! |---|---|---|
-//! | [`HELLO`] | [`HelloQuery`]: [`HelloParams`], with the compression the client reads beside it | [`HelloAnswer`]: [`HelloResponse`], with the daemon's features and compression beside it |
+//! | [`HELLO`] | [`HelloParams`] | [`HelloResponse`] |
 //! | [`DAEMON_STATUS`] | [`StatusParams`] | [`DaemonStatus`] |
 //! | [`DAEMON_STOP`] | [`StopParams`] | [`StopResponse`] |
 //! | [`DAEMON_RESTART`] | [`RestartParams`] | [`RestartResponse`] |
@@ -127,8 +127,8 @@
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEAD`] | [`BotChannelLeadParams`] | [`BotChannelLeadResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
-//! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
-//! | [`BOT_CHANNEL_POST_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelApprovalParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_POST_APPROVAL`] | [`BotChannelApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_DEFAULT_MODE`] | [`BotChannelDefaultModeParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_SHELL_ACCESS`] | [`BotChannelShellAccessParams`] | [`BotChannelShellAccessResponse`] |
 //! | [`BOT_CHANNEL_WEB_ACCESS`] | [`BotChannelWebAccessParams`] | [`BotChangeResponse`] |
@@ -566,11 +566,8 @@ macro_rules! protocol {
 
 protocol! {
     methods {
-        // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-        // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
-        Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-        Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
+        Hello = HELLO: HelloParams => HelloResponse,
+        Status = DAEMON_STATUS: StatusParams => DaemonStatus,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
         DaemonUpdateMethod = DAEMON_UPDATE: DaemonUpdateParams => DaemonUpdateResponse,
@@ -705,9 +702,9 @@ protocol! {
             [MultipleBots if p => p.bot_id.is_some()],
         BotChannelLead = BOT_CHANNEL_LEAD: BotChannelLeadParams => BotChannelLeadResponse
             [MultipleBots if _params => true],
-        BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+        BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelApprovalParams => BotChangeResponse
             [MultipleBots if _params => true],
-        BotChannelSetPostApproval = BOT_CHANNEL_POST_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+        BotChannelSetPostApproval = BOT_CHANNEL_POST_APPROVAL: BotChannelApprovalParams => BotChangeResponse
             [MultipleBots if _params => true],
         BotChannelSetDefaultMode = BOT_CHANNEL_DEFAULT_MODE: BotChannelDefaultModeParams => BotChangeResponse
             [MultipleBots if _params => true],

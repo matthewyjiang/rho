@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 
 use rho_protocol::{
     methods::{
-        ConfigSchemaAnswered, DaemonFeature, MeshList, SharedFollow, SharedGet, SharedGetParams,
-        SharedMoved, SharedOnlyHere, SharedSetQueried, SharedStart, SharedStartParams,
-        SharedStatus,
+        ConfigSchemaAnswered, MeshList, SharedFollow, SharedGet, SharedGetParams, SharedMoved,
+        SharedOnlyHere, SharedSetQueried, SharedStart, SharedStartParams, SharedStatus,
     },
     Client, ClientError, ConfigSchemaParams, ErrorCode, LinkState, MeshListParams,
 };
@@ -17,7 +16,6 @@ use super::{
     decision::{Decision, Request},
     labels::plain,
     restore::NoRestore,
-    unchecked,
     view::{Setting, Standing, Unreadable, View, Waiting},
 };
 
@@ -100,12 +98,6 @@ impl SyncError {
     }
 }
 
-/// Whether the daemon says what a restore allows, and refuses a restore or a
-/// change for all once what the person saw is no longer so.
-pub(super) fn daemon_checks(client: &Client) -> bool {
-    (client.daemon_features()).contains(&DaemonFeature::SharedChecks)
-}
-
 impl View {
     /// Reads the shared setup, whether this machine syncs or not, and also
     /// while its settings can't be read ([`View::settings`]).
@@ -131,10 +123,7 @@ impl View {
             }
             Err(error) => return Err(error.into()),
         };
-        Ok(Self {
-            checks: daemon_checks(client),
-            ..Self::new(setup, settings, this_machine, machines)
-        })
+        Ok(Self::new(setup, settings, this_machine, machines))
     }
 }
 
@@ -344,10 +333,6 @@ pub async fn decide(
     let request = decision
         .request(setting, writer)
         .ok_or(SyncError::Changed)?;
-    let shares_the_group = matches!(decision, Decision::ForAll(_) | Decision::ForAllWithKept(_));
-    if shares_the_group && setting.standing == Standing::NotShared && !daemon_checks(client) {
-        unchecked::still_as_seen(client, setting).await?;
-    }
     let answered = match &request {
         Request::Publish(params) => client.request::<SharedSetQueried>(params).await,
         Request::Follow(params) => client.request::<SharedFollow>(params).await,

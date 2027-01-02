@@ -345,8 +345,8 @@ impl ProviderAuthentication {
             return Ok(None);
         }
         for sibling in provider::shared_api_key_auths(auth) {
-            if credentials::auth_has_stored_credentials(store, sibling)? {
-                return Ok(provider::resolve_auth_mode(sibling).map(|(_, mode)| mode));
+            if credentials::auth_has_stored_credentials(store, &sibling)? {
+                return Ok(provider::resolve_auth_mode(&sibling).map(|(_, mode)| mode));
             }
         }
         Ok(None)

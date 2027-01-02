@@ -23,7 +23,6 @@ async fn extension_inventory(
 ) -> Result<ExtensionsListResponse, RpcError> {
     rho_sessions::blocking::host_work(move || {
         let mut inventory = work().map_err(extension_error)?;
-        inventory.project = inventory.project.as_deref().map(text_file::shown);
         for entry in &mut inventory.entries {
             entry.path = entry.path.as_deref().map(text_file::shown);
         }
@@ -185,7 +184,7 @@ impl SettingsService for DaemonHost {
         limits::read(&self.limits, params, models, limits::Audience::Local).await
     }
 
-    async fn read_device_limits_query(
+    async fn read_device_limits(
         &self,
         params: LimitsReadParams,
     ) -> Result<LimitsReadResponse, RpcError> {
@@ -373,10 +372,9 @@ impl SettingsService for DaemonHost {
 
     async fn list_extensions(
         &self,
-        params: ExtensionsListParams,
+        _params: ExtensionsListParams,
     ) -> Result<ExtensionsListResponse, RpcError> {
-        extension_inventory(move || rho_sessions::extensions::list(params.workspace.as_deref()))
-            .await
+        extension_inventory(rho_sessions::extensions::list).await
     }
 
     async fn prepare_extension(

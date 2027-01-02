@@ -17,8 +17,8 @@ use rho_browser::screencast::{Fit, Frame, FrameAck, Screencast};
 use rho_browser::tab::Viewport;
 use rho_browser::CdpError;
 use rho_protocol::{
-    browser_frames, BrowserCursor, BrowserCursorParams, BrowserFrameParams, BrowserFrameSender,
-    BrowserFrames, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, FrameRefused,
+    browser_relay, BrowserCursor, BrowserCursorParams, BrowserFrameParams, BrowserRelay,
+    BrowserRelaySender, BrowserWatchId, BrowserWatchParams, BrowserWatchResponse, FrameRefused,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -67,13 +67,13 @@ impl Watches {
         fit: Fit,
         viewport: Viewport,
         pointer: watch::Receiver<Option<Pointer>>,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), CdpError> {
+    ) -> Result<(BrowserWatchResponse, BrowserRelay), CdpError> {
         let screencast =
             Screencast::start(context.connection(), target, fit, FRAME_QUALITY).await?;
         let id = BrowserWatchId::new(uuid::Uuid::new_v4().to_string());
         let (acked, acks) = watch::channel(0);
         self.lock().insert(id.clone(), acked);
-        let (sender, frames) = browser_frames();
+        let (sender, frames) = browser_relay();
         let watch = Watch {
             id: id.clone(),
             target: target.clone(),
@@ -117,7 +117,7 @@ struct Watch {
     id: BrowserWatchId,
     target: TargetId,
     screencast: Screencast,
-    sender: BrowserFrameSender,
+    sender: BrowserRelaySender,
     acks: watch::Receiver<u64>,
     pointer: watch::Receiver<Option<Pointer>>,
     /// Keeps the browser open while the watch runs.

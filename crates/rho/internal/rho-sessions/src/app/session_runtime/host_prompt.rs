@@ -103,9 +103,7 @@ impl super::SessionRuntime {
         if template.is_some() {
             self.built.prompt_template = template;
         }
-        self.built
-            .prompt
-            .adopt(next, &self.built.diagnostics, self.built.tools.advisor());
+        self.built.prompt.adopt(next, &self.built.diagnostics);
         self.report_prompt_problems();
         self.build.launch.host_prompt = Some(prompt);
         self.save_state()

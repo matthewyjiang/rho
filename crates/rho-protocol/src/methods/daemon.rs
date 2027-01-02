@@ -6,7 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::DaemonFeature;
-use crate::{BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion};
+use crate::{
+    compression_switch::Switch, BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion,
+};
 
 /// Handshake. Must be the first request on every connection.
 pub const HELLO: &str = "rho/hello";
@@ -75,44 +77,84 @@ pub enum ClientCapability {
 /// What a client says of itself in [`HELLO`]: who it is, what it is for,
 /// and what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClientHello {
     pub client: ClientInfo,
     pub role: ClientRole,
     pub capabilities: BTreeSet<ClientCapability>,
+    /// The codecs this client reads the daemon's messages in, preferred
+    /// first ([`HelloParams::compression`]).
+    pub compression: Vec<super::Compression>,
+    /// Asks for the daemon's machine in the answer
+    /// ([`HelloParams::host_info`]).
+    pub host_info: bool,
+    /// Says this client knows the daemon's setting that trusts projects'
+    /// hooks ([`HelloParams::hooks_setting`]).
+    pub hooks_setting: bool,
 }
 
 impl ClientHello {
     /// A person's frontend that answers their sessions' requests.
     pub fn frontend(client: ClientInfo) -> Self {
-        Self {
+        Self::new(
             client,
-            role: ClientRole::Frontend,
-            capabilities: BTreeSet::from([ClientCapability::Answer]),
-        }
+            ClientRole::Frontend,
+            BTreeSet::from([ClientCapability::Answer]),
+        )
     }
 
     /// A person's command that answers no session's requests, such as
     /// `rho daemon status`.
     pub fn command(client: ClientInfo) -> Self {
-        Self {
-            client,
-            role: ClientRole::Frontend,
-            capabilities: BTreeSet::new(),
-        }
+        Self::new(client, ClientRole::Frontend, BTreeSet::new())
     }
 
     /// An agent's session control.
     pub fn agent(client: ClientInfo) -> Self {
+        Self::new(client, ClientRole::Agent, BTreeSet::new())
+    }
+    fn new(client: ClientInfo, role: ClientRole, capabilities: BTreeSet<ClientCapability>) -> Self {
         Self {
             client,
-            role: ClientRole::Agent,
-            capabilities: BTreeSet::new(),
+            role,
+            capabilities,
+            compression: Vec::new(),
+            host_info: false,
+            hooks_setting: false,
         }
+    }
+
+    /// Asks the daemon to compress what it sends, for a slow link such as
+    /// a remote daemon's; on a local socket it costs CPU and saves nothing.
+    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`, which a
+    /// browser cannot set. A client over a message-framed transport must
+    /// then pass the daemon's binary frames on
+    /// ([`crate::FrameSender::send_binary`]).
+    pub fn compressed(mut self) -> Self {
+        self.compression = match Switch::from_env() {
+            Switch::On => vec![super::Compression::Zstd],
+            Switch::Off => Vec::new(),
+        };
+        self
+    }
+
+    /// Asks for the daemon's machine in the answer ([`Self::host_info`]).
+    pub fn with_host_info(mut self) -> Self {
+        self.host_info = true;
+        self
+    }
+
+    /// Says this client knows the daemon's setting that trusts projects'
+    /// hooks ([`Self::hooks_setting`]).
+    pub fn with_hooks_setting(mut self) -> Self {
+        self.hooks_setting = true;
+        self
     }
 }
 
 /// Params of [`HELLO`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HelloParams {
     /// The protocol the client speaks.
     pub protocol: ProtocolVersion,
@@ -129,6 +171,88 @@ pub struct HelloParams {
     /// no build id, sends none, and hears nothing about builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildId>,
+    /// The codecs the client reads the daemon's messages in, the one it
+    /// prefers first, for the daemon to compress what it sends after its
+    /// answer. The daemon picks one or none, and says which in
+    /// [`HelloResponse::compression`]; empty, or from a daemon that
+    /// predates compression, nothing is compressed. A daemon may decline,
+    /// as past its cap of compressed connections, and logs why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compression: Vec<super::Compression>,
+    /// Asks the daemon to answer with what [`super::HOST_INFO`] would, as
+    /// [`HelloResponse::host_info`], saving that round trip. Only a
+    /// person's frontend that declares [`super::ClientCapability::Answer`]
+    /// gets it, from a daemon that serves host calls
+    /// ([`super::DaemonFeature::Host`]); the answer waits for it as long as
+    /// [`super::HOST_INFO`] would, holding up what the client sent after
+    /// the hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub host_info: bool,
+    /// The client knows the daemon's setting that trusts projects' hooks
+    /// (`behavior.trust_project_hooks`): a request of its whose
+    /// `environment` leaves out `RHO_TRUST_PROJECT_HOOKS`, or has it empty,
+    /// goes by that setting. From any other client such a request trusts no
+    /// project's hooks, as its own switch for them may be off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hooks_setting: bool,
+    /// The bridge device whose token opened the connection: the name of
+    /// the token the bridge authenticated the WebSocket
+    /// with, which the bridge sets on every hello it relays, replacing any
+    /// the client sent. A client sends none itself.
+    ///
+    /// The daemon cannot tell the bridge's connection from another of the
+    /// same user's processes, so it trusts this only as far as it trusts
+    /// that user: it marks the caller's own device
+    /// ([`crate::Caller::bridge_device`]), which decides only which device
+    /// a call acting for the caller's own device acts for, such as a push
+    /// registration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_device: Option<String>,
+    /// Which pairing of [`Self::bridge_device`] the token is from, which
+    /// the bridge sets beside it: a device paired again under the same name
+    /// is another one. A client sends none itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_generation: Option<String>,
+    /// The linked machine whose token opened the connection, by its
+    /// daemon's id and the name this machine calls it: the bridge sets it
+    /// on every hello it relays for such a token, with the role `agent`
+    /// and no capabilities, replacing whatever the client sent, and
+    /// removes it from every other. A client sends none itself.
+    ///
+    /// Trusted as [`Self::bridge_device`] is. It only narrows: such a
+    /// connection may only control sessions, within what this machine lets
+    /// that machine do ([`crate::Caller::bridge_peer`]). A hello that
+    /// carries one the daemon cannot read, or with another role or a
+    /// capability, is [`crate::ErrorCode::InvalidParams`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_peer: Option<super::DaemonIdentity>,
+}
+
+impl From<ClientHello> for HelloParams {
+    /// The hello of a client built from this crate.
+    fn from(hello: ClientHello) -> Self {
+        let ClientHello {
+            client,
+            role,
+            capabilities,
+            compression,
+            host_info,
+            hooks_setting,
+        } = hello;
+        Self {
+            protocol: crate::PROTOCOL_VERSION,
+            client,
+            role,
+            capabilities,
+            build: Some(BuildId::of_this_crate()),
+            compression,
+            host_info,
+            hooks_setting,
+            bridge_device: None,
+            bridge_generation: None,
+            bridge_peer: None,
+        }
+    }
 }
 
 /// The running daemon process.
@@ -143,6 +267,7 @@ pub struct DaemonInfo {
 
 /// Result of [`HELLO`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HelloResponse {
     /// The protocol the daemon speaks, which is compatible with the
     /// client's.
@@ -152,36 +277,17 @@ pub struct HelloResponse {
     /// may fail, and this says what restarting the daemon would cost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skew: Option<BuildSkew>,
-}
-
-/// What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that
-/// struct cannot take in a protocol minor. A client that reads only
-/// [`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]
-/// names what the daemon it connected to said.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-///
-/// `HelloResponse` has only public fields and is not `#[non_exhaustive]`,
-/// so a field is a major change. Until then the schema publishes
-/// [`HELLO`]'s result as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct HelloAnswer {
-    #[serde(flatten)]
-    pub response: HelloResponse,
     /// What the daemon does that one of an earlier release may not; a
     /// client relies on one only once the daemon names it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub features: BTreeSet<DaemonFeature>,
     /// How the daemon compresses every message it sends after this answer,
-    /// one the hello offered ([`super::HelloQuery::compression`]); absent,
+    /// one the hello offered ([`HelloParams::compression`]); absent,
     /// it sends them as they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compression: Option<super::Compression>,
     /// What [`super::HOST_INFO`] answers, when the hello asked for it
-    /// ([`super::HelloQuery::host_info`]) and may make host calls. Absent
+    /// ([`HelloParams::host_info`]) and may make host calls. Absent
     /// otherwise, from a daemon that predates it, or when the machine could
     /// not be read: then ask [`super::HOST_INFO`], which says why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,32 +297,24 @@ pub struct HelloAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-    ///
-    /// [`HelloResponse`] cannot take a field in a minor, and its `daemon`
-    /// key is the process ([`DaemonInfo`]), so the identity travels here,
-    /// optional, until then. [`crate::serve_connection`] fills it from
-    /// [`crate::Service::identity`].
+    /// NEXT_MAJOR(rho-protocol): require the identity of Service::identity, HelloResponse and DaemonStatus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
 }
 
-impl HelloAnswer {
-    /// `response`, from a daemon that does `features`, compressing nothing.
-    pub fn new(response: HelloResponse, features: BTreeSet<DaemonFeature>) -> Self {
+impl HelloResponse {
+    /// The answer of `daemon`, which names nothing it does that one of an
+    /// earlier release may not, and compresses nothing.
+    pub fn new(daemon: DaemonInfo) -> Self {
         Self {
-            response,
-            features,
+            protocol: crate::PROTOCOL_VERSION,
+            daemon,
+            skew: None,
+            features: BTreeSet::new(),
             compression: None,
             host_info: None,
             identity: None,
         }
-    }
-
-    /// Compresses what follows the answer with `compression`.
-    pub fn with_compression(mut self, compression: super::Compression) -> Self {
-        self.compression = Some(compression);
-        self
     }
 }
 
@@ -226,6 +324,7 @@ pub struct StatusParams {}
 
 /// Result of [`DAEMON_STATUS`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct DaemonStatus {
     pub pid: u32,
     /// The daemon's rho version.
@@ -253,67 +352,25 @@ pub struct DaemonStatus {
     /// the new one in place as soon as nothing would be cut short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade: Option<PendingUpgrade>,
-}
-
-/// What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and
-/// what that struct cannot take in a protocol minor. A client that reads
-/// only [`DaemonStatus`] ignores the rest; one that reads this type asks
-/// with [`super::StatusAnswered`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-///
-/// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
-/// a field is a major change. Until then the schema publishes
-/// [`DAEMON_STATUS`]'s result as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct DaemonStatusAnswer {
-    #[serde(flatten)]
-    pub status: DaemonStatus,
     /// How many other connections the daemon accepted a hello from and
     /// that have not left, the asking one not counted: the clients a stop
     /// or restart would disconnect, as [`crate::RestartCost::clients`] counts
     /// them. Absent from a daemon that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clients: Option<u64>,
-    /// Which daemon answered, as [`HelloAnswer::identity`] says. Absent from
+    /// Which daemon answered, as [`HelloResponse::identity`] says. Absent from
     /// a daemon that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-    ///
-    /// [`DaemonStatus`] cannot take a field in a minor, so the identity
-    /// travels here, optional, until then. [`crate::serve_connection`]
-    /// fills it from [`crate::Service::identity`] when
-    /// [`crate::Service::answer_status`] left it empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::DaemonIdentity>,
     /// Where the daemon itself listens for other machines. Absent from a
     /// daemon that was not set to, whose bridge and MCP server, if any, are
     /// processes of their own, and from one that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-    ///
-    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
-    /// until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<super::NetworkStatus>,
     /// Whether a service starts the daemon again after a reboot or a stop.
     /// Absent where the daemon can't tell, as for a service a person wrote or
     /// one that keeps another rho home's daemon running, and from a daemon
     /// that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-    ///
-    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
-    /// until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<ServiceState>,
 }
@@ -342,13 +399,26 @@ pub enum ServiceState {
     Unknown,
 }
 
-impl DaemonStatusAnswer {
-    /// `status`, with `clients` other connections when the daemon counts
-    /// them.
-    pub fn new(status: DaemonStatus, clients: Option<u64>) -> Self {
+impl DaemonStatus {
+    /// An idle daemon of rho `version`, started now, in process `pid`.
+    pub fn new(
+        pid: u32,
+        version: impl Into<String>,
+        socket: impl Into<PathBuf>,
+        credential_store: CredentialStoreStatus,
+    ) -> Self {
         Self {
-            status,
-            clients,
+            pid,
+            version: version.into(),
+            protocol: crate::PROTOCOL_VERSION,
+            started_at: 0,
+            uptime_secs: 0,
+            jobs: 0,
+            in_progress: 0,
+            socket: socket.into(),
+            credential_store,
+            upgrade: None,
+            clients: None,
             identity: None,
             network: None,
             service: None,
@@ -400,7 +470,3 @@ pub struct ReplaceParams {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ReplaceResponse {}
-
-#[cfg(test)]
-#[path = "daemon_tests.rs"]
-mod tests;

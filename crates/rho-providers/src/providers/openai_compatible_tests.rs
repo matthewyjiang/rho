@@ -498,7 +498,6 @@ fn request_body(
         OpenAiCompatibleDialect::Standard => "standard",
         OpenAiCompatibleDialect::Custom => "composer",
         OpenAiCompatibleDialect::Declared { .. } => "declared",
-        OpenAiCompatibleDialect::Mistral => "mistral",
     };
     // Reasoning profiles read the models.dev cache at construction. Pin an
     // empty one so a host or runner cache cannot change the expected body.

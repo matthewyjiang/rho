@@ -416,7 +416,6 @@ A [watch](#webhooks) follows another machine's session through `wait`, as it doe
 - A watch of a session on a machine that is asleep or unreachable waits for it, without giving up, and `rho mcp webhook list` shows the watch waiting and why. Its webhook hears nothing until the machine answers again.
 - A watch of a session on a machine that unlinked this one, or that this one unlinked, ends: the server POSTs `{"session": ..., "detached": "<why>", "server": ...}` to the webhook, and `rho mcp webhook list` shows that the delivery ended the watch.
 - If this machine's daemon isn't running, a call starts it. A watch never does: it tries again for an hour, then stops with an error until the server restarts or the session is watched again.
-- A token's `new` on a machine whose Rho predates this is refused, saying to update Rho there. `list`, `read` and `wait` still work.
 
 ### From remotes to linked machines
 

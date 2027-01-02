@@ -5,6 +5,10 @@
 //! Stable is saved before it is installed and the beta after, so that a
 //! switch that ends halfway never leaves a stable rho whose next update
 //! installs a beta nobody asked for.
+//!
+//! The choice of the beta ends with it: an update from a beta to a stable
+//! release saves Stable, so the betas of the version after that are another
+//! choice.
 
 use std::path::Path;
 
@@ -12,7 +16,7 @@ use anyhow::Context;
 use rho_daemon_link::{daemon::probe_version, version::is_prerelease};
 use rho_sessions::config::{Config, Releases};
 
-use super::InstallMethod;
+use super::{InstallMethod, Report};
 
 /// How to get the beta with an install method that has only Stable.
 const SWITCHING_DOCS: &str =
@@ -88,6 +92,27 @@ impl Target {
         match self {
             Self::Follow(releases) | Self::Switch(releases) => releases,
         }
+    }
+
+    /// Ends the update that took rho `from` to `to`, saving Stable where that
+    /// ended the beta this machine follows, and says so to `report`. The
+    /// update is done by then, so a choice that can't be saved only warns.
+    pub fn finish_update(self, from: &str, to: &str, report: &mut impl Report) {
+        if !self.ends_beta(from, to) {
+            return;
+        }
+        match Config::default_path().and_then(|path| save(&path, Releases::Stable)) {
+            Ok(()) => report.say(following(Releases::Stable)),
+            Err(error) => report.warn(&format!(
+                "warning: could not save the switch back to Stable; run `rho update --stable` to finish it ({error:#})"
+            )),
+        }
+    }
+
+    /// Whether the update that took rho `from` to `to` ends the beta. One of
+    /// a stable rho doesn't: its person still waits for the first beta.
+    fn ends_beta(self, from: &str, to: &str) -> bool {
+        self == Self::Follow(Releases::Beta) && is_prerelease(from) && !is_prerelease(to)
     }
 
     /// Whether an update of rho `current` goes on when the newest release

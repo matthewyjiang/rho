@@ -1,7 +1,6 @@
 //! The settings pages keep one selected bot. Each page rereads its values after an edit.
 
 use super::super::inline_rows::{pick, Back, ConfigChoice};
-use anyhow::Context as _;
 use clap::ValueEnum as _;
 use rho_other_agents::permission::PermissionMode;
 use rho_protocol::{
@@ -15,7 +14,7 @@ use super::{
     add_discord, added,
     approval::{self, Approval},
     bot, can_read, choices, choose_access, face, mode, remove_channel, remove_discord, set_looks,
-    set_up_channel, shell, shown_folder, typed, web, BotFaceName, Selected, RESTART,
+    set_up_channel, shell, shown_folder, typed, web, BotFaceName, Selected,
 };
 
 fn back(error: anyhow::Error) -> anyhow::Result<()> {
@@ -164,7 +163,7 @@ async fn channel_settings(client: &Selected<'_>, id: &str) -> anyhow::Result<()>
         let default_mode = ch.default_mode.unwrap_or(Wire::Auto);
         let has_shell = ch.shell_access.unwrap_or_default();
         let has_web = ch.web_access.unwrap_or_default();
-        let bot_id = client.id.clone().context(RESTART)?;
+        let bot_id = client.id.clone();
         let status = BotChannelLeadParams::Status {
             bot_id,
             channel: ch.id.clone(),
@@ -264,7 +263,7 @@ async fn set_lead(
     channel: String,
     lead: Option<SessionId>,
 ) -> anyhow::Result<()> {
-    let bot_id = client.id.clone().context(RESTART)?;
+    let bot_id = client.id.clone();
     let params = match lead {
         Some(session) => BotChannelLeadParams::Set {
             bot_id,
@@ -340,7 +339,7 @@ impl Catalog {
                         folder.path.clone(),
                         /*allowed*/ false,
                     );
-                    params.bot_id = client.id.clone();
+                    params.bot_id = Some(client.id.clone());
                     if let Some(machine) = &folder.machine {
                         params = params.on(machine.id.clone());
                     }

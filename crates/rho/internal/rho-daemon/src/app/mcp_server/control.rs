@@ -9,15 +9,13 @@
 //! A call may start the daemon when none runs, as any client does. A check
 //! nobody's call asked for, as before a webhook POST,
 //! reaches only a daemon already running ([`DaemonControl::running_only`]),
-//! so it never starts one a person stopped. A daemon from before
-//! `rho/session_control/act` is told apart by its hello and refused with
-//! what to do ([`ActError::Outdated`]).
+//! so it never starts one a person stopped.
 
 use std::sync::Arc;
 
 use rho_protocol::{
-    methods::SessionControlAct, Client, ClientError, ControlFailureKind, DaemonFeature,
-    SessionControlActParams, SessionControlFailure, SessionId,
+    methods::SessionControlAct, ClientError, ControlFailureKind, SessionControlActParams,
+    SessionControlFailure, SessionId,
 };
 use serde_json::{Map, Value};
 
@@ -47,11 +45,6 @@ pub(crate) enum ActError {
         kind: ControlFailureKind,
         message: String,
     },
-    /// The daemon predates `rho/session_control/act`.
-    #[error(
-        "the rho daemon predates this server: it does not name the `control_act` feature, which `rho mcp serve` sends every call through; if the update replaced the daemon's executable, the daemon switches to it by itself once nothing runs on it (`rho daemon status` shows `upgrade pending` until then), and calls work again; otherwise, or to switch now, run `rho daemon restart` from the new rho, which interrupts running turns"
-    )]
-    Outdated,
     /// The call could not go to the daemon: none could be reached, or the
     /// connection failed under it. Boxed to keep every error that carries
     /// this one small.
@@ -74,7 +67,7 @@ impl ActError {
                 DaemonError::Request(error) if unanswered(error) => error.to_string(),
                 DaemonError::Request(_) | DaemonError::Unreachable(_) => return self,
             },
-            Self::Failed { .. } | Self::Outdated => return self,
+            Self::Failed { .. } => return self,
         };
         let error = ControlError::MaybeSent {
             session,
@@ -95,7 +88,7 @@ impl ActError {
                 kind,
                 ControlFailureKind::Refused | ControlFailureKind::UnknownSession
             ),
-            Self::Outdated | Self::Daemon(_) => false,
+            Self::Daemon(_) => false,
         }
     }
 }
@@ -170,40 +163,21 @@ impl DaemonControl {
         self.act(&params).await.map(drop)
     }
 
+    /// Sends `params` to the daemon: its result, absent for a check.
     async fn act(&self, params: &SessionControlActParams) -> Result<Option<Value>, ActError> {
         let link = self.daemon.link().await.map_err(DaemonError::from)?;
-        act_on(link.client(), params).await
+        let error = match link.request::<SessionControlAct>(params).await {
+            Ok(answered) => return Ok(answered.result),
+            Err(error) => error,
+        };
+        let failure = match &error {
+            ClientError::Rpc { error, .. } => SessionControlFailure::of(error)
+                .map(|failure| (failure.kind, error.message.clone())),
+            _ => None,
+        };
+        Err(match failure {
+            Some((kind, message)) => ActError::Failed { kind, message },
+            None => DaemonError::from(error).into(),
+        })
     }
 }
-
-/// Sends `params` to the daemon `client` reached: its result, absent for a
-/// check.
-async fn act_on(
-    client: &Client,
-    params: &SessionControlActParams,
-) -> Result<Option<Value>, ActError> {
-    if !client
-        .daemon_features()
-        .contains(&DaemonFeature::ControlAct)
-    {
-        return Err(ActError::Outdated);
-    }
-    let error = match client.request::<SessionControlAct>(params).await {
-        Ok(answered) => return Ok(answered.result),
-        Err(error) => error,
-    };
-    let failure = match &error {
-        ClientError::Rpc { error, .. } => {
-            SessionControlFailure::of(error).map(|failure| (failure.kind, error.message.clone()))
-        }
-        _ => None,
-    };
-    Err(match failure {
-        Some((kind, message)) => ActError::Failed { kind, message },
-        None => DaemonError::from(error).into(),
-    })
-}
-
-#[cfg(test)]
-#[path = "control_tests.rs"]
-mod tests;

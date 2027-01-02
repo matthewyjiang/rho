@@ -43,7 +43,7 @@ impl Service for HeldService {
 
     async fn stop(&self) {}
 
-    fn left_connection(&self, _: crate::ConnectionId) {
+    fn left(&self, _: crate::ConnectionId) {
         self.left.send_modify(|left| *left += 1);
     }
 

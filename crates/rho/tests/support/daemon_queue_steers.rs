@@ -5,9 +5,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionCancel, SessionQueueRemove, SessionSteerQueried},
-    Client, DaemonFeature, IdleWake, JobState, QueueRemoval, SessionCancelParams, SessionEvent,
-    SessionId, SessionQueue, SessionQueueMessageParams, SessionSetup, SessionSteerParams,
-    SessionSteerQuery, TurnId,
+    Client, IdleWake, JobState, QueueRemoval, SessionCancelParams, SessionEvent, SessionId,
+    SessionQueue, SessionQueueMessageParams, SessionSetup, SessionSteerParams, SessionSteerQuery,
+    TurnId,
 };
 
 use super::{
@@ -134,9 +134,6 @@ async fn a_message_for_the_turn_under_way_waits_for_every_client_and_is_read_onc
 
     assert_eq!(
         (
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::PromptSteers),
             while_it_waits,
             (as_shown, next),
             texts,
@@ -145,7 +142,6 @@ async fn a_message_for_the_turn_under_way_waits_for_every_client_and_is_read_onc
             queue_of(&sandbox, &session).await,
         ),
         (
-            true,
             waits(false, &[("use tabs", true), ("later", false)]),
             (
                 Some(waits(false, &[("use tabs", true), ("later", false)])),

@@ -14,9 +14,8 @@
 //! connection asks, and only while A lets nas do all a new link may, so a
 //! machine A trusts less than that gets no vouch to the others. A asks each
 //! of its other links it lets do all a new link may, at once, with
-//! `rho/mesh/link/mint`, each once its link hello names
-//! [`rho_protocol::DaemonFeature::JoinOnce`] and within [`TELL_TIMEOUT`],
-//! and hands back what each answered. It keeps nothing of the join.
+//! `rho/mesh/link/mint`, each within [`TELL_TIMEOUT`], and hands back what
+//! each answered. It keeps nothing of the join.
 //!
 //! On each of those, B, `rho/mesh/link/mint` ([`Mesh::mint_vouched_link`]):
 //! only A's own connection asks, and only as B's setting and its grant to A

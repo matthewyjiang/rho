@@ -161,7 +161,7 @@ pub trait BotService: Send + Sync {
     /// Handles `rho/bot/channel/work_approval`.
     fn set_work_approval(
         &self,
-        params: BotChannelWorkApprovalParams,
+        params: BotChannelApprovalParams,
     ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_CHANNEL_WORK_APPROVAL)
@@ -170,7 +170,7 @@ pub trait BotService: Send + Sync {
     /// Handles `rho/bot/channel/post_approval`.
     fn set_post_approval(
         &self,
-        params: BotChannelWorkApprovalParams,
+        params: BotChannelApprovalParams,
     ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_CHANNEL_POST_APPROVAL)
@@ -229,8 +229,8 @@ pub(crate) enum BotCall {
     ChannelWriters(BotChannelParams),
     ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
-    ChannelWorkApproval(BotChannelWorkApprovalParams),
-    ChannelPostApproval(BotChannelWorkApprovalParams),
+    ChannelWorkApproval(BotChannelApprovalParams),
+    ChannelPostApproval(BotChannelApprovalParams),
     ChannelDefaultMode(BotChannelDefaultModeParams),
     ChannelShellAccess(BotChannelShellAccessParams),
     ChannelWebAccess(BotChannelWebAccessParams),

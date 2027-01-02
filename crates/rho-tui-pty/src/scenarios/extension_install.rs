@@ -44,29 +44,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             rows: 36,
             cols: 100,
         },
-        // Enter on a built-in one opens its page and turns nothing off.
-        Step::Phase("built-in"),
-        Step::Key(Key::End),
-        Step::WaitText {
-            text: "Enter open",
-            timeout: SETTLE,
-        },
-        Step::Key(Key::Enter),
-        Step::WaitText {
-            text: "ACTIONS",
-            timeout: SETTLE,
-        },
-        Step::AssertText("Turn off"),
-        Step::Key(Key::Esc),
-        Step::WaitText {
-            text: "EXTENSIONS",
-            timeout: SETTLE,
-        },
-        Step::Key(Key::Home),
-        Step::WaitText {
-            text: "Enter add",
-            timeout: SETTLE,
-        },
+        Step::AssertTextGone("Gitea"),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Add: rtk",
@@ -74,19 +52,6 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::TypeIntoField("./build.star"),
         Step::Phase("source-narrow"),
-        Step::Resize { rows: 36, cols: 44 },
-        Step::Phase("scope"),
-        Step::Resize {
-            rows: 36,
-            cols: 100,
-        },
-        Step::Key(Key::Enter),
-        Step::WaitText {
-            text: "Only this project",
-            timeout: SETTLE,
-        },
-        Step::AssertText("All projects"),
-        Step::Phase("scope-narrow"),
         Step::Resize { rows: 36, cols: 44 },
         Step::Phase("review"),
         Step::Resize {
@@ -109,9 +74,15 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Only this project",
+            text: "Add extension…",
             timeout: SETTLE,
         },
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "Add: rtk",
+            timeout: SETTLE,
+        },
+        Step::TypeIntoField("./build.star"),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Add Build?",

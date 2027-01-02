@@ -333,7 +333,7 @@ pub async fn update_notice(current_version: &str) -> Option<String> {
     // where the beta is chosen.
     let (target, limit) = match releases::saved() {
         Releases::Stable => (Target::Follow(Releases::Stable), Duration::from_millis(900)),
-        // The API's whole list is a longer answer than the website's.
+        // The API answers slower than the website, which is asked next.
         Releases::Beta => (
             Target::followed(detect_install_method()),
             Duration::from_secs(10),
@@ -560,16 +560,16 @@ pub async fn update_in_place(
     report: &mut impl Report,
 ) -> anyhow::Result<()> {
     let installed = current_exe().context("could not find the rho executable")?;
-    let aside = in_place::update(update, &installed, report).await.with_context(|| {
-        // The daemon still runs the installed rho, which the install script
-        // cannot write over.
-        format!(
-            "could not update rho in place; to update by hand, run `rho daemon stop` once its work is done, then: {}",
-            method
-                .update_command(&install_script_ref(update.latest_tag.clone()))
-                .unwrap_or_default()
-        )
-    })?;
+    let aside = in_place::update(update, &installed, report)
+        .await
+        .with_context(|| {
+            format!(
+                "could not update rho in place; to update by hand, run: {}",
+                method
+                    .update_command(&install_script_ref(update.latest_tag.clone()))
+                    .unwrap_or_default()
+            )
+        })?;
     report.say(&format!(
         "installed rho v{} at {}; rho removes the previous one, now {}, once nothing runs it",
         update.latest_version,

@@ -119,7 +119,7 @@ async fn ask(
             .map(drop),
         SessionCapability::Fork => client
             .request::<SessionConfigure>(&change(SessionChange::SelectNode {
-                node: "0".to_owned(),
+                node: rho_protocol::TreeNodeId::new("0"),
             }))
             .await
             .map(drop),

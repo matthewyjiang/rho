@@ -2,12 +2,11 @@
 
 use anyhow::Context as _;
 use crossterm::style::Stylize;
-use rho_protocol::{methods, Bot, BotAddParams, BotEntry, BotId, Client, DaemonFeature};
+use rho_protocol::{methods, Bot, BotAddParams, BotEntry, BotId, Client};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
     choose, face, in_terminal, plain, state, typed, BotFaceName, BotTarget, Row, Selected, REMOVED,
-    RESTART,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,24 +26,18 @@ impl<'a> Selected<'a> {
             None if in_terminal() => typed("Name: ").await?,
             None => anyhow::bail!("name the bot with `rho bot new NAME`"),
         };
-        let multiple = rpc.daemon_features().contains(&DaemonFeature::MultipleBots);
-        let mut params = BotAddParams::new(name, look.map(face).unwrap_or_default());
-        if multiple {
-            params = params.additional();
-        }
+        let params = BotAddParams::new(name, look.map(face).unwrap_or_default()).additional();
         let added = rpc
             .request::<methods::BotAdd>(&params)
             .await
             .map_err(plain)?;
-        let id = if multiple {
-            let [entry] = added.bots.as_slice() else {
-                anyhow::bail!("daemon didn't return the new bot")
-            };
-            Some(entry.id.clone())
-        } else {
-            None
+        let [entry] = added.bots.as_slice() else {
+            anyhow::bail!("daemon didn't return the new bot")
         };
-        let selected = Self { rpc, id };
+        let selected = Self {
+            rpc,
+            id: entry.id.clone(),
+        };
         let name = selected.read_bot(added)?.name;
         Ok((selected, name))
     }
@@ -55,20 +48,6 @@ impl<'a> Selected<'a> {
         pick: Pick,
     ) -> anyhow::Result<Option<Self>> {
         let snapshot = state(rpc).await.map_err(plain)?;
-        if !rpc.daemon_features().contains(&DaemonFeature::MultipleBots) {
-            match target {
-                BotTarget::Id(_) => {
-                    anyhow::bail!("the running daemon can't select a bot by ID; {RESTART}")
-                }
-                BotTarget::Name(name) => anyhow::ensure!(
-                    snapshot.bot.as_ref().is_some_and(|bot| !name.is_empty()
-                        && bot.name.to_lowercase().starts_with(&name.to_lowercase())),
-                    "No bot matches {name}. Run `rho bot list`."
-                ),
-                BotTarget::Any => {}
-            }
-            return Ok(snapshot.bot.map(|_| Self { rpc, id: None }));
-        }
         let entries = candidates(&snapshot.bots, target)?;
         let id = match entries.as_slice() {
             [] => return Ok(None),
@@ -128,7 +107,7 @@ impl<'a> Selected<'a> {
         };
         Ok(Some(Self {
             rpc,
-            id: Some(id.clone()),
+            id: id.clone(),
         }))
     }
 }

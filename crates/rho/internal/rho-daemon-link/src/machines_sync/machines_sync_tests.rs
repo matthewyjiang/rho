@@ -22,7 +22,7 @@ const FAR: &str = "0b4e7a1c-2d3f-4a5b-8c6d-7e8f9a0b1c2d";
 
 const THRESHOLD: &str = "compaction.compact_threshold_percent";
 const TARGET: &str = "compaction.compact_target_percent";
-pub(super) const TIMEOUT: &str = "questionnaire.timeout_seconds";
+const TIMEOUT: &str = "questionnaire.timeout_seconds";
 const NEWER: &str = "behavior.from_a_newer_rho";
 
 fn writer(id: &str) -> SharedWriter {
@@ -57,7 +57,7 @@ fn record(item: &str, by: &str, value: SharedValue) -> SharedRecord {
 }
 
 /// `key` as the daemon tells it, where no value allows anything new.
-pub(super) fn item(
+fn item(
     key: &str,
     here: Option<SharedValue>,
     records: Vec<SharedRecord>,
@@ -98,7 +98,7 @@ fn mode(from: &str, to: &str) -> SharedEffect {
 }
 
 /// workstation, linked with mac.
-pub(super) fn view(items: Vec<SharedItem>) -> View {
+fn view(items: Vec<SharedItem>) -> View {
     let mac = LinkedMachine::new(
         DaemonIdentity::new(DaemonId::new(MAC).unwrap(), "mac"),
         "mac",
@@ -843,7 +843,7 @@ fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
 }
 
 /// `view` in the seven days in which it can be restored.
-pub(super) fn restorable(mut view: View) -> View {
+fn restorable(mut view: View) -> View {
     view.setup.can_undo = true;
     view
 }
@@ -856,7 +856,6 @@ pub(super) fn restorable(mut view: View) -> View {
 fn a_restore_is_offered_only_with_all_it_allows() {
     let offered = |allows: Vec<SharedEffect>| {
         let mut view = restorable(view(vec![]));
-        view.checks = true;
         view.setup.restore = Some(SharedRestore::new(allows));
         view
     };

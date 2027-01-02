@@ -46,7 +46,7 @@ fn confirm(h: &mut PtyHarness) -> Result<()> {
 fn update(h: &mut PtyHarness) -> Result<()> {
     let cwd = h.working_directory().context("missing workspace")?;
     let source = cwd.join("build.star");
-    let installed = cwd.join(".rho/extensions/build.star");
+    let installed = cwd.join("../home/.rho/extensions/build.star");
     let original = fs::read_to_string(&source)?;
     h.set_phase("installed");
     h.submit_text("/extensions")?;
@@ -54,9 +54,6 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     h.inject_key(&Key::Enter)?;
     h.wait_for_text("Add: rtk", SETTLE)?;
     h.type_into_field("./build.star")?;
-    h.inject_key(&Key::Enter)?;
-    h.wait_for_text("Only this project", SETTLE)?;
-    h.inject_key(&Key::Down)?;
     h.inject_key(&Key::Enter)?;
     h.wait_for_text("Add Build?", SETTLE)?;
     confirm(h)?;

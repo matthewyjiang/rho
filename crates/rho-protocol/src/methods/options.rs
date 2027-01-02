@@ -252,6 +252,12 @@ pub enum SessionChange {
     /// that is not a directory, or one the session already reaches, is
     /// [`crate::ErrorCode::InvalidParams`].
     AddDirectory { path: PathBuf },
+    /// Take the added directory at `path`, absolute, out of what the
+    /// session's tools reach, as [`Self::AddDirectory`] let them, and tell
+    /// the model so from its next turn on, with a saved row. `path` is one
+    /// of [`SessionOptions::added_dirs`], which may be gone from the disk;
+    /// any other is [`crate::ErrorCode::InvalidParams`]. Nothing is deleted.
+    RemoveDirectory { path: PathBuf },
     /// Read the model lists again: a client sends it after it refreshed
     /// the lists the daemon shares on disk. Every loaded session's options
     /// follow, and so does every [`super::MODEL_LIST`] subscriber.
@@ -272,14 +278,7 @@ pub enum SessionChange {
     /// the conversation up to `node`. A node the tree does not hold, or a
     /// session that has saved nothing, is
     /// [`crate::ErrorCode::InvalidParams`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.
-    ///
-    /// It shipped as a string before [`super::TreeNodeId`], and a field of
-    /// a variant cannot be retyped in a minor; send `id.as_str()` until then.
-    SelectNode { node: String },
+    SelectNode { node: super::TreeNodeId },
     /// Put back the files that the turn of workspace checkpoint
     /// `checkpoint` ([`super::TurnCheckpoint::id`], which
     /// [`super::SESSION_TREE`] lists, and [`super::SESSION_REWIND_PREVIEW`]

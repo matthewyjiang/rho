@@ -4,7 +4,7 @@
 /// The variable that turns protocol compression off when it is `off`, in
 /// any case: a
 /// daemon run with it compresses no connection, and
-/// [`crate::HandshakeOptions::compressed`] offers nothing.
+/// [`crate::ClientHello::compressed`] offers nothing.
 pub const COMPRESSION_ENV: &str = "RHO_PROTOCOL_COMPRESSION";
 
 /// Whether this process compresses, or asks to, by [`COMPRESSION_ENV`].

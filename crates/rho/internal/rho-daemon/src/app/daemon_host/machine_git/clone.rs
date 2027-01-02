@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{GitCloneParams, GitCloneResponse, GIT_CLONE, HOST_STREAM_FAILURE_MAX_BYTES},
+    methods::{GitCloneParams, GitCloneResponse, GIT_CLONE, HOST_STREAM_END_WORDS_MAX_BYTES},
     Caller, ClientEnvironment, ErrorCode, HostStreamWriter, RpcError,
 };
 use tokio::{
@@ -332,7 +332,7 @@ struct Said(Vec<u8>);
 impl Said {
     fn push(&mut self, bytes: &[u8]) {
         self.0.extend_from_slice(bytes);
-        let over = self.0.len().saturating_sub(HOST_STREAM_FAILURE_MAX_BYTES);
+        let over = self.0.len().saturating_sub(HOST_STREAM_END_WORDS_MAX_BYTES);
         self.0.drain(..over);
     }
 

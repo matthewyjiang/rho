@@ -11,7 +11,7 @@ pub(super) async fn set(
     channel: &BotChannel,
     allowed: bool,
 ) -> anyhow::Result<&'static str> {
-    let bot = client.id.clone().context(RESTART)?;
+    let bot = client.id.clone();
     channel
         .web_access
         .with_context(|| format!("the Rho that runs is older than this one; {RESTART}"))?;

@@ -695,7 +695,7 @@ impl HostStreamWriter {
     }
 
     /// Ends the stream as failed partway, because of `message`, cut to
-    /// [`crate::HOST_STREAM_FAILURE_MAX_BYTES`].
+    /// [`crate::HOST_STREAM_END_WORDS_MAX_BYTES`].
     pub fn fail(self, message: impl Into<String>) {
         self.end(HostStreamEnd::failed(message));
     }
@@ -707,7 +707,7 @@ impl HostStreamWriter {
 
     /// Ends a shell's stream: a signal killed the shell, which `signal`
     /// describes for people, cut to
-    /// [`crate::HOST_STREAM_FAILURE_MAX_BYTES`].
+    /// [`crate::HOST_STREAM_END_WORDS_MAX_BYTES`].
     pub fn signaled(self, signal: impl Into<String>) {
         self.end(HostStreamEnd::signaled(signal));
     }
