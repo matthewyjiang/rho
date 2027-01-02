@@ -20,12 +20,11 @@ pub(super) fn started_by(jobs: &[JobSummary], parent: &SessionId) -> Vec<Started
     let by_id: HashMap<&JobId, &JobSummary> = jobs.iter().map(|job| (&job.id, job)).collect();
     jobs.iter()
         .filter_map(|job| {
-            let child = job.child.as_ref()?;
             let session = job.session.as_ref()?;
-            let started = child.role == ChildRole::Started && starter(&by_id, job)? == parent;
+            let started = job.role == Some(ChildRole::Started) && starter(&by_id, job)? == parent;
             started.then(|| StartedChild {
                 session: session.clone(),
-                title: child.title.clone(),
+                title: job.title.clone(),
             })
         })
         .collect()
@@ -34,13 +33,13 @@ pub(super) fn started_by(jobs: &[JobSummary], parent: &SessionId) -> Vec<Started
 /// The session whose turn started `job`: its parent job's, through the
 /// subagent and workflow runs between them.
 fn starter<'a>(by_id: &HashMap<&JobId, &'a JobSummary>, job: &JobSummary) -> Option<&'a SessionId> {
-    let mut parent = by_id.get(job.parent.as_ref()?)?;
+    let mut parent = by_id.get(job.parent()?)?;
     // A chain holds each job at most once, so this bounds a cycle.
     for _ in 0..by_id.len() {
         match parent.kind {
             JobKind::Session => return parent.session.as_ref(),
             JobKind::Subagent | JobKind::Workflow => {
-                parent = by_id.get(parent.parent.as_ref()?)?;
+                parent = by_id.get(parent.parent()?)?;
             }
             // A kind a newer daemon sends.
             _ => return None,

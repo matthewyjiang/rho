@@ -77,7 +77,7 @@ async fn children(
         let jobs = last.lock().unwrap();
         let states = jobs
             .iter()
-            .map(|job: &JobSummary| (&job.session, &job.parent, job.state));
+            .map(|job: &JobSummary| (&job.session, job.parent(), job.state));
         format!(" (last seen: {:?})", states.collect::<Vec<_>>())
     };
     let wanted = "children once their parent's turn ended";
@@ -94,7 +94,7 @@ async fn children(
                 .any(|job| job.id == parent_job && job.state == JobState::Completed);
             let counted: Vec<JobSummary> = jobs
                 .into_iter()
-                .filter(|job| job.parent.as_ref() == Some(&parent_job))
+                .filter(|job| job.parent() == Some(&parent_job))
                 .filter(|job| match which {
                     Children::Started => true,
                     Children::Running => job.state == JobState::Running,

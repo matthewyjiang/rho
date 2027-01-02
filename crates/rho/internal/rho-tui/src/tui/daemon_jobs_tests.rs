@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId,
-    JobKind, JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId, SubagentRef,
+    Ask, ChildRole, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId, JobKind,
+    JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId, SubagentRef,
 };
 
 use super::{apply_job_change, rail_jobs};
@@ -17,9 +17,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         kind,
         state: JobState::Running,
         workspace: PathBuf::from("/work"),
-        parent: parent.map(JobId::new),
-        parent_address: None,
-        started_by_machine: None,
+        started_by: parent.map(|job| JobId::new(job).into()),
         session: None,
         run: None,
         workflow_run: None,
@@ -33,7 +31,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>) -> JobSummary {
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
-        child: None,
+        role: None,
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
@@ -173,7 +171,7 @@ fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
         },
         run("idle_run", "mine", JobState::Idle, NOW - 60),
         JobSummary {
-            child: Some(ChildInfo::new(ChildRole::Delegated)),
+            role: Some(ChildRole::Delegated),
             ..started("reopened", JobState::Running, 0)
         },
     ];

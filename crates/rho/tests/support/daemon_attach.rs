@@ -468,7 +468,7 @@ async fn attach_follows_a_subagent_run() {
                 .unwrap();
             jobs.jobs
                 .into_iter()
-                .find(|job| job.parent.as_ref() == Some(&parent_job))
+                .find(|job| job.parent() == Some(&parent_job))
                 .filter(|job| job.live.is_some())
         })
         .await;

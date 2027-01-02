@@ -131,7 +131,7 @@ pub(super) fn apply_job_change(
         .filter(|job| {
             job.kind == JobKind::Subagent && !list.jobs.iter().any(|known| known.id == job.id)
         })
-        .filter_map(|job| job.parent.clone())
+        .filter_map(|job| job.parent().cloned())
         .collect();
     list.apply(change);
     if parents.is_empty() {
@@ -186,17 +186,14 @@ pub(super) fn own_jobs<'a>(
         .filter(|job| {
             job.kind == kind
                 && !daemon_job::is_reopened_subagent(job)
-                && job
-                    .parent
-                    .as_ref()
-                    .is_some_and(|parent| own.contains(parent))
+                && job.parent().is_some_and(|parent| own.contains(parent))
         })
         .collect()
 }
 
 /// The job of the session that started `session`, while the daemon lists it.
 pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&'a JobSummary> {
-    let parent = session_jobs(jobs, session).find_map(|job| job.parent.as_ref())?;
+    let parent = session_jobs(jobs, session).find_map(JobSummary::parent)?;
     jobs.iter()
         .find(|job| job.kind == JobKind::Session && &job.id == parent)
 }

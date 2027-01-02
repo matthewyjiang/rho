@@ -197,10 +197,10 @@ pub struct SessionNewParams {
     /// The session whose turn starts this one, such as the session of an
     /// agent that starts a peer through session control (#1714). The daemon
     /// records the job writing that session as the new session's job's
-    /// [`super::JobSummary::parent`], and the new session's turns then wait
+    /// [`super::JobSummary::started_by`], and the new session's turns then wait
     /// for capacity in the daemon-wide agent budget, as subagent runs do
     /// ([`super::JobState::Queued`]). The new session saves, as
-    /// [`super::DetailedSessionSummary::parent`], that session, or, when a
+    /// [`super::SessionSummary::started_by`], that session, or, when a
     /// subagent run or workflow node writes it, the session whose turn runs
     /// that run or workflow. A session no job of the daemon writes, such as
     /// one an in-process rho runs, records no parent, in the job or the
@@ -263,8 +263,8 @@ pub struct SessionNewParams {
     /// takes it only from the linked machine it names
     /// ([`crate::Caller::bridge_peer`]), refusing one that names another
     /// machine with [`crate::ErrorCode::InvalidParams`], and records it as
-    /// the new session's [`super::JobSummary::parent_address`] and
-    /// [`super::DetailedSessionSummary::parent_address`]. A daemon that
+    /// the new session's [`super::JobSummary::started_by`] and
+    /// [`super::SessionSummary::started_by`]. A daemon that
     /// does not name [`super::DaemonFeature::Mesh`] ignores it.
     ///
     /// NEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewParams::started_by.
@@ -277,8 +277,8 @@ pub struct SessionNewParams {
     /// ([`crate::Caller::bridge_peer`]), refusing one that names another
     /// machine, or comes with `started_by`, with
     /// [`crate::ErrorCode::InvalidParams`], and records it as the new
-    /// session's [`super::JobSummary::started_by_machine`] and
-    /// [`super::DetailedSessionSummary::started_by_machine`]. A daemon that
+    /// session's [`super::JobSummary::started_by`] and
+    /// [`super::SessionSummary::started_by`]. A daemon that
     /// does not name [`super::DaemonFeature::MachineStarter`] ignores it.
     ///
     /// NEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewParams::started_by_machine.

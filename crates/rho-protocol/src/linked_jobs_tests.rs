@@ -20,22 +20,21 @@ async fn linked_follow_lists_only_visible_direct_children() {
     let mut child = job("child", JobState::Running);
     child.kind = JobKind::Session;
     child.session = Some(SessionId::new("session"));
-    child.parent_address = Some(SessionAddress::new(
-        machine.clone(),
-        SessionId::new("parent"),
-    ));
+    child.started_by = Some(SessionAddress::new(machine.clone(), SessionId::new("parent")).into());
     let mut other = child.clone();
     other.id = JobId::new("other");
     other.session = Some(SessionId::new("other"));
-    other.parent_address = Some(SessionAddress::new(
-        DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
-        SessionId::new("parent"),
-    ));
+    other.started_by = Some(
+        SessionAddress::new(
+            DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
+            SessionId::new("parent"),
+        )
+        .into(),
+    );
     let mut held = child.clone();
     held.id = JobId::new("held");
     held.session = Some(SessionId::new("held"));
-    held.parent_address = None;
-    held.started_by_machine = Some(MachineStarter::new(machine, Some("holder".into())));
+    held.started_by = Some(MachineStarter::new(machine, Some("holder".into())).into());
     held.workspace = "/private".into();
     let service = Arc::new(JobService {
         jobs: tokio::sync::watch::Sender::new(built_jobs(

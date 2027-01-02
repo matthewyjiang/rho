@@ -23,7 +23,7 @@ async fn started_by(client: &Client, parent: &SessionId) -> Vec<(SessionId, Opti
         .unwrap()
         .jobs
         .into_iter()
-        .filter(|job| job.parent.as_ref() == Some(&parent))
+        .filter(|job| job.parent() == Some(&parent))
         .filter_map(|job| {
             let depth = job.grant_limit.map(|limit| limit.depth);
             Some((job.session?, depth))

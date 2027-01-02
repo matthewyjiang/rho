@@ -33,7 +33,7 @@ impl SessionPlaceParams {
 }
 
 /// Result of [`SESSION_PLACE`]: the place is saved, on a session the daemon
-/// has not loaded too, and [`super::SESSION_LIST_DETAILED`] has it. If it
+/// has not loaded too, and [`super::SESSION_LIST`] has it. If it
 /// changed, clients attached to the session receive
 /// [`super::SessionEvent::MarkChanged`] with the mark as it was, and list the
 /// sessions again. A session nothing is saved under is

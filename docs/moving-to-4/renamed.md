@@ -46,6 +46,11 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `ProviderEntry::methods`, `SignInMethod` | `ProviderEntry::setup`, `ProviderOffer` |
 | `AuthKind::Keyless` | Removed |
 | `CliProxyApi…` types, `AUTH_CLIPROXYAPI_GET` and `AUTH_CLIPROXYAPI_SET` | `ProviderSetup` |
+| `DetailedSessionSummary`, `SessionListDetailed`, `SessionListDetailedResponse` | `SessionSummary`, `SessionList`, `SessionListResponse` |
+| `HolderRemoteSession` | `RemoteSessionSummary` |
+| `ChildInfo`, `JobSummary::child` | `JobSummary::role`, `agent`, `engine` and `title` |
+| `parent`, `parent_address` and `started_by_machine` of `JobSummary` and `DetailedSessionSummary` | `started_by`, a `Starter` |
+| `SessionInspect`, `SessionInspectParams`, `SessionInspectResponse`, `SessionProviderContextReport` | `SessionReportMethod`, `SessionReportParams`, `SessionReportResponse`, `SessionReportData` |
 | `ChildThreads`, `SessionSetup::child_threads` | Removed |
 
 ### Methods

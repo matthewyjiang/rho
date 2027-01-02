@@ -92,7 +92,6 @@
 //! | [`SESSION_CONFIGURE`] | [`SessionConfigureParams`] | [`SessionConfigureResponse`] |
 //! | [`SESSION_STARTED_INHERIT`] | [`SessionStartedInheritParams`] | [`SessionStartedInheritResponse`] |
 //! | [`SESSION_LIST`] | [`SessionListParams`] | [`SessionListResponse`] |
-//! | [`SESSION_LIST_DETAILED`] | [`SessionListParams`] | [`SessionListDetailedResponse`] |
 //! | [`SESSION_OWNED`] | [`SessionOwnedParams`] | [`SessionOwnedResponse`] |
 //! | [`SESSION_SEARCH`] | [`SessionSearchParams`] | [`SessionSearchResponse`] |
 //! | [`SESSION_EVIDENCE`] | [`SessionEvidenceParams`] | [`SessionEvidenceResponse`] |
@@ -355,6 +354,7 @@ mod setup;
 mod shared_setup;
 mod shell;
 mod skills;
+mod starter;
 mod store;
 mod surface;
 mod sync;
@@ -458,6 +458,7 @@ pub use setup::*;
 pub use shared_setup::*;
 pub use shell::*;
 pub use skills::*;
+pub use starter::*;
 pub use store::*;
 pub use surface::*;
 pub use sync::*;
@@ -653,7 +654,6 @@ protocol! {
         SessionHooksReload = SESSION_HOOKS_RELOAD: SessionHooksReloadParams => SessionHooksReloadResponse,
         SessionCommandsRefresh = SESSION_COMMANDS_REFRESH: SessionCommandsRefreshParams => SessionCommandsRefreshResponse,
         SessionList = SESSION_LIST: SessionListParams => SessionListResponse,
-        SessionListDetailed = SESSION_LIST_DETAILED: SessionListParams => SessionListDetailedResponse,
         SessionOwned = SESSION_OWNED: SessionOwnedParams => SessionOwnedResponse,
         SessionSearch = SESSION_SEARCH: SessionSearchParams => SessionSearchResponse,
         SessionEvidenceRead = SESSION_EVIDENCE: SessionEvidenceParams => SessionEvidenceResponse,

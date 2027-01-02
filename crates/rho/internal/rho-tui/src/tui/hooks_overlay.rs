@@ -352,7 +352,7 @@ fn status_note(status: HookStatus) -> Option<(&'static str, Style)> {
             "still runs: its file no longer defines it this way",
             Theme::warning(),
         )),
-        _ => Some(("this rho does not know its state", Theme::warning())),
+        _ => Some(("update Rho to view this status", Theme::warning())),
     }
 }
 

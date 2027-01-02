@@ -624,6 +624,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("SkillFolder", reads_as(unseen(), SkillFolder::Unknown)),
         ("SkillSource", reads_as(unseen_tag(), SkillSource::Unknown)),
         ("SkillStatus", reads_as(unseen_tag(), SkillStatus::Unknown)),
+        ("Starter", reads_as(unseen_kind(), Starter::Unknown)),
         (
             "StoreSelectedBy",
             reads_as(unseen(), StoreSelectedBy::Unknown),

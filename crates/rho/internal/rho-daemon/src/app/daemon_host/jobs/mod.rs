@@ -584,8 +584,14 @@ pub(super) struct RemovedInFolder {
 impl JobRecord {
     /// Whether a linked machine started its session.
     pub(super) fn is_from_another_machine(&self) -> bool {
-        matches!(&self.parent_address, Some(Addressed::There(_)))
-            || self.started_by_machine.is_some()
+        self.linked_starter().is_some()
+    }
+
+    /// What started its session on a linked machine, if anything did.
+    pub(super) fn linked_starter(&self) -> Option<rho_protocol::Starter> {
+        let session = self.parent_address.clone().and_then(Addressed::into_remote);
+        let machine = || self.started_by_machine.clone().map(Into::into);
+        session.map(Into::into).or_else(machine)
     }
 
     /// Its worktree as the daemon removed it, `None` while it is on disk.

@@ -1,9 +1,7 @@
-//! What a session that reports to its starter shows once it reports `done`, as `rho/session/list_detailed` lists it.
+//! What a session that reports to its starter shows once it reports `done`, as `rho/session/list` lists it.
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    methods::SessionListDetailed, Client, SessionId, SessionListParams, SessionMark,
-};
+use rho_protocol::{methods::SessionList, Client, SessionId, SessionListParams, SessionMark};
 use serde_json::json;
 
 use super::{
@@ -16,16 +14,16 @@ use crate::{mcp::Sandbox, sessions::settled_job};
 /// `done` mark is not before its `updated_at`, so clients show it finished.
 async fn listed(client: &Client, session: &SessionId) -> (Option<SessionMark>, bool) {
     let rows = client
-        .request::<SessionListDetailed>(&SessionListParams::default())
+        .request::<SessionList>(&SessionListParams::default())
         .await
         .unwrap()
         .sessions;
     let row = rows
         .into_iter()
-        .find(|row| row.summary.session == *session)
+        .find(|row| row.session == *session)
         .expect("the session is listed");
     let finished = match row.mark {
-        Some(SessionMark::Done { at }) => at >= row.summary.updated_at,
+        Some(SessionMark::Done { at }) => at >= row.updated_at,
         _ => false,
     };
     (row.mark, finished)

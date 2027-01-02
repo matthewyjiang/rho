@@ -294,22 +294,18 @@ impl Catalog {
         let mut catalog = Self::default();
         let mut params = SessionListParams::default();
         loop {
-            let page = client
-                .rpc
-                .request::<methods::SessionListDetailed>(&params)
-                .await?;
+            let page = client.rpc.request::<methods::SessionList>(&params).await?;
             for saved in page.sessions {
-                let session = saved.summary;
                 if saved.agent.as_deref() == Some(LEAD_AGENT_ID)
-                    && matches!(saved.engine, None | Some(AgentRuntime::Rho))
+                    && saved.engine == AgentRuntime::Rho
                 {
-                    let title = session
+                    let title = saved
                         .title
-                        .or(session.first_user_message)
-                        .unwrap_or_else(|| session.cwd.display().to_string());
-                    catalog.leads.push((title, session.session));
+                        .or(saved.first_user_message)
+                        .unwrap_or_else(|| saved.cwd.display().to_string());
+                    catalog.leads.push((title, saved.session));
                 }
-                catalog.projects.insert(session.cwd);
+                catalog.projects.insert(saved.cwd);
             }
             params.cursor = page.next_cursor;
             if params.cursor.is_none() {

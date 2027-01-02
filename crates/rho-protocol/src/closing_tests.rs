@@ -71,18 +71,15 @@ impl Service for SlowService {
 
     async fn list_sessions(&self, _: SessionListParams) -> Result<SessionListResponse, RpcError> {
         self.take(self.read).await;
-        Ok(SessionListResponse {
-            sessions: Vec::new(),
-            next_cursor: None,
-        })
+        Ok(SessionListResponse::new(Vec::new(), None))
     }
 
-    async fn list_sessions_detailed(
+    async fn list_owned_sessions(
         &self,
-        _: SessionListParams,
-    ) -> Result<SessionListDetailedResponse, RpcError> {
+        _: SessionOwnedParams,
+    ) -> Result<SessionOwnedResponse, RpcError> {
         self.take(self.read).await;
-        Ok(SessionListDetailedResponse::new(Vec::new(), None))
+        Ok(SessionOwnedResponse::new(Vec::new(), None))
     }
 
     async fn prune_worktrees(
@@ -138,7 +135,7 @@ const STUCK: Duration = Duration::from_secs(24 * 60 * 60);
 async fn a_closing_connection_gives_up_on_slow_reads_and_never_on_a_change() {
     let ms = Duration::from_millis;
     let list = || request_line(2, SESSION_LIST);
-    let list_detailed = || request_line(3, SESSION_LIST_DETAILED);
+    let owned = || request_with_params(3, SESSION_OWNED, serde_json::json!({"session": "s1"}));
     let prune = || request_with_params(4, WORKTREE_PRUNE, serde_json::json!({}));
     let slow = |abandoned: &[&str], waiting: &[&str]| SlowClose {
         abandoned: abandoned.iter().map(ToString::to_string).collect(),
@@ -159,7 +156,7 @@ async fn a_closing_connection_gives_up_on_slow_reads_and_never_on_a_change() {
         Case {
             name: "stuck reads and a slow change",
             read: STUCK,
-            requests: vec![list(), list_detailed(), prune()],
+            requests: vec![list(), owned(), prune()],
             leaves: false,
             answers: vec![
                 (stopping(2), ms(1000)),
@@ -167,10 +164,7 @@ async fn a_closing_connection_gives_up_on_slow_reads_and_never_on_a_change() {
                 (answered(4), change),
             ],
             closed: change,
-            slow: vec![slow(
-                &[SESSION_LIST, SESSION_LIST_DETAILED],
-                &[WORKTREE_PRUNE],
-            )],
+            slow: vec![slow(&[SESSION_LIST, SESSION_OWNED], &[WORKTREE_PRUNE])],
         },
         Case {
             name: "a read that ends within its second",

@@ -29,7 +29,7 @@ use super::{
 /// again. Listing 445 saved sessions across all workspaces took about 0.1 s
 /// and 80 KB of ACP `SessionInfo` JSON on a dev machine, so a page is about
 /// 18 KB and a large store still lists in a handful of requests. The
-/// daemon's `rho/session/list_detailed` rows are larger, 489 B at most each
+/// daemon's `rho/session/list` rows are larger, 489 B at most each
 /// on a dev machine's store, so its default page is about 49 KB.
 pub const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 

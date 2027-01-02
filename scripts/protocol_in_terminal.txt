@@ -254,8 +254,7 @@ rho/session/fork tui
 rho/session/history tui
 rho/session/hold tui
 rho/session/hooks/reload tui
-rho/session/list no: /sessions reads rho/session/list_detailed
-rho/session/list_detailed tui
+rho/session/list tui
 rho/session/mark gap: pinning, snoozing and settling a session
 rho/session/mcp tui
 rho/session/mcp/catalog tui

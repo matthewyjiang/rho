@@ -133,7 +133,6 @@ pub use crate::methods::SESSION_HISTORY;
 pub use crate::methods::SESSION_HOLD;
 pub use crate::methods::SESSION_HOOKS_RELOAD;
 pub use crate::methods::SESSION_LIST;
-pub use crate::methods::SESSION_LIST_DETAILED;
 pub use crate::methods::SESSION_MARK;
 pub use crate::methods::SESSION_MCP;
 pub use crate::methods::SESSION_MCP_CATALOG;

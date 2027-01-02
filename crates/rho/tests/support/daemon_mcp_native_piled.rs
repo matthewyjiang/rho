@@ -123,7 +123,7 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
                     .await
                     .unwrap();
                 let mut jobs = jobs.jobs.into_iter();
-                let job = jobs.find(|job| job.parent.as_ref() == Some(&lead_job))?;
+                let job = jobs.find(|job| job.parent() == Some(&lead_job))?;
                 workspace
                     .join("write.held")
                     .exists()

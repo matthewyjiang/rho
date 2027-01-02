@@ -21,7 +21,7 @@ use rho_sessions::{
     hooks::{HookReport, MissingHookView},
 };
 
-const UNKNOWN_REPORT: &str = "this rho does not know the report";
+const UNKNOWN_REPORT: &str = "update Rho to view this report";
 
 /// Why the daemon did not answer a report.
 #[derive(Clone, Debug, PartialEq, Eq)]

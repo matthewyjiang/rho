@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{ChildInfo, ChildRole, JobId, JobKind, JobSummary, SessionId};
+use rho_protocol::{ChildRole, JobId, JobKind, JobSummary, SessionId};
 
 use super::Tree;
 
@@ -20,10 +20,10 @@ fn job(id: &str, started: Option<(&str, ChildRole, &str)>) -> JobSummary {
     }))
     .unwrap();
     if let Some((parent, role, agent)) = started {
-        job.parent = Some(JobId::new(format!("job-{parent}")));
-        let mut child = ChildInfo::new(role).titled(format!("title {id}"));
-        child.agent = Some(agent.into());
-        job.child = Some(child);
+        job.started_by = Some(JobId::new(format!("job-{parent}")).into());
+        job.role = Some(role);
+        job.title = Some(format!("title {id}"));
+        job.agent = Some(agent.into());
     }
     job
 }

@@ -14,8 +14,8 @@ use agent_client_protocol::{
     Error as AcpError,
 };
 use rho_protocol::{
-    ContentBlock, McpServer, SecretMap, SessionListDetailedResponse, SessionListResponse,
-    SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, McpServer, SecretMap, SessionListResponse, SessionPart, SessionSetup,
+    SessionSummary, Starter,
 };
 
 use super::host_features::{Forms, HostFeatures, Turns};
@@ -209,21 +209,22 @@ pub(super) fn session_list(page: SessionListResponse) -> ListSessionsResponse {
 /// same page, as a resume of the parent announces it. One whose parent is
 /// not, as when the parent was deleted, is listed, since nothing else would
 /// show it.
-pub(super) fn root_session_list(page: SessionListDetailedResponse) -> ListSessionsResponse {
+pub(super) fn root_session_list(page: SessionListResponse) -> ListSessionsResponse {
     let listed: BTreeSet<rho_protocol::SessionId> = page
         .sessions
         .iter()
-        .map(|row| row.summary.session.clone())
+        .map(|row| row.session.clone())
         .collect();
     let rows = page
         .sessions
         .into_iter()
         .filter(|row| {
-            row.parent
+            row.started_by
                 .as_ref()
+                .and_then(Starter::session)
                 .is_none_or(|parent| !listed.contains(parent))
         })
-        .map(|row| session_info(row.summary))
+        .map(session_info)
         .collect();
     ListSessionsResponse::new(rows).next_cursor(page.next_cursor)
 }

@@ -47,10 +47,7 @@ def before_command(cmd):
     let delegate = json!({"id":"delegate", "name":"agent", "arguments":{"agent_id":"default", "prompt": command.to_string()}});
     sandbox.prompt_tool_call(&client, &session, &delegate).await;
     let parent = settled_job(&sandbox, &client, &session).await;
-    settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
     assert_eq!(fs::read_to_string(&answer).unwrap(), "changed");
 
     fs::write(&file, script.replace("changed", "unapproved")).unwrap();

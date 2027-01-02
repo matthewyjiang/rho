@@ -103,7 +103,7 @@ fn query(query: &str) -> SessionSearchParams {
 fn ids(page: &SessionSearchResponse) -> Vec<String> {
     page.sessions
         .iter()
-        .map(|hit| hit.session.summary.session.to_string())
+        .map(|hit| hit.session.session.to_string())
         .collect()
 }
 

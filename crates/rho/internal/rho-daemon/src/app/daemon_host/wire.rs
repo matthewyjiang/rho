@@ -6,9 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rho_protocol as wire;
 
 use super::jobs::{JobId, JobRecord, JobState, JobSubject, Moved, TurnEnd};
-use rho_sessions::app::{
-    agent_concurrency::QueuePlace, session_address::Addressed, subagent_pool::RunStarter,
-};
+use rho_sessions::app::{agent_concurrency::QueuePlace, subagent_pool::RunStarter};
 
 /// A session id as the wire sends it.
 pub(super) fn session_to_wire(id: rho_sdk::SessionId) -> wire::SessionId {
@@ -85,16 +83,21 @@ pub(super) fn job_summary(
     live: Option<wire::JobLive>,
     worktree_stale: bool,
 ) -> wire::JobSummary {
+    // A job of this daemon, or else what started it on a linked machine.
+    let started_by = match &listed_parent.id {
+        Some(parent) => Some(wire::JobId::from(parent).into()),
+        None => record.linked_starter(),
+    };
     let JobRecord {
         id,
         subject,
         state,
         workspace,
-        // On the wire as `listed_parent`, both.
+        // On the wire as `started_by`, all four.
         parent: _,
         subagent_of: _,
-        parent_address,
-        started_by_machine,
+        parent_address: _,
+        started_by_machine: _,
         grant,
         grant_limit,
         admission: _,
@@ -142,21 +145,7 @@ pub(super) fn job_summary(
         work: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
-    let child = child_role(&subject, listed_parent.kind).map(|role| {
-        let child = wire::ChildInfo::new(role);
-        let child = match &agent {
-            Some(agent) => child.running_as(&agent.id, agent.engine),
-            None => child,
-        };
-        match &title {
-            Some(title) => child.titled(title),
-            None => child,
-        }
-    });
-    let (agent, title) = match subject {
-        JobSubject::Session { .. } => (agent, title),
-        JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => (None, None),
-    };
+    let role = child_role(&subject, listed_parent.kind);
     let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
     let bot_channel = rho_other_agents::paths::rho_dir()
         .ok()
@@ -183,9 +172,7 @@ pub(super) fn job_summary(
         kind,
         state: (&state).into(),
         workspace,
-        parent: listed_parent.id.as_ref().map(Into::into),
-        parent_address: parent_address.and_then(Addressed::into_remote),
-        started_by_machine,
+        started_by,
         grant: (!grant.is_root()).then(|| grant.into()),
         grant_limit: grant_limit.map(Into::into),
         session,
@@ -201,7 +188,7 @@ pub(super) fn job_summary(
         live,
         worktree,
         worktree_stale,
-        child,
+        role,
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
         waiting: waiting.wire(),

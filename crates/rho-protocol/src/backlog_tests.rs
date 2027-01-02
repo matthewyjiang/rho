@@ -56,10 +56,10 @@ impl Service for HeldService {
     async fn list_sessions(&self, _: SessionListParams) -> Result<SessionListResponse, RpcError> {
         self.began.send_modify(|began| *began += 1);
         self.gate.acquire().await.unwrap().forget();
-        Ok(SessionListResponse {
-            sessions: Vec::new(),
-            next_cursor: Some(self.padding.clone()),
-        })
+        Ok(SessionListResponse::new(
+            Vec::new(),
+            Some(self.padding.clone()),
+        ))
     }
 
     async fn prompt_session(

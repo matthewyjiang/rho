@@ -105,7 +105,6 @@ pub(crate) enum ServiceCall {
     ReloadSessionHooks(SessionHooksReloadParams),
     RefreshSessionCommands(SessionCommandsRefreshParams),
     ListSessions(SessionListParams),
-    ListSessionsDetailed(SessionListParams),
     ListOwnedSessions(SessionOwnedParams),
     SearchSessions(SessionSearchParams),
     SessionEvidence(SessionEvidenceParams),
@@ -305,9 +304,6 @@ impl ServiceCall {
                 decode_params::<SessionCommandsRefresh>(params).map(Self::RefreshSessionCommands)
             }
             SESSION_LIST => decode_params::<SessionList>(params).map(Self::ListSessions),
-            SESSION_LIST_DETAILED => {
-                decode_params::<SessionListDetailed>(params).map(Self::ListSessionsDetailed)
-            }
             SESSION_OWNED => decode_params::<SessionOwned>(params).map(Self::ListOwnedSessions),
             SESSION_SEARCH => decode_params::<SessionSearch>(params).map(Self::SearchSessions),
             SESSION_EVIDENCE => {
@@ -456,7 +452,6 @@ impl ServiceCall {
             // for.
             | Self::ForkSession(_)
             | Self::ListSessions(_)
-            | Self::ListSessionsDetailed(_)
             // Names the session whose children it lists, which it reads
             // from the store, not from the session's events.
             | Self::ListOwnedSessions(_)
@@ -670,9 +665,6 @@ impl ServiceCall {
             }
             Self::ListSessions(params) => {
                 answer::<SessionList, _>(|| service.list_sessions(params))
-            }
-            Self::ListSessionsDetailed(params) => {
-                answer::<SessionListDetailed, _>(|| service.list_sessions_detailed(params))
             }
             Self::ListOwnedSessions(params) => {
                 answer::<SessionOwned, _>(|| service.list_owned_sessions(params))

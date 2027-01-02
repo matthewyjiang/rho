@@ -9,8 +9,8 @@ use std::{
 };
 
 use rho_protocol::{
-    DetailedSessionSummary, InputRequest, JobId, JobKind, JobState, JobSummary, PromptedBy,
-    PullRequestSummary, SessionId, SessionPullRequests,
+    InputRequest, JobId, JobKind, JobState, JobSummary, PromptedBy, PullRequestSummary, SessionId,
+    SessionPullRequests, SessionSummary,
 };
 
 use super::Scope;
@@ -28,7 +28,7 @@ pub(super) struct Sources<'a> {
     /// Oldest first, as the daemon lists them.
     pub(super) jobs: &'a [JobSummary],
     /// Newest first, as the daemon lists them.
-    pub(super) saved: &'a [DetailedSessionSummary],
+    pub(super) saved: &'a [SessionSummary],
     pub(super) pull_requests: &'a HashMap<SessionId, SessionPullRequests>,
     /// The session this TUI follows, which the person is looking at.
     pub(super) followed: Option<&'a SessionId>,
@@ -130,7 +130,7 @@ impl<'a> Jobs<'a> {
             if job.kind == JobKind::Session {
                 return job.session.as_ref();
             }
-            job = self.by_id.get(job.parent.as_ref()?)?;
+            job = self.by_id.get(job.parent()?)?;
         }
         None
     }
@@ -143,11 +143,11 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
     let mut folders = HashSet::new();
     let mut listed = HashSet::new();
     for saved in sources.saved {
-        let session = &saved.summary.session;
+        let session = &saved.session;
         if !listed.insert(session) {
             continue;
         }
-        let newest_in_folder = folders.insert(saved.summary.cwd.as_path());
+        let newest_in_folder = folders.insert(saved.cwd.as_path());
         let pull_request = sources
             .pull_requests
             .get(session)
@@ -204,7 +204,7 @@ pub(super) fn nodes(sources: &Sources<'_>) -> Vec<Node> {
 #[derive(Clone, Copy)]
 enum Entry<'a> {
     /// A saved session, and its job once the daemon ran one.
-    Saved(&'a DetailedSessionSummary, Option<&'a JobSummary>),
+    Saved(&'a SessionSummary, Option<&'a JobSummary>),
     /// A session not listed as saved, or a run.
     Job(&'a JobSummary),
 }
@@ -224,7 +224,7 @@ fn node(
         (Some(session.clone()), session.to_string(), Some(opens))
     };
     let (session, key, opens) = match entry {
-        Entry::Saved(saved, _) => of_session(&saved.summary.session),
+        Entry::Saved(saved, _) => of_session(&saved.session),
         Entry::Job(job) => match &job.session {
             Some(session) if job.kind == JobKind::Session => of_session(session),
             _ => {
@@ -236,14 +236,14 @@ fn node(
         },
     };
     let parent = job
-        .and_then(|job| job.parent.as_ref())
+        .and_then(JobSummary::parent)
         .and_then(|parent| jobs.by_id.get(parent))
         .map(|parent| match (&parent.kind, &parent.session) {
             (JobKind::Session, Some(session)) => session.to_string(),
             _ => parent.id.as_str().to_owned(),
         })
-        .or_else(|| Some(saved?.parent.as_ref()?.to_string()));
-    let child = job.is_some_and(is_child) || saved.is_some_and(|saved| saved.parent.is_some());
+        .or_else(|| Some(saved?.started_by.as_ref()?.session()?.to_string()));
+    let child = job.is_some_and(is_child) || saved.is_some_and(|saved| saved.started_by.is_some());
     let here = session.is_some() && session.as_ref() == sources.followed;
     // The person looks at the one they follow, and a child reports to its
     // starter.
@@ -251,7 +251,7 @@ fn node(
     let state = state(job, saved, pull_request.as_ref(), ends_are_news);
     let live = job.and_then(|job| job.live.as_ref());
     let path = saved
-        .map(|saved| saved.summary.cwd.clone())
+        .map(|saved| saved.cwd.clone())
         .or_else(|| job.map(|job| job.workspace.clone()))
         .unwrap_or_default();
     let talk = session
@@ -259,7 +259,7 @@ fn node(
         .and_then(|session| rho_bot::saved_talk(session.as_str(), &path));
 
     let project = job.map_or(path.as_path(), JobSummary::project);
-    let updated = saved.map_or(0, |saved| saved.summary.updated_at);
+    let updated = saved.map_or(0, |saved| saved.updated_at);
     let since = match job {
         Some(job) if job.state.in_progress() => job.updated_at,
         Some(job) => job
@@ -306,7 +306,7 @@ fn node(
             .filter(|job| matches!(job.state, JobState::Failed | JobState::TimedOut))
             .map(|job| job.error.clone().unwrap_or_else(|| "failed".to_owned())),
         facts: job.map(facts).unwrap_or_default(),
-        prompt: saved.and_then(|saved| saved.summary.last_user_message.clone()),
+        prompt: saved.and_then(|saved| saved.last_user_message.clone()),
         search: String::new(),
         key,
         session,
@@ -320,7 +320,7 @@ fn node(
 
 fn state(
     job: Option<&JobSummary>,
-    saved: Option<&DetailedSessionSummary>,
+    saved: Option<&SessionSummary>,
     pull_request: Option<&NamedPullRequest>,
     ends_are_news: bool,
 ) -> SessionState {
@@ -341,13 +341,13 @@ fn state(
 }
 
 /// What names it: its title, the newest first, else its first message.
-fn title(job: Option<&JobSummary>, saved: Option<&DetailedSessionSummary>) -> String {
+fn title(job: Option<&JobSummary>, saved: Option<&SessionSummary>) -> String {
     let filled = |title: Option<&String>| title.filter(|title| !title.trim().is_empty()).cloned();
     let live = job.and_then(|job| job.live.as_ref());
     let title = filled(live.and_then(|live| live.title.as_ref()))
-        .or_else(|| filled(saved.and_then(|saved| saved.summary.title.as_ref())))
+        .or_else(|| filled(saved.and_then(|saved| saved.title.as_ref())))
         // As plain text: the message may be Markdown.
-        .or_else(|| rho_sessions::title::placeholder(saved?.summary.first_user_message.as_deref()?))
+        .or_else(|| rho_sessions::title::placeholder(saved?.first_user_message.as_deref()?))
         .or_else(|| job.map(daemon_job::title))
         .unwrap_or_else(|| "New session".to_owned());
     title.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -367,7 +367,7 @@ fn facts(job: &JobSummary) -> Vec<String> {
     if job.worktree_stale {
         facts.push("stale worktree".to_owned());
     }
-    let agent = job.child.as_ref().and_then(ChildAgent::of);
+    let agent = ChildAgent::of(job);
     facts.extend(agent.as_ref().and_then(ChildAgent::label));
     if let Some(live) = &job.live {
         facts.push(live.model.model.clone());
@@ -378,10 +378,10 @@ fn facts(job: &JobSummary) -> Vec<String> {
     facts
 }
 
-fn search_text(node: &Node, saved: Option<&DetailedSessionSummary>) -> String {
+fn search_text(node: &Node, saved: Option<&SessionSummary>) -> String {
     // A child, or one seen since, reads as at rest, and its pane says why.
     let failure = node.failure.as_deref();
-    let first = saved.and_then(|saved| saved.summary.first_user_message.as_deref());
+    let first = saved.and_then(|saved| saved.first_user_message.as_deref());
     [
         node.title.as_str(),
         &node.key,

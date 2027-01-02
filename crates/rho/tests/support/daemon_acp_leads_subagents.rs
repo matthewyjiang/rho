@@ -15,7 +15,7 @@ use crate::{
 
 /// Whether `job` is of a run of agent `id`.
 fn runs(job: &JobSummary, id: &str) -> bool {
-    job.child.as_ref().and_then(|child| child.agent.as_deref()) == Some(id)
+    job.agent.as_deref() == Some(id)
 }
 
 // Covers: an agent of rho's that a session on Claude Code starts, here from

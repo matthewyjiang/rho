@@ -917,10 +917,7 @@ async fn a_subagent_in_a_worktree_works_for_its_repository() {
     });
     sandbox.prompt_tool_call(&client, &session, &call).await;
     let parent = settled_job(&sandbox, &client, &session).await;
-    let child = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let child = settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
 
     // Canonical as the daemon records it: on Windows, without `\\?\`.
     let repository = sandbox.workspace.clone();

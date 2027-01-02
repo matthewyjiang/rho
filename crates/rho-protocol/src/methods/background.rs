@@ -231,7 +231,7 @@ pub struct SubagentRef {
     pub session: Option<SessionId>,
     /// What the run showed as when the `agent` call that started it
     /// finished: its title, or until it had one the first line of its task
-    /// that has text, as plain text (see [`super::ChildInfo::title`]).
+    /// that has text, as plain text (see [`super::JobSummary::title`]).
     /// Later titles do not change it. Present only on a finished
     /// `agent` call's [`super::ToolContent::Subagent`]: absent on a
     /// question's ([`super::InputRequest::subagent`]) and any other

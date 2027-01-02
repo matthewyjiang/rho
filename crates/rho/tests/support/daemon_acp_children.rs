@@ -14,7 +14,7 @@ use super::{
 
 /// Whether `job` is of a child an agent runtime started on its own.
 fn started_by_runtime(job: &JobSummary) -> bool {
-    job.child.as_ref().map(|child| child.role) == Some(ChildRole::Runtime)
+    job.role == Some(ChildRole::Runtime)
 }
 
 /// Whether `job` is of the child the fake's root starts, not of that
@@ -28,7 +28,7 @@ fn the_grandchild(job: &JobSummary) -> bool {
 }
 
 fn titled(job: &JobSummary, title: &str) -> bool {
-    job.child.as_ref().and_then(|child| child.title.as_deref()) == Some(title)
+    job.title.as_deref() == Some(title)
 }
 
 /// The reply the run of `child`, a job of `session`'s, recorded beside the
@@ -118,7 +118,7 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
             .prompt_tool_call_with_environment(&client, &session, &call, environment)
             .await;
         let delegated = settled(&sandbox, &client, |job| {
-            job.child.as_ref().map(|child| child.role) == Some(ChildRole::Delegated)
+            job.role == Some(ChildRole::Delegated)
         })
         .await;
         // The run's job lists its agent's children before it ends (the
@@ -140,7 +140,7 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
         let nesting = children
             .iter()
             .zip(parents)
-            .all(|(child, parent)| child.parent.as_ref() == Some(&parent.id));
+            .all(|(child, parent)| child.parent() == Some(&parent.id));
         let replies: Vec<_> = children
             .iter()
             .map(|child| (child.state, reply_beside(&sandbox, &session, child)))
@@ -321,8 +321,7 @@ async fn a_claude_child_keeps_lending_its_slot_until_its_last_answer() {
         .prompt_tool_call_with_environment(&client, &session, &delegate("default"), environment)
         .await;
     let other = settled(&sandbox, &client, |job| {
-        job.child.as_ref().map(|child| child.role) == Some(ChildRole::Delegated)
-            && job.session.as_ref() != Some(&claude)
+        job.role == Some(ChildRole::Delegated) && job.session.as_ref() != Some(&claude)
     })
     .await;
     assert_eq!((other.state, replies()), (JobState::Completed, 1));
@@ -544,7 +543,7 @@ async fn an_antigravity_sessions_agent_runs_on_antigravity() {
         .session;
     prompt(&client, &session, "Go.", &environment).await;
     let explorer = settled(&sandbox, &client, |job| {
-        job.child.as_ref().and_then(|child| child.agent.as_deref()) == Some("explorer")
+        job.agent.as_deref() == Some("explorer")
     })
     .await;
     let observed = client

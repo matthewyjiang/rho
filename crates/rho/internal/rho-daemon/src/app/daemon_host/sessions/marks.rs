@@ -469,7 +469,7 @@ fn new_mark(mark: Option<wire::NewSessionMark>) -> Result<Option<NewMark>, RpcEr
     }))
 }
 
-/// `mark` as `rho/session/list_detailed` and `mark_changed` send it.
+/// `mark` as `rho/session/list` and `mark_changed` send it.
 pub(super) fn mark_to_wire(mark: SessionMark) -> wire::SessionMark {
     match mark {
         SessionMark::Done { at } => wire::SessionMark::Done { at },

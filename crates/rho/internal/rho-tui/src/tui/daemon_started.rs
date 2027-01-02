@@ -125,12 +125,7 @@ fn started_session(
         | RailState::Stopped => times.get(&session).copied(),
     };
     Some(StartedSession {
-        agent: job
-            .child
-            .as_ref()
-            .and_then(ChildAgent::of)
-            .as_ref()
-            .and_then(ChildAgent::label),
+        agent: ChildAgent::of(job).as_ref().and_then(ChildAgent::label),
         title: daemon_job::title(job),
         session,
         state,

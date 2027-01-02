@@ -99,14 +99,14 @@ fn every_child_job_is_described_by_its_parent() {
     );
 }
 
-// Covers: a session job says what it runs as and shows as whoever started
-// it, so a client can tell a lead from the job list alone, while `child`
-// still means that another job started it; a job whose agent no daemon
-// recorded names none, and a subagent's stay in `child`. One that a client
-// prompted in a finished subagent's session has both, and its parent.
+// Covers: a job says what it runs as and shows as whoever started it, so a
+// client can tell a lead from the job list alone, while `role` still means
+// that another job started it; a job whose agent no daemon recorded names
+// none. One that a client prompted in a finished subagent's session has both,
+// and its parent.
 // Owner: daemon job list (what each job runs as).
 #[test]
-fn every_session_job_names_what_it_runs_as() {
+fn every_job_names_what_it_runs_as() {
     let named = |record: JobRecord, agent: &str| JobRecord {
         agent: Some(JobAgent {
             id: agent.into(),
@@ -142,45 +142,30 @@ fn every_session_job_names_what_it_runs_as() {
                 /*live*/ None,
                 /*worktree_stale*/ false,
             );
-            (job.parent, job.agent, job.engine, job.title, job.child)
+            (
+                job.parent().cloned(),
+                job.agent,
+                job.engine,
+                job.title,
+                job.role,
+            )
         })
         .collect();
 
     let claude = wire::AgentRuntime::ClaudeCli;
-    let child = |role, agent: &str| {
-        Some(
-            wire::ChildInfo::new(role)
-                .running_as(agent, claude)
-                .titled("Ship it"),
-        )
+    let runs_as = |parent, agent: &str, role| {
+        let title = Some("Ship it".to_owned());
+        (parent, Some(agent.to_owned()), Some(claude), title, role)
     };
-    let title = || Some("Ship it".to_owned());
+    let delegated = || runs_as(lead_job(), "explorer", Some(wire::ChildRole::Delegated));
     assert_eq!(
         listed,
         [
-            (None, Some("lead".into()), Some(claude), title(), None),
-            (
-                lead_job(),
-                Some("worker".into()),
-                Some(claude),
-                title(),
-                child(wire::ChildRole::Started, "worker"),
-            ),
-            (
-                lead_job(),
-                None,
-                None,
-                None,
-                child(wire::ChildRole::Delegated, "explorer")
-            ),
+            runs_as(None, "lead", None),
+            runs_as(lead_job(), "worker", Some(wire::ChildRole::Started)),
+            delegated(),
             (None, None, None, None, None),
-            (
-                lead_job(),
-                Some("explorer".into()),
-                Some(claude),
-                title(),
-                child(wire::ChildRole::Delegated, "explorer"),
-            ),
+            delegated(),
         ]
     );
 }

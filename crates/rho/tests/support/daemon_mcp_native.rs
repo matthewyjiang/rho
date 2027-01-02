@@ -143,7 +143,7 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
                 .as_str()
                 .is_some_and(|text| text.ends_with(REPLY)),
             parents,
-            child_job.parent,
+            child_job.started_by,
             child_job.workspace,
         ),
         (
@@ -153,7 +153,7 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
             json!(REPLY),
             true,
             json!([agent]),
-            Some(agent_job.id),
+            Some(agent_job.id.into()),
             workspace,
         ),
         "read: {read}\nlog:\n{}",
@@ -642,7 +642,7 @@ async fn started_while_idle(sandbox: &Sandbox, client: &Client, agent: &SessionI
             let child = jobs
                 .jobs
                 .into_iter()
-                .find(|job| job.parent.as_ref() == Some(&agent_job))?;
+                .find(|job| job.parent() == Some(&agent_job))?;
             let child_runs = child.state == JobState::Running;
             (agent_ended && child_runs).then_some(child.session?)
         })

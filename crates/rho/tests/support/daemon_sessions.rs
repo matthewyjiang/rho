@@ -16,15 +16,15 @@ use rho_protocol::{
         SessionNew, SessionOwned, SessionPrompt,
     },
     AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, BackgroundWork,
-    ChildInfo, ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo,
-    CompactionStatus, ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams,
-    DetachReason, ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId,
-    JobKind, JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PastEnd,
-    PathScope, Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams,
-    SessionAttachParams, SessionAttachResponse, SessionCancelParams, SessionDetachParams,
-    SessionDetachedParams, SessionEvent, SessionEventParams, SessionHoldParams, SessionId,
-    SessionNewParams, SessionOwnedParams, SessionPromptParams, SessionPromptResponse, SessionSetup,
-    StreamId, SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
+    ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,
+    ContentBlock, Cursor, DaemonEnding, DaemonNotification, DaemonStoppingParams, DetachReason,
+    ErrorCode, IdempotencyKey, InputAnswer, InputRequest, InputRequestId, JobId, JobKind,
+    JobListParams, JobState, JobSummary, Notifications, Operation, OwnedAs, PastEnd, PathScope,
+    Replay, Resolution, RpcError, Seq, SessionActivity, SessionAnswerParams, SessionAttachParams,
+    SessionAttachResponse, SessionCancelParams, SessionDetachParams, SessionDetachedParams,
+    SessionEvent, SessionEventParams, SessionHoldParams, SessionId, SessionNewParams,
+    SessionOwnedParams, SessionPromptParams, SessionPromptResponse, SessionSetup, StreamId,
+    SubagentRef, ToolCallId, ToolContent, ToolStatus, TurnError, TurnErrorKind, TurnId,
     TurnOutcome,
 };
 use rho_tui_pty::IsolatedHome;
@@ -713,6 +713,40 @@ pub(super) async fn background(client: &Client, session: &SessionId) -> Vec<Back
     live.flat_map(|live| live.background).collect()
 }
 
+/// What a child job is, runs as and shows as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChildJob {
+    role: Option<ChildRole>,
+    agent: Option<String>,
+    engine: Option<AgentRuntime>,
+    title: Option<String>,
+}
+
+/// What `job` lists of itself as a child.
+pub(super) fn shown(job: &JobSummary) -> ChildJob {
+    ChildJob {
+        role: job.role,
+        agent: job.agent.clone(),
+        engine: job.engine,
+        title: job.title.clone(),
+    }
+}
+
+/// A child of `role` running as `agent` on `engine`, shown as `title`.
+pub(super) fn child_of(
+    role: ChildRole,
+    agent: &str,
+    engine: AgentRuntime,
+    title: &str,
+) -> ChildJob {
+    ChildJob {
+        role: Some(role),
+        agent: Some(agent.to_owned()),
+        engine: Some(engine),
+        title: Some(title.to_owned()),
+    }
+}
+
 /// Polls `rho/job/list` until it lists the job `pick` picks, in a state
 /// other than queued, running, or waiting for input, and returns the job
 /// then. A job not listed yet is polled for as one still running is.
@@ -773,7 +807,7 @@ async fn a_turn_outlives_the_client_that_prompted_it() {
             job.state,
             job.kind,
             job.workspace,
-            job.parent,
+            job.started_by,
             job.session,
             job.error,
             unknown
@@ -1234,10 +1268,9 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
         let mut titles = jobs
             .jobs
             .into_iter()
-            .filter(|job| job.parent.as_ref() == Some(&parent.id))
+            .filter(|job| job.parent() == Some(&parent.id))
             .filter(|job| job.state != JobState::Idle && !job.state.in_progress())
-            .filter_map(|job| job.child)
-            .map(|child| (child.role, child.title))
+            .filter_map(|job| Some((job.role?, job.title)))
             .collect::<Vec<_>>();
         titles.sort_by(|(_, left), (_, right)| left.cmp(right));
         titles
@@ -1277,7 +1310,7 @@ async fn a_finished_child_keeps_its_title_after_a_restart() {
         .unwrap()
         .jobs
         .into_iter()
-        .find(|job| job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started))
+        .find(|job| job.role == Some(ChildRole::Started))
         .and_then(|job| job.session)
         .expect("the started session's job is listed");
     client
@@ -1319,7 +1352,7 @@ async fn owned_sessions(client: &Client, session: &SessionId) -> Vec<(SessionId,
         .expect("the session's owned sessions list")
         .sessions
         .into_iter()
-        .map(|owned| (owned.session.summary.session, owned.owned_as))
+        .map(|owned| (owned.session.session, owned.owned_as))
         .collect()
 }
 
@@ -1342,17 +1375,14 @@ async fn a_subagent_is_a_child_job_of_its_session() {
     sandbox.prompt_tool_call(&client, &session, &call).await;
 
     let parent = settled_job(&sandbox, &client, &session).await;
-    let child = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let child = settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
     let owned = owned_sessions(&client, &session).await;
     assert_eq!(
         (
-            (parent.state, parent.child),
+            (parent.state, parent.role),
             child.kind,
             child.state,
-            child.child.clone(),
+            shown(&child),
             child.workspace,
             child.error,
             child.queue,
@@ -1362,10 +1392,11 @@ async fn a_subagent_is_a_child_job_of_its_session() {
             (JobState::Completed, None),
             JobKind::Subagent,
             JobState::Completed,
-            Some(
-                ChildInfo::new(ChildRole::Delegated)
-                    .running_as("explorer", AgentRuntime::Rho)
-                    .titled("Look around.")
+            child_of(
+                ChildRole::Delegated,
+                "explorer",
+                AgentRuntime::Rho,
+                "Look around."
             ),
             sandbox.workspace.clone(),
             None,
@@ -1415,10 +1446,7 @@ pub(super) async fn delegate_and_deliver(
     });
     sandbox.prompt_tool_call(client, session, &delegate).await;
     let parent = settled_job(sandbox, client, session).await;
-    let first = settled(sandbox, client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let first = settled(sandbox, client, |job| job.parent() == Some(&parent.id)).await;
     sandbox
         .poll_until("the first result to reach the parent", async || {
             mentions(sandbox, session, REPLY).then_some(())
@@ -1526,10 +1554,7 @@ async fn delegate_to_fake_antigravity_from(sandbox: &Sandbox, setup: SessionSetu
         .prompt_tool_call_with_environment(&client, &session, &delegate, environment.clone())
         .await;
     let parent = settled_job(sandbox, &client, &session).await;
-    let run = settled(sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let run = settled(sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
     // A parent that saves nothing shows the result in no file.
     if sandbox.session_dir(&session).is_some() {
         sandbox
@@ -1640,7 +1665,7 @@ async fn a_finished_subagent_takes_a_follow_up() {
     assert_eq!(
         (
             second.state,
-            second.parent,
+            second.started_by,
             second.session,
             second.run,
             mentions(&sandbox, &child_session, REPLY),
@@ -1648,7 +1673,7 @@ async fn a_finished_subagent_takes_a_follow_up() {
         ),
         (
             JobState::Completed,
-            Some(parent.id),
+            Some(parent.id.into()),
             Some(child_session),
             first.run,
             true,
@@ -1709,7 +1734,7 @@ async fn a_person_prompts_a_finished_subagents_session() {
     let started = jobs
         .jobs
         .iter()
-        .filter(|started| started.parent.as_ref() == Some(&job.id))
+        .filter(|started| started.parent() == Some(&job.id))
         .count();
     let parent_after = settled_job(&sandbox, &client, &session).await;
     drop(client);
@@ -1732,10 +1757,10 @@ async fn a_person_prompts_a_finished_subagents_session() {
     let client = sandbox.start_daemon("tool-call").await;
     let earlier = settled(&sandbox, &client, |listed| listed.id == job.id).await;
     let again = prompt_as_a_person(&sandbox, &client, &child_session, "and then?").await;
-    let child_of = |job: JobSummary| (job.id, job.parent, job.child.map(|child| child.role));
+    let child_of = |job: JobSummary| (job.id, job.started_by, job.role);
     let reopened = (
         job.id.clone(),
-        Some(parent.id.clone()),
+        Some(parent.id.clone().into()),
         Some(ChildRole::Delegated),
     );
     assert_eq!(
@@ -1747,7 +1772,7 @@ async fn a_person_prompts_a_finished_subagents_session() {
             job.state,
             child_of(job),
             noted,
-            earlier.parent,
+            earlier.started_by,
             child_of(again),
             started,
             mentions(&sandbox, &child_session, REPLY),
@@ -2046,14 +2071,8 @@ async fn an_ended_external_workflow_nodes_session_replays() {
         "the workflow did not start; session records:\n{records:#?}\nlog:\n{}",
         sandbox.isolated.daemon_log()
     );
-    let workflow = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
-    let node = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&workflow.id)
-    })
-    .await;
+    let workflow = settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
+    let node = settled(&sandbox, &client, |job| job.parent() == Some(&workflow.id)).await;
     let node_session = node
         .session
         .clone()
@@ -2134,11 +2153,12 @@ async fn an_external_run_is_a_child_job_on_its_runtime() {
     let ExternalRun { run, .. } = delegate_to_fake_antigravity(&sandbox).await;
 
     assert_eq!(
-        run.child,
-        Some(
-            ChildInfo::new(ChildRole::Delegated)
-                .running_as("antigravity-worker", AgentRuntime::Antigravity)
-                .titled("Run the tests.")
+        shown(&run),
+        child_of(
+            ChildRole::Delegated,
+            "antigravity-worker",
+            AgentRuntime::Antigravity,
+            "Run the tests."
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
@@ -2507,12 +2527,7 @@ async fn a_queued_subagent_shows_as_its_task() {
                 .into_iter()
                 .filter(|job| job.kind == JobKind::Subagent)
                 .collect();
-            let child = |state| {
-                children
-                    .iter()
-                    .find(|job| job.state == state)
-                    .and_then(|job| job.child.clone())
-            };
+            let child = |state| children.iter().find(|job| job.state == state).map(shown);
             child(JobState::Queued).zip(child(JobState::Running))
         })
         .await;
@@ -2520,11 +2535,8 @@ async fn a_queued_subagent_shows_as_its_task() {
     settled_job(&sandbox, &client, &session).await;
 
     // Each task's first line, cut at a word to a title's 80 characters.
-    let shown_as = |title: &str| {
-        ChildInfo::new(ChildRole::Delegated)
-            .running_as("default", AgentRuntime::Rho)
-            .titled(title.to_owned())
-    };
+    let shown_as =
+        |title: &str| child_of(ChildRole::Delegated, "default", AgentRuntime::Rho, title);
     let mut both = [queued, running];
     both.sort_by(|a, b| a.title.cmp(&b.title));
     assert_eq!(
@@ -2581,21 +2593,15 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
     sandbox.prompt_tool_call(&client, &session, &call).await;
 
     let parent = settled_job(&sandbox, &client, &session).await;
-    let workflow = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
-    let node = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&workflow.id)
-    })
-    .await;
+    let workflow = settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
+    let node = settled(&sandbox, &client, |job| job.parent() == Some(&workflow.id)).await;
     let log = sandbox.isolated.daemon_log();
     assert_eq!(
         (
             (parent.state, workflow.kind, workflow.state, workflow.error),
             (
-                workflow.child,
-                node.child.clone(),
+                workflow.role,
+                shown(&node),
                 owned_sessions(&client, &session).await,
             ),
             (node.kind, node.state, node.error),
@@ -2610,10 +2616,11 @@ async fn a_workflow_run_is_a_child_job_of_its_session() {
             ),
             (
                 None,
-                Some(
-                    ChildInfo::new(ChildRole::WorkflowNode)
-                        .running_as("fixture", AgentRuntime::Rho)
-                        .titled("inspect the workspace")
+                child_of(
+                    ChildRole::WorkflowNode,
+                    "fixture",
+                    AgentRuntime::Rho,
+                    "inspect the workspace"
                 ),
                 Vec::new(),
             ),
@@ -2651,10 +2658,7 @@ async fn a_workflow_command_starts_its_run_without_a_model_turn() {
         .await;
     watcher.read_until(is_state(JobState::Completed)).await;
     let parent = settled_job(&sandbox, &client, &session).await;
-    let run = settled(&sandbox, &client, |job| {
-        job.parent.as_ref() == Some(&parent.id)
-    })
-    .await;
+    let run = settled(&sandbox, &client, |job| job.parent() == Some(&parent.id)).await;
     let (mut latecomer, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     latecomer.read_until(is_state(JobState::Completed)).await;
 

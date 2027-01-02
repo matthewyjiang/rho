@@ -4,8 +4,8 @@ use crossterm::event::{MouseButton, MouseEventKind};
 use pretty_assertions::assert_eq;
 use ratatui::{backend::TestBackend, Terminal};
 use rho_protocol::{
-    AgentRuntime, Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobId,
-    JobKind, JobLive, JobState, JobSummary, JobWaiting, ModelRef, SessionId,
+    AgentRuntime, Ask, ChildRole, InputAsker, InputRequest, InputRequestId, JobId, JobKind,
+    JobLive, JobState, JobSummary, JobWaiting, ModelRef, SessionId,
 };
 
 use super::started_session;
@@ -19,9 +19,7 @@ fn job(state: JobState) -> JobSummary {
         kind: JobKind::Session,
         state,
         workspace: PathBuf::from("/work"),
-        parent: Some(JobId::new("parent")),
-        parent_address: None,
-        started_by_machine: None,
+        started_by: Some(JobId::new("parent").into()),
         session: Some(SessionId::new("5054a7c5-68a7-4d13-8a3e-0f6d944aa81b")),
         run: None,
         workflow_run: None,
@@ -35,12 +33,12 @@ fn job(state: JobState) -> JobSummary {
         grant_limit: None,
         worktree: None,
         worktree_stale: false,
-        child: Some(ChildInfo::new(ChildRole::Started).running_as("default", AgentRuntime::Rho)),
+        role: Some(ChildRole::Started),
         seen: Default::default(),
         prompted_by: None,
         waiting: None,
-        agent: None,
-        engine: None,
+        agent: Some("default".into()),
+        engine: Some(AgentRuntime::Rho),
         title: None,
         bot_channel: None,
     }
@@ -129,10 +127,8 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
         },
         job(JobState::Queued),
         JobSummary {
-            child: Some(
-                ChildInfo::new(ChildRole::Started)
-                    .running_as("claude-cli", AgentRuntime::ClaudeCli),
-            ),
+            agent: Some("claude-cli".into()),
+            engine: Some(AgentRuntime::ClaudeCli),
             ..job(JobState::Failed)
         },
         job(JobState::Interrupted),

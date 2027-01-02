@@ -216,8 +216,7 @@ async fn a_started_session_follows_the_setting_but_never_beyond_its_starter() {
         hooked.prompt(client, starter, &starts, environment).await;
         let parent = settled_job(&hooked.0, client, starter).await.id;
         settled(&hooked.0, client, |job| {
-            job.parent.as_ref() == Some(&parent)
-                && job.child.as_ref().map(|child| child.role) == Some(ChildRole::Started)
+            job.parent() == Some(&parent) && job.role == Some(ChildRole::Started)
         })
         .await;
     };

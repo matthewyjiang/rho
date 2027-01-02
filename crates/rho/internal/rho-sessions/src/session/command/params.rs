@@ -208,6 +208,7 @@ impl SessionEntry {
         writers: &HashMap<JobId, SessionId>,
         saved: &mut HashMap<SessionId, String>,
     ) -> Option<Self> {
+        let parent = job.parent().and_then(|parent| writers.get(parent).cloned());
         let session = job.session?;
         Some(Self {
             opened_by: Opener::of(job.grant_limit.as_ref()),
@@ -215,7 +216,7 @@ impl SessionEntry {
                 Some(live) => live.title,
                 None => saved.remove(&session),
             },
-            parent: job.parent.and_then(|parent| writers.get(&parent).cloned()),
+            parent,
             session,
             workspace: job.workspace,
             state: job.state,

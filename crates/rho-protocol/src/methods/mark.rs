@@ -1,7 +1,7 @@
 //! Session marks: how a person has organised their saved sessions, kept
 //! with the session by the daemon, so every frontend of one daemon shows
 //! the same list. A session has at most one mark: done, snoozed, pinned,
-//! or kept. [`super::SESSION_LIST_DETAILED`] reports it and
+//! or kept. [`super::SESSION_LIST`] reports it and
 //! [`SESSION_MARK`] sets or clears it.
 //!
 //! Every time here is unix seconds on the daemon's clock, the clock of
@@ -16,10 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SessionId;
 
-/// Set or clear a saved session's mark. A daemon from before this method
-/// answers [`crate::ErrorCode::MethodNotFound`], and one that has
-/// [`super::SESSION_LIST_DETAILED`] lists no marks with it: only this
-/// answer tells such a daemon from one whose sessions have none.
+/// Set or clear a saved session's mark.
 pub const SESSION_MARK: &str = "rho/session/mark";
 
 /// A session's mark, as the daemon saved it.
@@ -36,7 +33,7 @@ pub enum SessionMark {
     /// Hide the session until `until`, which the client chose.
     Snoozed { until: u64 },
     /// Keep the session on top; pinned at `at`. The later its place
-    /// ([`super::DetailedSessionSummary::place`]), the higher it stands among
+    /// ([`super::SessionSummary::place`]), the higher it stands among
     /// the pinned sessions.
     Pinned { at: u64 },
     /// The person put the session back on the active list at `at`, as by

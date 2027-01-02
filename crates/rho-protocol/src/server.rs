@@ -555,17 +555,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_LIST)
     }
 
-    /// Answers `rho/session/list_detailed`: a page of the saved sessions a
-    /// person can resume, as [`Self::list_sessions`] answers, each with the
-    /// agent it runs as and the session that started it.
-    fn list_sessions_detailed(
-        &self,
-        params: SessionListParams,
-    ) -> impl Future<Output = Result<SessionListDetailedResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(SESSION_LIST_DETAILED)
-    }
-
     /// Answers `rho/session/owned`: a page of the saved sessions one
     /// session owns, which [`Self::list_sessions`] leaves out.
     fn list_owned_sessions(

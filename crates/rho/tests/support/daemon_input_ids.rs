@@ -282,16 +282,13 @@ async fn a_failed_input_save_reaches_the_session_or_delegating_model() {
                 sandbox
                     .prompt_tool_call_with_environment(&client, &session, &call, environment)
                     .await;
-                settled(&sandbox, &client, |child| {
-                    child.parent.as_ref() == Some(&job.id)
-                })
-                .await
+                settled(&sandbox, &client, |child| child.parent() == Some(&job.id)).await
             }
         };
         assert_eq!(failed.state, JobState::Failed, "{failed:?}");
-        let error = failed.error.unwrap();
+        let error = failed.error.clone().unwrap();
         assert_storage_failure(&error);
-        if failed.parent.is_some() {
+        if failed.parent().is_some() {
             sandbox
                 .poll_until(
                     "the storage failure to reach the parent model",

@@ -64,7 +64,6 @@ impl ServiceCall {
             | Self::ShowSessionPullRequest(_)
             | Self::LinkSessionPullRequest(_)
             | Self::UnlinkSessionPullRequest(_)
-            | Self::InspectSession(_)
             | Self::ReportSession(_)
             | Self::SessionTree(_)
             | Self::SessionHistory(_)
@@ -75,7 +74,6 @@ impl ServiceCall {
             // Answers mid-turn, so a prompt can wait on it.
             | Self::RefreshSessionCommands(_)
             | Self::ListSessions(_)
-            | Self::ListSessionsDetailed(_)
             | Self::ListOwnedSessions(_)
             | Self::SearchSessions(_)
             | Self::SessionEvidence(_)

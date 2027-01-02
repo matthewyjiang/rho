@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, MeshLink, MeshList, MeshUnlink, SessionListDetailed},
+    methods::{JobList, MeshLink, MeshList, MeshUnlink, SessionList},
     BridgeUrl, Client, ClientError, CodePairing, DaemonId, ErrorCode, JobListParams, JobState,
     MeshLinkParams, MeshListParams, MeshUnlinkParams, PairingCode, SessionId, SessionListParams,
 };
@@ -486,7 +486,7 @@ async fn unlinking_tells_the_starter_once_and_detaches_its_remote_child() {
     let notices = heard(&linked, &lead, 1).await;
     let remote = linked
         .a_client
-        .request::<SessionListDetailed>(&SessionListParams {
+        .request::<SessionList>(&SessionListParams {
             cwd: None,
             cursor: None,
             limit: None,
