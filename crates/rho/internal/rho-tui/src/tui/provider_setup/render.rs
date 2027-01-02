@@ -37,7 +37,7 @@ impl Form {
         if let SetupInput::Key { obtain, .. } = &field.input {
             if self.method.target.key == SetupKey::Stored && !self.endpoint_bound() {
                 if self.moved() {
-                    return Some(("New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key.",Theme::warning()));
+                    return Some(("New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key.", Theme::warning()));
                 }
                 if self.clear && self.secret.value.is_empty() {
                     return Some(("Saved key will be removed on save.", Theme::warning()));

@@ -131,13 +131,13 @@ impl Draft {
                 draft.previous_key =
                     credential_writes::saved_api_key(mode.id, store).map_err(|_| failed())?;
                 if changed && draft.previous_key.is_some() && params.key.is_none() {
-                    return Err(invalid("key","New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key."));
+                    return Err(invalid("key", "New host or port: saved key won't be sent. Leave blank to remove it, or enter a new key."));
                 }
                 if method.target.id == CREATE
                     && draft.previous_key.is_some()
                     && params.key.is_none()
                 {
-                    return Err(invalid("key","That address already has a saved key. Remove the old key or add a new server."));
+                    return Err(invalid("key", "That address already has a saved key. Remove the old key or add a new server."));
                 }
                 if params
                     .key
@@ -194,7 +194,7 @@ fn validate(method: &SetupMethod, params: &Params) -> Result<(), Response> {
         if field.required && value.is_empty() {
             return Err(invalid(&field.id, "This field is required."));
         }
-        if matches!(&field.input,SetupInput::Choice{options,..} if !options.iter().any(|option|option.value==value))
+        if matches!(&field.input, SetupInput::Choice { options, .. } if !options.iter().any(|option| option.value == value))
         {
             return Err(invalid(&field.id, "Choose one of the listed options."));
         }

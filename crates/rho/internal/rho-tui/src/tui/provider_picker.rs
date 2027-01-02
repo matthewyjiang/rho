@@ -36,7 +36,13 @@ pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
                 })
         })
         .map(|group| PickerItem {
-            search_terms: login_group_search_terms(&group),
+            search_terms: login_group_search_terms(
+                &group.id,
+                group
+                    .methods
+                    .iter()
+                    .map(|method| method.target.auth.as_str()),
+            ),
             ..PickerItem::new(group.prompt, group.id)
         })
         .collect::<Vec<_>>();
@@ -75,23 +81,30 @@ pub(super) fn login_group_picker(purpose: LoginPurpose) -> UiPicker {
 /// still yields `opencode zen`. An agent runtime contributes its label,
 /// value, and aliases. Auth ids stay out, since their `api-key` and `oauth`
 /// stems would match nearly every group.
-fn login_group_search_terms(group: &catalog::LoginGroup) -> Vec<String> {
-    let mut terms = vec![group.id.clone()];
-    for method in &group.methods {
-        let generic = catalog::generic_login_method_prompt(&method.target.auth)
-            .unwrap_or(&method.prompt)
+pub(super) fn login_group_search_terms<'a>(
+    id: &str,
+    auths: impl Iterator<Item = &'a str>,
+) -> Vec<String> {
+    let mut terms = Vec::new();
+    if !id.starts_with('+') {
+        terms.push(id.to_owned());
+    }
+    for auth in auths {
+        let Some((_, mode)) = provider::resolve_auth_mode(auth) else {
+            continue;
+        };
+        let generic = catalog::generic_login_method_prompt(auth)
+            .unwrap_or_default()
             .to_lowercase();
         let generic = generic.split_whitespace().collect::<Vec<_>>();
         terms.extend(
-            method
-                .target
-                .label
+            mode.login_label
                 .split_whitespace()
                 .map(str::to_lowercase)
                 .filter(|word| !generic.contains(&word.as_str())),
         );
     }
-    for method in runtime_methods(&group.id) {
+    for method in runtime_methods(id) {
         terms.push(method.label());
         terms.push(method.value.into());
     }

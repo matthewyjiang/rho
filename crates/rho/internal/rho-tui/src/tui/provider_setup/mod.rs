@@ -64,7 +64,7 @@ impl App {
         loaded: Loaded,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !matches!(self.input_ui.composer(),ComposerMode::InlineChoice(modal) if matches!(modal.pending,InlineChoicePending::Providers))
+        if !matches!(self.input_ui.composer(), ComposerMode::InlineChoice(modal) if matches!(modal.pending, InlineChoicePending::Providers))
         {
             return Ok(());
         }
@@ -124,11 +124,14 @@ impl App {
                     return None;
                 }
                 let mut item = PickerItem::new(entry.name.clone(), entry.id.clone());
-                if !entry.id.starts_with('+') {
-                    item.search_terms.push(entry.id.clone());
-                }
+                item.search_terms = provider_picker::login_group_search_terms(
+                    &entry.id,
+                    offer
+                        .methods
+                        .iter()
+                        .filter_map(|method| method.auth.as_deref()),
+                );
                 for method in &offer.methods {
-                    item.search_terms.push(method.label.clone());
                     item.search_terms.extend(method.provider.iter().cloned());
                     for field in &method.fields {
                         if let rho_protocol::SetupInput::Choice { options, .. } = &field.input {
@@ -136,10 +139,6 @@ impl App {
                                 .extend(options.iter().map(|o| o.label.clone()));
                         }
                     }
-                }
-                for method in provider_picker::runtime_methods(&entry.id) {
-                    item.search_terms
-                        .extend([method.label(), method.value.into()]);
                 }
                 Some(item)
             })
@@ -223,10 +222,14 @@ impl App {
             self.select_setup_method(offer.methods[0].clone(), terminal)
                 .await?;
         } else {
-            self.open_child_picker(UiPicker::login_provider(
-                format!("Select {} login method", entry.name),
-                items,
-            ));
+            let picker =
+                UiPicker::login_provider(format!("Select {} login method", entry.name), items);
+            if matches!(self.input_ui.composer(), ComposerMode::Picker(_)) {
+                self.open_child_picker(picker);
+            } else {
+                self.set_status_quiet(picker.title.clone());
+                self.input_ui.set_composer(ComposerMode::Picker(picker));
+            }
         }
         Ok(true)
     }

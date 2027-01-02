@@ -98,7 +98,7 @@ impl Catalog<'_> {
             SetupField::new("name", "Name", SetupInput::Text { default: None }),
             fields::address("http://127.0.0.1:8000/v1", ADDRESS_HELP),
             fields::format(OpenAiCompatibleApi::ChatCompletions),
-            fields::key(&target, CREATE, "Custom server", true),
+            fields::key(&target, CREATE, "Custom server", /*optional*/ true),
         ];
         entry.setup = Some(ProviderOffer::new(
             SetupPurpose::Conversation,
@@ -138,7 +138,7 @@ impl Catalog<'_> {
                 .saved
                 .insert("api".into(), setup.api().as_str().into());
         }
-        let mut field = fields::key(&target, PROXY, "CLIProxyAPI", true);
+        let mut field = fields::key(&target, PROXY, "CLIProxyAPI", /*optional*/ true);
         field.help = Some("Use an API key, not the management key.".into());
         let fields = vec![
             fields::address(

@@ -84,6 +84,28 @@ auth = "api-key"
         "Anthropic group must remain in the bare login picker:\n{screen}"
     );
 
+    // An alias opens a child of the provider list. A direct command has no parent.
+    let step = WaitTimeout::secs(10, "provider method navigation");
+    harness.type_into_field("muse").unwrap();
+    harness.inject_key(&Key::Enter).unwrap();
+    harness
+        .wait_for_text("Select Meta login method", step)
+        .unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("> muse", step).unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("Type a message", step).unwrap();
+    harness.submit_text("/login meta").unwrap();
+    harness
+        .wait_for_text("Select Meta login method", step)
+        .unwrap();
+    harness.inject_key(&Key::Esc).unwrap();
+    harness.wait_for_text("Type a message", step).unwrap();
+    harness.submit_text("/login").unwrap();
+    harness
+        .wait_for_text("Select provider to login", step)
+        .unwrap();
+
     // Filter to OpenAI so the test does not depend on picker sort order.
     harness.type_text("openai").unwrap();
     harness

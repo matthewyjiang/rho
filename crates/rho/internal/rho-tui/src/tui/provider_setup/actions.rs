@@ -222,7 +222,7 @@ impl App {
         result: Result<ProviderSetupResponse, SaveFailure>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !matches!(self.input_ui.composer(),ComposerMode::InlineChoice(modal) if matches!(modal.pending,InlineChoicePending::ConnectingProvider(_)))
+        if !matches!(self.input_ui.composer(), ComposerMode::InlineChoice(modal) if matches!(modal.pending, InlineChoicePending::ConnectingProvider(_)))
         {
             return Ok(());
         }
