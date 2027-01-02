@@ -197,7 +197,9 @@ fn trouble(
         Trouble::Refused(why) => wire::PullRequestTrouble::NotFound {
             message: why.clone(),
         },
-        Trouble::Failed(ReadError::NotInstalled(_)) => wire::PullRequestTrouble::NotInstalled,
+        Trouble::Failed(ReadError::NotInstalled(_)) => wire::PullRequestTrouble::NotInstalled {
+            host: host.to_owned(),
+        },
         Trouble::Failed(ReadError::SignedOut(_)) => wire::PullRequestTrouble::SignedOut {
             host: host.to_owned(),
         },

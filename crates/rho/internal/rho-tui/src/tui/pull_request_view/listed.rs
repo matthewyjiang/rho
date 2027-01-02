@@ -116,7 +116,9 @@ pub(super) fn none_text(set: &SessionPullRequests, now: i64) -> String {
 /// Why the daemon could not read, for people. `now` is in unix seconds.
 pub(super) fn trouble_text(trouble: &PullRequestTrouble, now: i64) -> String {
     match trouble {
-        PullRequestTrouble::NotInstalled => "gh is not installed".to_owned(),
+        PullRequestTrouble::NotInstalled { host } => {
+            format!("the program for {host} is not installed")
+        }
         PullRequestTrouble::SignedOut { host } => {
             format!("not signed in to {host}, run gh auth login --hostname {host}")
         }

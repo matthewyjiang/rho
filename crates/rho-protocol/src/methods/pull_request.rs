@@ -675,15 +675,9 @@ pub enum PullRequestRollup {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PullRequestTrouble {
-    /// The daemon's machine has no `gh`.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): replace PullRequestTrouble::NotInstalled with a kind that names the host whose forge's program is missing.
-    ///
-    /// It names no host, since `gh` was the only forge, and a field cannot
-    /// join it in a minor.
-    NotInstalled,
+    /// The program of `host`'s forge, such as `gh`, is not on the daemon's
+    /// machine.
+    NotInstalled { host: String },
     /// `gh` on the daemon's machine is not signed in to `host`.
     SignedOut { host: String },
     /// Reads of `host` are paused to keep its API budget: `remaining`
