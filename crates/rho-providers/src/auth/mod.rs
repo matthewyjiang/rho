@@ -11,7 +11,7 @@ pub mod kimi_oauth;
 pub mod kimi_token;
 pub mod login_dispatch;
 pub mod login_prompt;
-pub(crate) mod loopback;
+pub mod loopback;
 pub mod meta_oauth;
 pub mod meta_token;
 pub mod ollama_device;

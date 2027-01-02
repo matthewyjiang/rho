@@ -1,3 +1,9 @@
+//! Waiting on a local port for the browser to come back from a sign-in.
+//!
+//! A browser also asks for icons and opens connections it doesn't use, and
+//! anyone can make one follow a link here. So every wait answers what isn't
+//! its own callback and goes on ([`CallbackDecision::Ignored`]).
+
 use std::{collections::HashMap, fmt, future::Future, io, time::Duration};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -11,7 +17,7 @@ use tokio::{
 
 /// How long a connection may take to send its request. Browsers also open
 /// some they never use, and the wait goes on after those.
-pub(super) const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
+pub const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_REQUEST_SIZE: usize = 16 * 1024;
 const CHUNK_SIZE: usize = 2048;
 
@@ -39,21 +45,19 @@ pub(super) async fn bind_ipv4(port: u16) -> io::Result<TcpListener> {
 }
 
 /// Listener plus the callback URL derived from its bound address.
-pub(super) struct BoundLoopback {
+pub struct BoundLoopback {
     pub listener: TcpListener,
     pub callback_url: String,
 }
 
-pub(super) enum LoopbackBindError {
+/// Why [`bind_loopback`] has no listener.
+pub enum LoopbackBindError {
     Bind(io::Error),
     LocalAddress(io::Error),
 }
 
 /// Bind a loopback port, then form the callback URL before the wait.
-pub(super) async fn bind_loopback(
-    port: u16,
-    path: &str,
-) -> Result<BoundLoopback, LoopbackBindError> {
+pub async fn bind_loopback(port: u16, path: &str) -> Result<BoundLoopback, LoopbackBindError> {
     let listener = bind_ipv4(port).await.map_err(LoopbackBindError::Bind)?;
     let callback_url = callback_url(&listener, path).map_err(LoopbackBindError::LocalAddress)?;
     Ok(BoundLoopback {
@@ -88,15 +92,16 @@ async fn read_request(stream: &mut TcpStream, read_timeout: Duration) -> Option<
     }
 }
 
+/// What the browser shows for each kind of answer.
 #[derive(Clone, Copy)]
-pub(super) struct ResponseBodies<'a> {
+pub struct ResponseBodies<'a> {
     pub success: &'a str,
     pub failure: &'a str,
     pub ignored: &'a str,
 }
 
 /// How the shared callback waiter should respond and return.
-pub(super) enum CallbackDecision<T, E> {
+pub enum CallbackDecision<T, E> {
     /// Write the success page and return `Ok(value)`.
     Success(T),
     /// Write the failure page and return `Ok(value)`.
@@ -107,7 +112,8 @@ pub(super) enum CallbackDecision<T, E> {
     Ignored,
 }
 
-pub(super) enum CallbackWaitError<E> {
+/// Why [`wait_for_oauth_callback`] has no callback.
+pub enum CallbackWaitError<E> {
     Accept(io::Error),
     Invalid(E),
 }
@@ -248,7 +254,7 @@ pub(super) async fn accept_on(listener: &TcpListener) -> io::Result<TcpStream> {
 }
 
 /// Wait until a callback parse finishes or fails. Probe requests stay ignored.
-pub(super) async fn wait_for_oauth_callback<T, E>(
+pub async fn wait_for_oauth_callback<T, E>(
     listener: &TcpListener,
     parse: impl Fn(&str) -> CallbackDecision<T, E>,
     bodies: ResponseBodies<'_>,

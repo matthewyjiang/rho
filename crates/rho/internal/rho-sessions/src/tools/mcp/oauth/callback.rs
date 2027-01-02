@@ -7,50 +7,42 @@
 //! wait continues, so a stray browser request or a crafted link with the wrong
 //! state cannot end the login or pre-empt the real browser callback.
 
-use std::net::Ipv4Addr;
+use std::{convert::Infallible, io};
 
-use anyhow::{bail, Context};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+use anyhow::Context;
+use rho_providers::auth::loopback::{
+    bind_loopback, wait_for_oauth_callback, BoundLoopback, CallbackDecision, CallbackWaitError,
+    LoopbackBindError, ResponseBodies, CALLBACK_READ_TIMEOUT,
 };
 
 pub(super) const CALLBACK_PATH: &str = "/oauth/callback";
-/// A browser sends the request line immediately; this only bounds a peer that
-/// connects and then stalls.
-const REQUEST_READ_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
-const MAX_REQUEST_BYTES: usize = 16 * 1024;
-const CHUNK_BYTES: usize = 2048;
 
-const SUCCESS_BODY: &str = "Rho is authorized for this MCP server. You can close this tab.";
-const FAILURE_BODY: &str = "Rho could not read this authorization response.";
-const IGNORED_BODY: &str = "Not the Rho authorization callback.";
 const STATE_MISMATCH_BODY: &str =
     "This authorization response did not match the pending Rho login. Waiting for the correct one.";
+const BODIES: ResponseBodies<'static> = ResponseBodies {
+    success: "Rho is authorized for this MCP server. You can close this tab.",
+    // Nothing fails the wait: what doesn't match is waited past.
+    failure: STATE_MISMATCH_BODY,
+    ignored: STATE_MISMATCH_BODY,
+};
 
 /// A bound loopback endpoint waiting for one authorization redirect.
-pub(super) struct LoopbackRedirect {
-    listener: TcpListener,
-    redirect_uri: String,
-}
+pub(super) struct LoopbackRedirect(BoundLoopback);
 
 impl LoopbackRedirect {
     pub(super) async fn bind() -> anyhow::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .context("could not bind the local MCP OAuth callback listener")?;
-        // Format the bound address rather than `localhost`, which can resolve
-        // to IPv6 in the browser while the listener holds an IPv4 socket.
-        let address = listener.local_addr()?;
-        Ok(Self {
-            redirect_uri: format!("http://{address}{CALLBACK_PATH}"),
-            listener,
-        })
+        let bound = bind_loopback(/*port*/ 0, CALLBACK_PATH).await;
+        bound
+            .map(Self)
+            .map_err(|error| match error {
+                LoopbackBindError::Bind(error) | LoopbackBindError::LocalAddress(error) => error,
+            })
+            .context("could not bind the local MCP OAuth callback listener")
     }
 
     /// The exact redirect URI to register with the authorization server.
     pub(super) fn redirect_uri(&self) -> &str {
-        &self.redirect_uri
+        &self.0.callback_url
     }
 
     /// Wait for the authorization redirect whose `state` matches `expected_state`.
@@ -60,54 +52,25 @@ impl LoopbackRedirect {
     /// wait or receive a success page; the matching browser callback must still
     /// be accepted afterward.
     pub(super) async fn wait_for_redirect(&self, expected_state: &str) -> anyhow::Result<String> {
-        loop {
-            let (mut stream, _) = self
-                .listener
-                .accept()
-                .await
-                .context("MCP OAuth callback listener failed")?;
-            let request = match read_request(&mut stream).await {
-                Ok(request) => request,
-                Err(error) => {
-                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "discarding unreadable MCP OAuth callback request");
-                    respond(&mut stream, CallbackVerdict::Unreadable).await;
-                    continue;
-                }
-            };
-            match callback_target(&request, expected_state) {
-                Ok(target) => {
-                    respond(&mut stream, CallbackVerdict::Accepted).await;
-                    return Ok(format!("http://{}{target}", self.listener.local_addr()?));
-                }
-                Err(CallbackReject::WrongState) => {
-                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback",
-                        "ignoring MCP OAuth callback with a non-matching state parameter"
-                    );
-                    respond(&mut stream, CallbackVerdict::WrongState).await;
-                }
-                Err(CallbackReject::NotOurs(error)) => {
-                    tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "ignoring non-callback request on the MCP OAuth listener");
-                    respond(&mut stream, CallbackVerdict::NotOurs).await;
-                }
+        let target = wait_for_oauth_callback(
+            &self.0.listener,
+            |request| match callback_target(request, expected_state) {
+                Some(target) => CallbackDecision::<_, Infallible>::Success(target.to_owned()),
+                None => CallbackDecision::Ignored,
+            },
+            BODIES,
+            CALLBACK_READ_TIMEOUT,
+        )
+        .await
+        .map_err(|error| -> io::Error {
+            match error {
+                CallbackWaitError::Accept(error) => error,
+                CallbackWaitError::Invalid(never) => match never {},
             }
-        }
+        })
+        .context("MCP OAuth callback listener failed")?;
+        Ok(format!("http://{}{target}", self.0.listener.local_addr()?))
     }
-}
-
-/// What the listener decided about one request, and therefore what it answers.
-#[derive(Clone, Copy)]
-enum CallbackVerdict {
-    Accepted,
-    Unreadable,
-    NotOurs,
-    WrongState,
-}
-
-/// Why a request was not accepted as the pending callback.
-#[derive(Debug)]
-pub(super) enum CallbackReject {
-    WrongState,
-    NotOurs(anyhow::Error),
 }
 
 /// Extract the request target when the request is our callback for this round.
@@ -115,38 +78,16 @@ pub(super) enum CallbackReject {
 /// Requires the exact callback path and a `state` parameter equal to the CSRF
 /// token Rho put in the authorization URL, so neither a stray browser probe nor
 /// a crafted link with a different state can complete the login.
-pub(super) fn callback_target<'a>(
-    request: &'a str,
-    expected_state: &str,
-) -> Result<&'a str, CallbackReject> {
-    let request_line = request.lines().next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or_default();
-    if method != "GET" {
-        return Err(CallbackReject::NotOurs(anyhow::anyhow!(
-            "callback request used {method} rather than GET"
-        )));
-    }
-    let path = target.split_once('?').map_or(target, |(path, _)| path);
-    if path != CALLBACK_PATH {
-        return Err(CallbackReject::NotOurs(anyhow::anyhow!(
-            "callback request targeted `{path}` rather than `{CALLBACK_PATH}`"
-        )));
-    }
-    let callback_url = format!("http://127.0.0.1{target}");
-    let url = url::Url::parse(&callback_url).map_err(|error| {
-        CallbackReject::NotOurs(anyhow::anyhow!(
-            "callback target was not a valid URL: {error}"
-        ))
-    })?;
-    match redirect_state(&url).as_deref() {
-        None => Err(CallbackReject::NotOurs(anyhow::anyhow!(
-            "callback request carried no `state` parameter"
-        ))),
-        Some(value) if value == expected_state => Ok(target),
-        Some(_) => Err(CallbackReject::WrongState),
-    }
+pub(super) fn callback_target<'a>(request: &'a str, expected_state: &str) -> Option<&'a str> {
+    let mut parts = request.lines().next()?.split_whitespace();
+    let (method, target) = (parts.next()?, parts.next()?);
+    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
+    // Anything before the first `/` would become part of the host.
+    let ours = method == "GET"
+        && target.starts_with('/')
+        && url.path() == CALLBACK_PATH
+        && redirect_state(&url).as_deref() == Some(expected_state);
+    ours.then_some(target)
 }
 
 /// The CSRF `state` a redirect carries, read as rmcp's
@@ -168,48 +109,6 @@ pub(super) fn state_from_authorization_url(auth_url: &str) -> anyhow::Result<Str
         .find(|(name, _)| name == "state")
         .map(|(_, value)| value.into_owned())
         .context("authorization URL carried no `state` parameter")
-}
-
-async fn respond(stream: &mut TcpStream, verdict: CallbackVerdict) {
-    let (status, body) = match verdict {
-        CallbackVerdict::Accepted => ("200 OK", SUCCESS_BODY),
-        CallbackVerdict::Unreadable => ("400 Bad Request", FAILURE_BODY),
-        CallbackVerdict::NotOurs => ("404 Not Found", IGNORED_BODY),
-        CallbackVerdict::WrongState => ("400 Bad Request", STATE_MISMATCH_BODY),
-    };
-    let response = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    if let Err(error) = stream.write_all(response.as_bytes()).await {
-        tracing::debug!(target: "rho_coding_agent::tools::mcp::oauth::callback", error = %error, "could not answer the MCP OAuth callback request");
-    }
-}
-
-/// Read until the end of the request headers. The body is irrelevant: the
-/// authorization response travels in the query string.
-async fn read_request(stream: &mut TcpStream) -> anyhow::Result<String> {
-    let read = async {
-        let mut request = Vec::new();
-        let mut chunk = [0_u8; CHUNK_BYTES];
-        loop {
-            let read = stream.read(&mut chunk).await?;
-            if read == 0 {
-                break;
-            }
-            request.extend_from_slice(&chunk[..read]);
-            if request.len() > MAX_REQUEST_BYTES {
-                bail!("callback request exceeded {MAX_REQUEST_BYTES} bytes");
-            }
-            if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                break;
-            }
-        }
-        Ok(String::from_utf8_lossy(&request).into_owned())
-    };
-    tokio::time::timeout(REQUEST_READ_BUDGET, read)
-        .await
-        .context("callback request stalled before its headers arrived")?
 }
 
 #[cfg(test)]
