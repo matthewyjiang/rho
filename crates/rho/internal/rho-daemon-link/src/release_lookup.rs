@@ -238,11 +238,10 @@ impl Repository {
 
     /// Whether the release tagged `tag` has this machine's files, as the
     /// website answers `client`, which follows no redirect. A draft's are
-    /// not found. Where rho publishes none, the tag is enough to build it.
+    /// not found, so where rho publishes none to this machine, which builds
+    /// it, the files of Windows tell that it is published.
     async fn has_files(&self, client: &Client, tag: &str) -> Result<bool, LookupError> {
-        let Some(archive) = self.archive else {
-            return Ok(true);
-        };
+        let archive = self.archive.unwrap_or(WINDOWS_ARCHIVE);
         let file = format!("{}/releases/download/{tag}/{archive}", self.website);
         let (archive, checksum) = tokio::try_join!(
             client.head(&file).send(),

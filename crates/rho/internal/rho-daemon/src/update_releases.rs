@@ -104,7 +104,7 @@ impl Target {
         match Config::default_path().and_then(|path| save(&path, Releases::Stable)) {
             Ok(()) => report.say(following(Releases::Stable)),
             Err(error) => report.warn(&format!(
-                "warning: could not save the switch back to Stable: {error:#}"
+                "warning: could not save the switch back to Stable; run `rho update --stable` to finish it ({error:#})"
             )),
         }
     }

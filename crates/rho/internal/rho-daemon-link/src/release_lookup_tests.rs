@@ -13,7 +13,7 @@ use tokio::{
 
 use rho_sessions::config::Releases;
 
-use super::{when, LookupError, Repository};
+use super::{when, LookupError, Repository, WINDOWS_ARCHIVE};
 
 const ARCHIVE: &str = "rho-test.tar.gz";
 const RESET: i64 = 1_798_060_441;
@@ -193,19 +193,24 @@ async fn the_newest_beta_is_the_highest_complete_version() {
         });
         answers.insert(TAGS.to_owned(), listed);
         for (version, answer) in tags.unwrap_or_default() {
-            for file in [ARCHIVE, "rho-test.tar.gz.sha256"] {
-                answers.insert(
-                    format!("/releases/download/rho-coding-agent-v{version}/{file}"),
-                    (*answer).to_owned(),
-                );
+            for archive in [ARCHIVE, WINDOWS_ARCHIVE] {
+                for suffix in ["", ".sha256"] {
+                    answers.insert(
+                        format!("/releases/download/rho-coding-agent-v{version}/{archive}{suffix}"),
+                        (*answer).to_owned(),
+                    );
+                }
             }
         }
-        let (github, _) = github(answers).await;
-
-        let found = github.newest_tag(Releases::Beta).await;
-
+        let (mut github, _) = github(answers).await;
         let expected = expected.map(|version| format!("rho-coding-agent-v{version}"));
-        assert_eq!(found, expected, "{tags:?}");
+
+        // A machine that builds rho itself gets no draft either.
+        for archive in [Some(ARCHIVE), None] {
+            github.archive = archive;
+            let found = github.newest_tag(Releases::Beta).await;
+            assert_eq!(found, expected, "{archive:?} {tags:?}");
+        }
     }
 }
 
