@@ -5893,6 +5893,8 @@ name = "rho-tui-parts"
 version = "0.1.0"
 dependencies = [
  "ratatui",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]

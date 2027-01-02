@@ -102,7 +102,10 @@ impl TextSelection {
         let lines_range = self.selected_line_range();
         let mut selected = Vec::with_capacity(lines_range.len());
         for line_index in lines_range {
-            let line = lines.get(line_index.checked_sub(first_line)?)?;
+            let Some(line) = lines.get(line_index.checked_sub(first_line)?) else {
+                // Blank rows of the screen below the text.
+                break;
+            };
             if !has_row(line_index) {
                 continue;
             }

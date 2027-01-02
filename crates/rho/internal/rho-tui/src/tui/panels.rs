@@ -320,6 +320,14 @@ fn footer_line(hints: &[Hint], width: usize) -> Line<'static> {
 }
 
 impl<P: Panel> Docked<P> {
+    /// The text at `at`, unless the `?` list covers it.
+    fn text_at(&mut self, at: Position) -> Option<&mut Text> {
+        match self.keys {
+            Some(_) => None,
+            None => self.panel.text_at(at),
+        }
+    }
+
     fn offered(&self, action: P::Action) -> Option<Offered<P::Action>> {
         self.panel.offers(action).then_some(Offered(action))
     }
@@ -446,8 +454,8 @@ impl<P: Panel> AnyPanel for Docked<P> {
         self.pressed = None;
         let Some(click) = self.clicks.at(at) else {
             self.pressed = Some(at);
-            if !self.scroll(at).press(at) && self.keys.is_none() {
-                if let Some(text) = self.panel.text_at(at) {
+            if !self.scroll(at).press(at) {
+                if let Some(text) = self.text_at(at) {
                     text.press(at);
                 }
             }
@@ -468,7 +476,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
             return;
         };
         if !self.scroll(pressed).drag(at) {
-            if let Some(text) = self.panel.text_at(pressed) {
+            if let Some(text) = self.text_at(pressed) {
                 text.drag(at);
             }
         }
@@ -479,7 +487,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
         if self.scroll(pressed).release() {
             return None;
         }
-        self.panel.text_at(pressed)?.release(at)
+        self.text_at(pressed)?.release(at)
     }
 
     fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, dock: Dock<'_>) -> Hits<HostClick> {
