@@ -104,7 +104,7 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
     )
     .unwrap();
     let categories = overview["categories"].as_array().unwrap();
-    assert_eq!(categories.len(), schema.schema.categories.len());
+    assert_eq!(categories.len(), schema.categories.len());
     assert_eq!(overview["set_in_file"], serde_json::json!([]));
 
     let mut seen_keys = std::collections::BTreeSet::new();
@@ -114,7 +114,6 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
         }
     }
     let expected_keys: std::collections::BTreeSet<_> = schema
-        .schema
         .settings
         .iter()
         .map(|spec| spec.key.as_str().to_owned())
@@ -122,7 +121,7 @@ fn settings_overview_covers_schema_and_rereads_file_changes() {
     assert_eq!(seen_keys, expected_keys);
 
     let file_only = overview["file_only"].as_array().unwrap();
-    assert_eq!(file_only.len(), schema.schema.file_only.len());
+    assert_eq!(file_only.len(), schema.file_only.len());
     for entry in file_only {
         assert!(
             entry["docs"]
@@ -313,7 +312,7 @@ review = "secret-prompt-template-body"
 
     let mut payloads =
         vec![settings::render_file(&path, settings::SettingsFilter::default()).unwrap()];
-    for category in crate::config::agent_schema().schema.categories {
+    for category in crate::config::agent_schema().categories {
         payloads.push(
             settings::render_file(
                 &path,

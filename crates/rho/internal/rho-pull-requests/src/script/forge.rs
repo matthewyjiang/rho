@@ -215,24 +215,28 @@ impl ScriptForge {
     /// adapter then passes that commit to its forge, which refuses a push
     /// that came since. For a pull request that changes several
     /// repositories, its heads there must still be the ones the person saw,
-    /// as `seen` says ([`crate::model::ChangeKey::seen`]),
+    /// as the action's `seen` says ([`crate::model::ChangeKey::seen`]),
     /// and the adapter gets each repository's.
     pub(crate) async fn act(
         &self,
         pr: &PrId,
         action: ForgePullRequestAction,
-        seen: Option<String>,
     ) -> Result<(), CallFailed> {
         let refused = |why: String| Err(CallFailed::new(FailedAs::Failed, why));
         let ready = self.source.ready().await?;
         let offers = self.offers(&ready).await?;
-        let (kind, action) = match action {
+        let (kind, action, seen) = match action {
             ForgePullRequestAction::Comment { body } => {
-                (PullRequestActionKind::Comment, Action::comment(body))
+                (PullRequestActionKind::Comment, Action::comment(body), None)
             }
-            ForgePullRequestAction::Ready => (PullRequestActionKind::Ready, Action::Ready),
-            ForgePullRequestAction::Draft => (PullRequestActionKind::Draft, Action::Draft),
-            ForgePullRequestAction::Merge { method, head_oid } => {
+            ForgePullRequestAction::Ready => (PullRequestActionKind::Ready, Action::Ready, None),
+            ForgePullRequestAction::Draft => (PullRequestActionKind::Draft, Action::Draft, None),
+            ForgePullRequestAction::Merge {
+                method,
+                head_oid,
+                seen,
+                ..
+            } => {
                 let method = match method {
                     PullRequestMergeMethod::Merge => MergeMethod::Merge,
                     PullRequestMergeMethod::Squash => MergeMethod::Squash,
@@ -244,9 +248,12 @@ impl ScriptForge {
                 (
                     PullRequestActionKind::Merge,
                     Action::merge(method, head_oid),
+                    seen,
                 )
             }
-            ForgePullRequestAction::Custom { id, head_oid } => {
+            ForgePullRequestAction::Custom {
+                id, head_oid, seen, ..
+            } => {
                 let Some(offered) = offers.custom(&id) else {
                     return refused(format!(
                         "The forge adapter for {} doesn't offer that action.",
@@ -269,6 +276,7 @@ impl ScriptForge {
                 (
                     PullRequestActionKind::Custom,
                     Action::custom(offered.id.clone(), head_oid),
+                    seen,
                 )
             }
             _ => return refused("rho doesn't know that action.".to_owned()),

@@ -13,9 +13,8 @@ use std::collections::BTreeMap;
 
 use rho_protocol::{
     Applies, ClientName, ConfigChangedParams, ConfigError, ConfigGetResponse, ConfigNamespace,
-    ConfigRevision, ConfigSchema, ConfigSchemaAnswer, ModelChoice, ModelList, ModelRuntime,
-    ModelSelection, SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec,
-    SettingValue, ValueSource,
+    ConfigRevision, ConfigSchema, ModelChoice, ModelList, ModelRuntime, ModelSelection,
+    SettingChange, SettingEntry, SettingKey, SettingKind, SettingSpec, SettingValue, ValueSource,
 };
 
 use rho_daemon_link::machines_sync::View;
@@ -109,10 +108,6 @@ pub(super) struct Applied {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DaemonSettings {
     schema: ConfigSchema,
-    /// The agent settings that also take [`SettingValue::UNLIMITED`].
-    unlimited: Vec<SettingKey>,
-    /// The agent settings rho chooses a value for while they are unset.
-    automatic: Vec<SettingKey>,
     tui_specs: Vec<SettingSpec>,
     agent: NamespaceValues,
     tui: NamespaceValues,
@@ -135,19 +130,13 @@ pub(crate) enum ListedModels {
 
 impl DaemonSettings {
     pub(crate) fn new(
-        answer: ConfigSchemaAnswer,
+        mut schema: ConfigSchema,
         tui_specs: Vec<SettingSpec>,
         agent: NamespaceValues,
         tui: NamespaceValues,
         models: ListedModels,
         sync: SyncReading,
     ) -> Self {
-        let ConfigSchemaAnswer {
-            mut schema,
-            unlimited,
-            automatic,
-            ..
-        } = answer;
         // `/config` leaves out what `rho/config/set` refuses, such as the
         // credential store, which `rho credential-store set` and the login
         // question change through `rho/auth/choose_store`; but for the trust
@@ -158,8 +147,6 @@ impl DaemonSettings {
         });
         Self {
             schema,
-            unlimited,
-            automatic,
             tui_specs,
             agent,
             tui,
@@ -267,31 +254,21 @@ impl DaemonSettings {
         self.specs(namespace).iter().find(|spec| &spec.key == key)
     }
 
-    /// Whether `key` is a number that also takes [`SettingValue::UNLIMITED`].
-    pub(super) fn takes_unlimited(&self, namespace: SettingsNamespace, key: &SettingKey) -> bool {
-        match namespace {
-            SettingsNamespace::Agent => self.unlimited.contains(key),
-            SettingsNamespace::Tui => false,
-        }
-    }
-
     /// Whether rho chooses `key`'s value while it is unset.
     pub(super) fn is_automatic(&self, namespace: SettingsNamespace, key: &SettingKey) -> bool {
-        match namespace {
-            SettingsNamespace::Agent => self.automatic.contains(key),
-            SettingsNamespace::Tui => false,
-        }
+        self.spec(namespace, key).is_some_and(|spec| spec.automatic)
     }
 
     /// The value the automatic setting `key` has on this machine once it is
     /// reset; `None` when that is not one value.
     pub(super) fn automatic_value(&self, key: &SettingKey) -> Option<SettingValue> {
-        let set: Vec<_> = (self.automatic.iter())
-            .filter_map(|key| {
-                let entry = self.agent.values.get(key)?;
+        let set: Vec<_> = (self.schema.settings.iter())
+            .filter(|spec| spec.automatic)
+            .filter_map(|spec| {
+                let entry = self.agent.values.get(&spec.key)?;
                 (entry.source == ValueSource::Global).then_some(())?;
                 Some(SettingChange::Set {
-                    key: key.clone(),
+                    key: spec.key.clone(),
                     value: entry.value.clone()?,
                 })
             })
@@ -561,7 +538,7 @@ impl DaemonSettings {
 
     /// `value` as a row's badge says it.
     pub(super) fn display_value(&self, spec: &SettingSpec, value: Option<&SettingValue>) -> String {
-        rho_sessions::config::setting_value_text(spec, value, &self.automatic, self.models())
+        rho_sessions::config::setting_value_text(spec, value, self.models())
     }
 }
 

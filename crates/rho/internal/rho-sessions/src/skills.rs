@@ -677,7 +677,7 @@ description: "a \"quoted\" description"
             "expected at least one docs URL in embedded built-in skills"
         );
 
-        for table in crate::config::agent_schema().schema.file_only {
+        for table in crate::config::agent_schema().file_only {
             let route = table
                 .docs
                 .strip_prefix(DOCS_PREFIX)

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotAddParams, BotFace, BotPicture, BotSetParams, SecretValue};
+use rho_protocol::{BotAddParams, BotFace, BotId, BotPicture, BotSetParams, SecretValue};
 use serde_json::json;
 use tokio::{sync::oneshot, time::timeout};
 
@@ -16,7 +16,7 @@ const FIRST: &[u8] = include_bytes!("faces/cloud.png");
 const NEXT: &[u8] = include_bytes!("faces/sprout.png");
 
 fn update(bytes: &[u8]) -> BotSetParams {
-    let mut params = BotSetParams::default();
+    let mut params = BotSetParams::new(BotId::new("any"), None, None);
     params.look = Some(
         serde_json::from_value(json!({
             "shape":"cat", "material":"metal", "body":"#123456", "eyes":"#ffffff", "depth":6
@@ -48,7 +48,7 @@ fn kept(fake: &Fake) -> Vec<Vec<u8>> {
 
 async fn signed_in(fake: &Fake) -> Bots {
     fake.world().profile["avatar"] = json!("chosen on Discord");
-    let bots = fake.bots();
+    let bots = fake.bot();
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     bots
 }
@@ -123,7 +123,7 @@ async fn rate_limit_survives_rename_and_restart() {
     let bots = signed_in(&fake).await;
     let start = Instant::now();
     refused(&fake, &bots, 429).await;
-    bots.set(&BotSetParams::new(Some("Pip".into()), None))
+    bots.set(&BotSetParams::new(bots.bot_id(), Some("Pip".into()), None))
         .unwrap();
     drop(bots);
     let orphan = fake
@@ -211,9 +211,8 @@ async fn sign_in_fills_only_an_empty_profile_with_the_current_look() {
     for avatar in [json!(null), json!("existing")] {
         let fake = Fake::start().await;
         fake.world().profile["avatar"] = avatar.clone();
-        let mut add = BotAddParams::new("Kit", BotFace::Cat);
         let params = update(FIRST);
-        add.look = params.look;
+        let mut add = BotAddParams::new("Kit", params.look.unwrap());
         add.picture = params.picture;
         fake.bots().add(&add).unwrap();
         let bots = fake.bots();
@@ -224,10 +223,11 @@ async fn sign_in_fills_only_an_empty_profile_with_the_current_look() {
             uploaded(&fake, &[]);
         }
     }
-    for replace in [BotSetParams::new(None, Some(BotFace::Cat)), {
-        let mut legacy = BotSetParams::default();
-        legacy.look = update(NEXT).look;
-        legacy
+    let any = || BotId::new("any");
+    for replace in [BotSetParams::new(any(), None, Some(BotFace::Cat)), {
+        let mut look = BotSetParams::new(any(), None, None);
+        look.look = update(NEXT).look;
+        look
     }] {
         let fake = Fake::start().await;
         let bots = signed_in(&fake).await;

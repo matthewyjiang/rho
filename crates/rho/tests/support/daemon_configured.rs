@@ -125,7 +125,7 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
                         .into_iter()
                         .map(|hook| (hook.id, hook.status))
                         .collect::<Vec<_>>();
-                    (file.path, file.scope, file.status, file.trust, hooks)
+                    (file.path, file.scope, file.status, hooks)
                 })
                 .collect::<Vec<_>>(),
         );
@@ -135,16 +135,14 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
     let user = (
         user_hooks.clone(),
         HooksFileScope::User,
-        HooksFileStatus::Loaded,
-        None,
+        HooksFileStatus::Valid,
         vec![("user:log".to_owned(), HookStatus::Active)],
     );
-    let project = |status, trust, hook_status| {
+    let project = |trust, hook_status| {
         (
             plain_canonical(&project_hooks),
-            HooksFileScope::Project,
-            status,
-            Some(trust),
+            HooksFileScope::Project { trust },
+            HooksFileStatus::Valid,
             vec![("project:fmt".to_owned(), hook_status)],
         )
     };
@@ -153,19 +151,11 @@ async fn a_client_lists_the_configured_mcp_servers_and_hooks_without_a_session()
         vec![
             vec![
                 user.clone(),
-                project(
-                    HooksFileStatus::Untrusted { error: None },
-                    HooksProjectTrust::Untrusted,
-                    HookStatus::Untrusted
-                ),
+                project(HooksProjectTrust::Untrusted, HookStatus::Untrusted),
             ],
             vec![
                 user,
-                project(
-                    HooksFileStatus::Loaded,
-                    HooksProjectTrust::Trusted,
-                    HookStatus::Active
-                )
+                project(HooksProjectTrust::Trusted, HookStatus::Active)
             ],
         ]
     );

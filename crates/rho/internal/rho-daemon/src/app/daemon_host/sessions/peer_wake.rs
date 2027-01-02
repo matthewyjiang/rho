@@ -703,7 +703,6 @@ pub(super) fn asked_questions(
                 // Only a person answers these, and their client shows them.
                 wire::Ask::Approval(_)
                 | wire::Ask::PlanApproval(_)
-                | wire::Ask::Secret(_)
                 | wire::Ask::SessionSecret(_) => None,
                 // `Unknown`, or an ask a newer protocol adds (`Ask` is
                 // non-exhaustive).

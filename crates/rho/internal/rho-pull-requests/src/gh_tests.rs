@@ -143,7 +143,7 @@ fn mise_shims_are_where_mise_puts_them() {
 // mise's shims, which come after the login shell; a file that can't run is
 // skipped. The login shell is SHELL, else the account's, as the daemon's
 // reader asks it: an auto-started daemon's environment never names SHELL.
-// Each says how it was found, which `rho/forge/status` answers. An empty
+// Each says how it was found, which `rho/forge/list` answers. An empty
 // folder stands for a bare PATH: GitHub's Linux runners have gh in /usr/bin.
 // Owner: OS or process
 #[cfg(unix)]

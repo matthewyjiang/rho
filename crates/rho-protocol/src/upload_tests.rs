@@ -56,6 +56,10 @@ impl crate::SettingsService for Receiver {}
 impl Service for Receiver {
     hosts_no_sessions!();
     nobody_uses_it!();
+    fn identity(&self) -> crate::DaemonIdentity {
+        crate::DaemonIdentity::of_tests()
+    }
+
     async fn status(&self) -> DaemonStatus {
         test_status()
     }

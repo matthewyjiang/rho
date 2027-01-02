@@ -145,7 +145,6 @@ fn each_setting_stands_as_its_records_and_values_say() {
         allows,
     };
     let default = rho_sessions::config::agent_schema()
-        .schema
         .settings
         .into_iter()
         .find(|spec| spec.key.as_str() == TIMEOUT)
@@ -658,13 +657,10 @@ fn a_looser_mode_for_other_machines_says_what_it_allows() {
 // Owner: the view every client shows.
 #[test]
 fn the_same_value_is_a_question_when_it_allows_something() {
-    let default = (rho_sessions::config::agent_schema()
-        .schema
-        .settings
-        .into_iter())
-    .find(|spec| spec.key.as_str() == TIMEOUT)
-    .and_then(|spec| spec.default)
-    .expect("the timeout has a default");
+    let default = (rho_sessions::config::agent_schema().settings.into_iter())
+        .find(|spec| spec.key.as_str() == TIMEOUT)
+        .and_then(|spec| spec.default)
+        .expect("the timeout has a default");
     let named = vec![SettingChange::Set {
         key: SettingKey::new(TIMEOUT),
         value: default,

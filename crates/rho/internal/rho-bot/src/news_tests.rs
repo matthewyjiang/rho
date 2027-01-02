@@ -14,7 +14,10 @@ async fn news_waits_for_its_own_bots_chat_over_a_restart() {
     let bots = fake.in_channel().await;
     let registry = crate::BotRegistry::new(bots.clone());
     let other = registry
-        .create(&rho_protocol::BotAddParams::new("Robin", Default::default()).additional())
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            rho_protocol::BotFace::default(),
+        ))
         .unwrap();
     fake.another_in_channel(&other).await;
     let (chat, talk) = (SessionId::new(), SessionId::new());

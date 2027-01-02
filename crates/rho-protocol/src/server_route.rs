@@ -331,10 +331,9 @@ impl Connection {
             .map(|build| BuildSkew {
                 restart: service.skewed(&client, &build),
             });
-        let mut answer = HelloResponse::new(info.clone());
+        let mut answer = HelloResponse::new(info.clone(), service.identity());
         answer.skew = skew;
         answer.features = service.features();
-        answer.identity = service.identity();
         // Only to a connection that may make `rho/host/info` itself.
         let reads_host = host_info && declared.permit(HOST_INFO).is_ok();
         let compression = server_compression::choose(&offer, Switch::from_env(), &SLOTS);

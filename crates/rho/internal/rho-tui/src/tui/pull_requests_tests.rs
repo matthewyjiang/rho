@@ -165,13 +165,17 @@ fn marks_the_branch_then_the_newest_link() {
             Mark::Keep,
         ),
         (
-            looking(PullRequestTrouble::NotInstalled),
+            looking(PullRequestTrouble::NotInstalled {
+                host: "git.example.com".into(),
+            }),
             links(),
             Some("fix"),
             shows(15),
         ),
         (
-            looking(PullRequestTrouble::NotInstalled),
+            looking(PullRequestTrouble::NotInstalled {
+                host: "git.example.com".into(),
+            }),
             Vec::new(),
             Some("fix"),
             Mark::Keep,
@@ -321,7 +325,9 @@ fn asks_again_at_the_pace_of_the_ask() {
     pull_requests.set.branch = looked_up(BranchLookup::Looking);
     assert_eq!(after(&mut pull_requests, &listed), LOOKING_EVERY);
     // Paused or failing reads are not asked for faster.
-    pull_requests.set.branch = looking(PullRequestTrouble::NotInstalled);
+    pull_requests.set.branch = looking(PullRequestTrouble::NotInstalled {
+        host: "git.example.com".into(),
+    });
     assert_eq!(after(&mut pull_requests, &listed), LIST_EVERY);
 }
 

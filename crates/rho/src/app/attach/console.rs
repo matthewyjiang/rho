@@ -487,11 +487,6 @@ fn asked(ask: &Ask) -> String {
         }
         Ask::PlanApproval(_) => "its plan to be approved".to_owned(),
         Ask::Question(question) => format!("answers to \"{}\"", one_line(&question.title)),
-        Ask::Secret(secret) => format!(
-            "the secret {} for MCP server {}",
-            one_line(&secret.name),
-            one_line(&secret.server)
-        ),
         Ask::SessionSecret(secret) => format!(
             "the secret {} for the session's commands",
             one_line(&secret.name)

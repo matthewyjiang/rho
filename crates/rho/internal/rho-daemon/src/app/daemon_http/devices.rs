@@ -78,13 +78,12 @@ pub(super) fn devices(
                 .find(|push| push.device == token.name)
                 .map(|push| push.environment);
             let origin = origins.iter().find(|origin| origin.device == token.name);
-            let device = Device::new(&token.name)
+            let device = Device::new(&token.name, DeviceKind::App)
                 .with_client_id(origin.map(|origin| origin.client_id.clone()))
                 .with_vouched_by(origin.and_then(|origin| origin.vouched_by.clone()))
                 .with_also_on(origin.map_or_else(Vec::new, |origin| {
                     origin.also_on(|machine| linked.contains(machine))
                 }))
-                .with_kind(DeviceKind::App)
                 .with_platform(token.platform.clone())
                 .with_paired_at(token.paired_at)
                 .with_last_seen(token.last_seen)
@@ -97,9 +96,7 @@ pub(super) fn devices(
         })
         .collect();
     devices.extend(links.listed().into_iter().map(|link| {
-        let machine = Device::new(link.name)
-            .with_kind(DeviceKind::Peer)
-            .with_paired_at(Some(link.linked_at));
+        let machine = Device::new(link.name, DeviceKind::Peer).with_paired_at(Some(link.linked_at));
         if connected.machines.contains(&link.identity.id) {
             machine.connected_now()
         } else {

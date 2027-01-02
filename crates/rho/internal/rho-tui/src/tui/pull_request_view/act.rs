@@ -30,9 +30,6 @@ pub(in crate::tui) enum Act {
         /// How to show it again after.
         target: PullRequestTarget,
         action: ForgePullRequestAction,
-        /// What the person saw of its heads, for a merge
-        /// ([`ForgeActParams::seen`]).
-        seen: Option<String>,
     },
 }
 
@@ -120,17 +117,8 @@ impl Act {
                     Err(error) => (Err(could_not(error.to_string())), None, None),
                 }
             }
-            (
-                Self::Forge {
-                    id,
-                    target,
-                    action,
-                    seen,
-                },
-                subject,
-            ) => {
-                let params =
-                    ForgeActParams::new(id.clone(), action.clone()).with_seen(seen.clone());
+            (Self::Forge { id, target, action }, subject) => {
+                let params = ForgeActParams::new(id.clone(), action.clone());
                 let acted = ask::<ForgeAct>(&daemon, &params).await;
                 // Also when the forge refused: a push since may be why.
                 let answer = subject

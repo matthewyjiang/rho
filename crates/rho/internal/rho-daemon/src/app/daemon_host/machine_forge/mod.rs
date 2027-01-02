@@ -1,7 +1,7 @@
 //! The `rho/forge/*` host calls on the daemon's machine (`docs/protocol.md`,
 //! "Source control forges"): listing its forges, acting on a pull request,
 //! reading one, what it changes and its artifacts, and fetching a forge's
-//! pictures, and the earlier check of `gh` alone.
+//! pictures.
 //! Which forge serves a host is the pull request service's to say
 //! (`ForgeRegistry`). Each call runs `gh` with the login environment, never
 //! letting it prompt, or the host's adapter (`pull_requests::adapter`), within [`FORGE_DEADLINE_SECS`] in all, and is logged
@@ -20,12 +20,12 @@ use rho_protocol::{
     methods::{
         ForgeActParams, ForgeActResponse, ForgeArtifactsParams, ForgeArtifactsResponse, ForgeDiff,
         ForgeDiffParams, ForgeFetchParams, ForgeFetchResponse, ForgeListParams, ForgeListResponse,
-        ForgeShowParams, ForgeStatusParams, GhStatus, PullRequestDetail, FORGE_DEADLINE_SECS,
+        ForgeShowParams, PullRequestDetail, FORGE_DEADLINE_SECS,
     },
     Caller, ForgeService, RpcError,
 };
 
-use super::machine::{absolute, failed, host_path, log_call, spawn_stream, Machine};
+use super::machine::{absolute, failed, log_call, spawn_stream, Machine};
 use rho_host_process::supervised_command::supervised_output;
 use rho_host_process::user_login::Origin;
 use rho_pull_requests::{
@@ -39,7 +39,6 @@ mod diff;
 mod fetch;
 mod list;
 mod show;
-mod status;
 
 pub(super) use fetch::Web;
 
@@ -86,15 +85,6 @@ impl ForgeService for Machine {
         params: ForgeShowParams,
     ) -> Result<PullRequestDetail, RpcError> {
         show::show(self, caller, params).await
-    }
-
-    /// Answered in `status.rs`.
-    async fn status(
-        &self,
-        caller: Caller,
-        params: ForgeStatusParams,
-    ) -> Result<GhStatus, RpcError> {
-        status::status(self, caller, params).await
     }
 
     /// Answered in `fetch.rs`.

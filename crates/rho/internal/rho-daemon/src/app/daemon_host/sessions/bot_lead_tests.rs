@@ -71,10 +71,10 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
     let other = sessions
         .bots()
-        .create(
-            &rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::default())
-                .additional(),
-        )
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            rho_protocol::BotFace::default(),
+        ))
         .unwrap();
     fake.another_in_channel(&other).await;
     let second = BotId::new(other.id().to_string());

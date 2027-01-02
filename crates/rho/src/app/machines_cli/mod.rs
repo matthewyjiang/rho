@@ -190,7 +190,7 @@ async fn listing(client: &Client) -> anyhow::Result<Listing> {
         devices: devices.map(|devices| {
             devices
                 .into_iter()
-                .filter(|device| device.kind != Some(DeviceKind::Peer))
+                .filter(|device| device.kind != DeviceKind::Peer)
                 .collect()
         }),
     })
@@ -394,7 +394,7 @@ fn newly_paired<'a>(
                 device.name == name && device.paired_at > earlier.paired_at
             }
             (Some(name), None) => device.name == name,
-            (None, earlier) => earlier.is_none() && device.kind != Some(DeviceKind::Peer),
+            (None, earlier) => earlier.is_none() && device.kind != DeviceKind::Peer,
         }
     })
 }
@@ -411,7 +411,7 @@ async fn unpair(client: &Client, device: &str) -> anyhow::Result<()> {
         .map_err(|error| could_not(&what, error))?;
     if paired
         .iter()
-        .any(|paired| paired.name == device && paired.kind == Some(DeviceKind::Peer))
+        .any(|paired| paired.name == device && paired.kind == DeviceKind::Peer)
     {
         return Err(could_not_say(
             &what,

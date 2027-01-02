@@ -663,7 +663,7 @@ impl Sessions {
         };
         let removable = self.unless_stopping(self.removable(worktree, job, &checked));
         let Removable {
-            base,
+            merged,
             folder,
             survey,
         } = match removable.await.unwrap_or_else(|| Err(failed(STOPPING))) {
@@ -687,7 +687,7 @@ impl Sessions {
             return kept;
         }
         match act {
-            Act::Report => return WorktreeVerdict::Merged { base },
+            Act::Report => return merged,
             Act::Remove => {}
         }
         // The check can take seconds.
@@ -701,14 +701,14 @@ impl Sessions {
         tracing::info!(target: "rho_coding_agent::app::daemon_host::sessions::worktree",
             branch = %worktree.branch,
             path = %path.display(),
-            %base,
+            merged_into = ?merged,
             commits = ?commits_of(folder),
             "removed a merged worktree"
         );
         // Removed even when some of its files are left, which is logged: every
         // other verdict says that the worktree is kept.
         let _ = self.delete_or_sweep_later(deleted).await;
-        WorktreeVerdict::Merged { base }
+        merged
     }
 
     /// What `check` finds, `None` once the daemon stops. The stop waits for a
@@ -749,13 +749,14 @@ impl Sessions {
             Folder::Worktrees(worktrees) => verdicts(worktrees, &survey.loss).await.0,
             Folder::Leftover => failed("it is no longer a git worktree"),
         };
-        match verdict {
-            WorktreeVerdict::Merged { base } => Ok(Removable {
-                base,
+        if verdict.removes() {
+            Ok(Removable {
+                merged: verdict,
                 folder,
                 survey,
-            }),
-            kept => Err(kept),
+            })
+        } else {
+            Err(verdict)
         }
     }
 
@@ -813,8 +814,8 @@ impl Sessions {
 
 /// A worktree cleanup may remove.
 pub(super) struct Removable<'a> {
-    /// What has its changes.
-    pub(super) base: String,
+    /// Its verdict, which names what has its changes.
+    pub(super) merged: WorktreeVerdict,
     folder: &'a Folder,
     /// What the check found in it.
     survey: &'a Survey,

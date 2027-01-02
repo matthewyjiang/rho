@@ -106,7 +106,7 @@ impl SettingsService for DaemonHost {
         self.monitor.enable(owner, params).await
     }
 
-    async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {
+    async fn config_schema(&self) -> Result<ConfigSchema, RpcError> {
         Ok(self.sessions.settings().schema())
     }
 

@@ -270,7 +270,9 @@ fn a_view_says_what_was_found_and_why_not() {
                 on_branch(
                     Some("feature"),
                     wire::BranchLookup::Looking,
-                    Some(wire::PullRequestTrouble::NotInstalled),
+                    Some(wire::PullRequestTrouble::NotInstalled {
+                        host: "github.com".into(),
+                    }),
                 ),
                 Vec::new(),
             ),

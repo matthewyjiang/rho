@@ -559,7 +559,7 @@ impl ServiceCall {
         match self {
             Self::Status => answer::<Status, _>(|| async move {
                 let mut answer = service.status().await;
-                answer.identity = answer.identity.or_else(|| service.identity());
+                answer.identity = Some(service.identity());
                 Ok(answer)
             }),
             Self::Stop => answer::<Stop, _>(|| async move {
@@ -826,9 +826,7 @@ impl ServiceCall {
             Self::ChooseStore(params) => {
                 answer::<AuthChooseStore, _>(|| service.choose_store(params))
             }
-            Self::ConfigSchema => {
-                answer::<ConfigSchemaAnswered, _>(|| service.answer_config_schema())
-            }
+            Self::ConfigSchema => answer::<ConfigSchemaMethod, _>(|| service.config_schema()),
             Self::RegisterConfig(params) => {
                 answer::<ConfigRegister, _>(|| service.register_config(params))
             }

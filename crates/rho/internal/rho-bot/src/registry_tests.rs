@@ -1,6 +1,5 @@
 use std::fs;
 
-use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotFace, SecretValue};
 use rho_providers::credentials::CredentialStore as _;
@@ -22,7 +21,7 @@ async fn pending_legacy_removal_is_adopted_once() {
     )
     .unwrap();
     let first = BotRegistry::new(fake.bots());
-    let id = first.single().unwrap().id();
+    let id = first.legacy().id();
     drop(first);
     let registry = BotRegistry::new(fake.bots());
     let old = registry.get(id).unwrap();
@@ -43,42 +42,11 @@ async fn pending_legacy_removal_is_adopted_once() {
         Some(Refused::UnknownBot)
     );
     let new = registry
-        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat))
         .unwrap();
     assert!(new.id() != id);
     assert!(registry.get(id).is_err());
     assert!(registry.by_root(BotRoot::Legacy).is_err());
-}
-
-// Covers: a sign-in racing the first add and attaching to someone else's bot,
-// or an older client following the last survivor.
-// Owner: registry admission
-#[tokio::test]
-async fn discord_creation_requires_an_empty_machine() {
-    let fake = Fake::start().await;
-    let registry = BotRegistry::new(fake.bots());
-    let bad = registry.create_discord(&SecretValue::new("bad")).await;
-    assert_eq!(bad.err(), Some(Refused::BadToken));
-    assert!(!fake.has_token() && !fake.file().exists());
-    let token = SecretValue::new(TOKEN);
-    let signing = registry.legacy().removing().await;
-    let mut creating = Box::pin(registry.create_discord(&token));
-    assert!(creating.as_mut().now_or_never().is_none());
-    let add =
-        || registry.create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional());
-    assert_eq!(add().err(), Some(Refused::Creating));
-    drop(signing);
-    let bot = creating.await.unwrap();
-    let other = add().unwrap();
-    fake.remove(&other, Part::Whole).await;
-    assert!(registry.create_discord(&token).await.is_err());
-    assert_eq!(registry.single().err(), Some(Refused::ChooseBot));
-    fake.remove(&bot, Part::Whole).await;
-    fake.world().profile["avatar"] = serde_json::Value::Null;
-    let next = registry.create_discord(&token).await.unwrap();
-    assert_eq!(fake.world().profile_changes.len(), 2);
-    assert_ne!(bot.id(), next.id());
-    assert_ne!(other.id(), next.id());
 }
 
 // Covers: duplicate Discord consumers, one bot deleting another's secret,
@@ -90,7 +58,7 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
+            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat))
             .unwrap()
     };
     let (first, second) = (add(), add());
@@ -123,12 +91,16 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     let pending = registry.get(second.id()).unwrap();
     let mut changes = registry.subscribe();
     let third = registry
-        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat))
         .unwrap();
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
     third
-        .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
+        .set(&rho_protocol::BotSetParams::new(
+            third.bot_id(),
+            Some("Finch".into()),
+            None,
+        ))
         .unwrap();
     assert!(changes.has_changed().unwrap());
     fake.world().app = app(if winner.id() == second.id() {
@@ -156,8 +128,8 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
     third.add_discord(&token).await.unwrap();
 }
 
-// Covers: a copied or unreadable record silently demoting a multi-bot machine
-// to a singleton, or a path alias selecting another bot.
+// Covers: a copied or unreadable record hiding a bot without a word, or a path
+// alias selecting another bot.
 // Owner: registry discovery
 #[tokio::test]
 async fn a_named_record_must_match_its_exact_address() {
@@ -165,7 +137,7 @@ async fn a_named_record_must_match_its_exact_address() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat).additional())
+            .create(&rho_protocol::BotAddParams::new("Pip", BotFace::Cat))
             .unwrap()
     };
     let (legacy, named) = (add(), add());
@@ -178,7 +150,7 @@ async fn a_named_record_must_match_its_exact_address() {
     fs::copy(fake.file(), &named.0.identity.file).unwrap();
     let broken = BotRegistry::new(fake.bots());
     assert!(broken.all().is_empty());
-    assert!(matches!(broken.single(), Err(Refused::Unreadable(_))));
+    assert!(matches!(broken.readable(), Err(Refused::Unreadable(_))));
 }
 
 // Covers: cleanup after restart deleting another bot's active conversation.
@@ -189,7 +161,7 @@ async fn conflicting_cleanup_keeps_the_whole_registry_offline() {
     let registry = BotRegistry::new(fake.bots());
     let add = || {
         registry
-            .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
+            .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat))
             .unwrap()
     };
     let (first, other) = (add(), add());
@@ -217,7 +189,7 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
     let first = fake.in_channel().await;
     let registry = BotRegistry::new(first.clone());
     let second = registry
-        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat))
         .unwrap();
     fake.another_in_channel(&second).await;
     for bot in [&first, &second] {
@@ -279,9 +251,9 @@ async fn legacy_record_keeps_its_conversations_and_access_in_place() {
     fs::write(fake.file(), serde_json::to_vec(&before).unwrap()).unwrap();
     drop(old);
     let registry = BotRegistry::new(fake.bots());
-    let id = registry.single().unwrap().id();
+    let id = registry.legacy().id();
     let other = registry
-        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new("Robin", BotFace::Cat))
         .unwrap();
     assert!(!other.chat_folder().join(FILE).exists());
     assert!(other.open_approvals().is_empty());

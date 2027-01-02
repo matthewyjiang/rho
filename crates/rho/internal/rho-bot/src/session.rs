@@ -716,8 +716,6 @@ fn why_not(why: Refused) -> String {
                 .to_owned()
         }
         Refused::NoBot
-        | Refused::ChooseBot
-        | Refused::Creating
         | Refused::UnknownBot
         | Refused::ApplicationInUse
         | Refused::NoName

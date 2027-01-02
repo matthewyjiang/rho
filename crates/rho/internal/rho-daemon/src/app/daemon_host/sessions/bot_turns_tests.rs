@@ -302,9 +302,10 @@ async fn a_channel_hears_how_its_work_ended_and_no_more() {
         let (sessions, bots) = (&answers.sessions, &answers.bots);
         let other = sessions
             .bots()
-            .create(
-                &rho_protocol::BotAddParams::new("Robin", wire::BotFace::default()).additional(),
-            )
+            .create(&rho_protocol::BotAddParams::new(
+                "Robin",
+                wire::BotFace::default(),
+            ))
             .unwrap();
         answers.fake.another_in_channel(&other).await;
         let root = TempDir::new().unwrap();
@@ -773,7 +774,10 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     let second = answers
         .sessions
         .bots()
-        .create(&rho_protocol::BotAddParams::new("Robin", wire::BotFace::default()).additional())
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            wire::BotFace::default(),
+        ))
         .unwrap();
     let named = Opener::Bot(second.root(), CHANNEL.into());
     assert!(!may(&folder, named));

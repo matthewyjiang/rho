@@ -971,20 +971,6 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/SecretAsk",
-          "description": "A secret an MCP server reads, for the user to type. Answer\n[`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon\nstores the value in its credential store, as `rho/mcp/secret/set`\ndoes; it never reaches the agent, the transcript, or other clients.\nShow the input masked. Only a person answers it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.\n\nA daemon whose `request_secret` tool replaced `mcp_request_secret`\nno longer sends it; it stays so a client can still parse a daemon\nfrom before.",
-          "properties": {
-            "kind": {
-              "const": "secret",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
           "$ref": "#/$defs/SessionSecretAsk",
           "description": "A secret the session's commands get as an environment variable, for\nthe user to type. Answer [`InputAnswer::Secret`] or\n[`InputAnswer::Decline`]. The daemon never gives the value to the\nagent, the transcript, or other clients, and masks it in tool\noutput, but the commands the session runs can use it or send it\nanywhere: show that scope with the ask. Show the input masked. Only\na person answers it.",
           "properties": {
@@ -1166,13 +1152,6 @@
         },
         "outcome": {
           "$ref": "#/$defs/LoginOutcome"
-        },
-        "refreshed": {
-          "description": "For a login that `succeeded`, the provider's model lists the daemon\nfetched with the new credential before it said so, and how each\nfetch went; empty for a provider that lists no models, and for any\nother outcome.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move `refreshed` into `LoginOutcome::Succeeded`, the only outcome that has it.\n\n`Succeeded` is a unit variant, so a field there would break every\nmatch on it; send it with [`crate::LoginRelay::succeed`].",
-          "items": {
-            "$ref": "#/$defs/ModelListRefresh"
-          },
-          "type": "array"
         }
       },
       "required": [
@@ -1648,26 +1627,32 @@
     },
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
-      "properties": {
-        "additional": {
-          "description": "Permit creation even when the machine already has a bot.",
-          "type": "boolean"
-        },
-        "face": {
-          "$ref": "#/$defs/BotFace",
-          "description": "Required even with a look, for older daemons. Send [`BotLook::face`].\n\nNEXT_MAJOR(rho-protocol): accept either a face or a look when adding a bot."
-        },
-        "look": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotLook"
-            },
-            {
-              "type": "null"
+      "oneOf": [
+        {
+          "properties": {
+            "face": {
+              "$ref": "#/$defs/BotFace"
             }
+          },
+          "required": [
+            "face"
           ],
-          "description": "Requires [`super::DaemonFeature::BotLook`]. When present, the daemon\nderives the face from [`BotLook::face`] instead of using `face`."
+          "type": "object"
         },
+        {
+          "description": "Requires [`super::DaemonFeature::BotLook`].",
+          "properties": {
+            "look": {
+              "$ref": "#/$defs/BotLook"
+            }
+          },
+          "required": [
+            "look"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
         "name": {
           "type": "string"
         },
@@ -1680,12 +1665,11 @@
               "type": "null"
             }
           ],
-          "description": "PNG of `look` for an empty Discord profile at sign-in. Requires\n`look` and [`super::DaemonFeature::BotDiscordPicture`]."
+          "description": "PNG of a [`BotDrawing::Look`] for an empty Discord profile at sign-in.\nRequires [`super::DaemonFeature::BotDiscordPicture`]."
         }
       },
       "required": [
-        "name",
-        "face"
+        "name"
       ],
       "type": "object"
     },
@@ -1898,15 +1882,7 @@
           "type": "boolean"
         },
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         },
         "channel": {
           "description": "The channel's id.",
@@ -1929,6 +1905,7 @@
         }
       },
       "required": [
+        "bot_id",
         "channel",
         "path",
         "allowed"
@@ -2049,15 +2026,7 @@
           "type": "string"
         },
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         },
         "channel": {
           "description": "The channel's id.",
@@ -2069,6 +2038,7 @@
         }
       },
       "required": [
+        "bot_id",
         "channel",
         "account",
         "level"
@@ -2107,15 +2077,7 @@
       "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         },
         "channel": {
           "description": "The channel's id.",
@@ -2123,6 +2085,7 @@
         }
       },
       "required": [
+        "bot_id",
         "channel"
       ],
       "type": "object"
@@ -2206,17 +2169,12 @@
       "description": "Params of [`BOT_CHANNELS`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         }
       },
+      "required": [
+        "bot_id"
+      ],
       "type": "object"
     },
     "BotChannelsResponse": {
@@ -2365,19 +2323,7 @@
       "description": "Params of [`BOT_DISCORD_ADD`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
-        },
-        "create_only": {
-          "description": "Create only on an empty machine. Mutually exclusive with `bot_id`.",
-          "type": "boolean"
+          "$ref": "#/$defs/BotId"
         },
         "token": {
           "$ref": "#/$defs/SecretValue",
@@ -2385,6 +2331,7 @@
         }
       },
       "required": [
+        "bot_id",
         "token"
       ],
       "type": "object"
@@ -2393,21 +2340,16 @@
       "description": "Params of [`BOT_DISCORD_REMOVE`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         }
       },
+      "required": [
+        "bot_id"
+      ],
       "type": "object"
     },
     "BotEntry": {
-      "description": "A bot or the unfinished deletion of one.",
+      "description": "A bot or the unfinished deletion of one: also the result of [`BOT_ADD`] and\n[`BOT_DISCORD_ADD`].",
       "properties": {
         "bot": {
           "anyOf": [
@@ -2423,6 +2365,7 @@
           "$ref": "#/$defs/BotId"
         },
         "removal_waits": {
+          "description": "Why what was deleted of it is not all gone yet.",
           "type": [
             "string",
             "null"
@@ -2846,17 +2789,12 @@
       "description": "Params of [`BOT_OPEN`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         }
       },
+      "required": [
+        "bot_id"
+      ],
       "type": "object"
     },
     "BotOpenResponse": {
@@ -2995,21 +2933,14 @@
       "description": "Params of [`BOT_REMOVAL`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         },
         "part": {
           "$ref": "#/$defs/BotPart"
         }
       },
       "required": [
+        "bot_id",
         "part"
       ],
       "type": "object"
@@ -3018,17 +2949,12 @@
       "description": "Params of [`BOT_REMOVE`].",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         }
       },
+      "required": [
+        "bot_id"
+      ],
       "type": "object"
     },
     "BotServer": {
@@ -3051,15 +2977,7 @@
       "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
       "properties": {
         "bot_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BotId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "$ref": "#/$defs/BotId"
         },
         "face": {
           "anyOf": [
@@ -3116,6 +3034,9 @@
           "description": "Where to put it among the bots ([`Bot::place`]). Requires\n[`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it."
         }
       },
+      "required": [
+        "bot_id"
+      ],
       "type": "object"
     },
     "BotSetResponse": {
@@ -3132,32 +3053,18 @@
       "type": "object"
     },
     "BotState": {
-      "description": "With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.\nOtherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
+      "description": "The machine's bots: the result of [`BOT_GET`] and the params of\n[`BOT_CHANGED`].",
       "properties": {
-        "bot": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Bot"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "bots": {
-          "description": "The full roster for [`BOT_GET`] and [`BOT_CHANGED`]. Exactly the affected\nentry for [`BOT_ADD`] and [`BOT_DISCORD_ADD`].",
           "items": {
             "$ref": "#/$defs/BotEntry"
           },
           "type": "array"
-        },
-        "removal_waits": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
+      "required": [
+        "bots"
+      ],
       "type": "object"
     },
     "BotVisibleChannel": {
@@ -3419,45 +3326,54 @@
       "description": "Result of [`BROWSER_CLOSE`].",
       "type": "object"
     },
-    "BrowserControlDriver": {
-      "description": "Who [`BROWSER_CONTROL`] hands the browser to: [`BrowserDriver`]'s\nvalues, without its `unknown`, since a request names only a driver the\ndaemon knows. A value it does not know is\n[`crate::ErrorCode::InvalidParams`].",
-      "oneOf": [
-        {
-          "const": "agent",
-          "description": "Hand the browser back to the agent's browser tools.",
-          "type": "string"
-        },
-        {
-          "const": "user",
-          "description": "Take the browser over for the person.",
-          "type": "string"
-        }
-      ]
-    },
     "BrowserControlParams": {
       "description": "Params of [`BROWSER_CONTROL`].",
-      "properties": {
-        "driver": {
-          "$ref": "#/$defs/BrowserControlDriver"
+      "oneOf": [
+        {
+          "description": "Hand the browser back to the agent's browser tools.",
+          "properties": {
+            "driver": {
+              "const": "agent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "driver"
+          ],
+          "type": "object"
         },
+        {
+          "description": "Take the browser over for the person.",
+          "properties": {
+            "driver": {
+              "const": "user",
+              "type": "string"
+            },
+            "viewport": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BrowserViewport"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The size the person views the browser at, as\n[`BrowserViewportParams::viewport`]. Without it, the tabs keep\nthe size they have."
+            }
+          },
+          "required": [
+            "driver"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
-        },
-        "viewport": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BrowserViewport"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "For [`BrowserControlDriver::User`], the size the person views the\nbrowser at, as [`BrowserViewportParams::viewport`]. Without it, the\ntabs keep the size they have. Handing the browser back with one is\n[`crate::ErrorCode::InvalidParams`]: the agent's tabs keep the\ndaemon's size.\n\nNEXT_MAJOR(rho-protocol): carry the viewport on BrowserControlDriver::User so a hand-back cannot name one."
         }
       },
       "required": [
-        "session",
-        "driver"
+        "session"
       ],
       "type": "object"
     },
@@ -3473,7 +3389,7 @@
               "type": "null"
             }
           ],
-          "description": "The viewport the session's tabs render at now: the take-over's\n[`BrowserControlParams::viewport`] as clamped, the size they kept\nwithout one, or the agent's once handed back. Absent from a daemon\nfrom before it."
+          "description": "The viewport the session's tabs render at now: the take-over's\nviewport ([`BrowserControlDriver::User`]) as clamped, the size they kept\nwithout one, or the agent's once handed back. Absent from a daemon\nfrom before it."
         }
       },
       "type": "object"
@@ -5466,16 +5382,9 @@
       "description": "Identifies one state of what a read returned, such as a namespace's\nvalues. Opaque: compare it only for equality, and send back the one the\nread, or its change notification, gave. Each method that returns one\nsays what changes it.",
       "type": "string"
     },
-    "ConfigSchemaAnswer": {
-      "description": "What a [`CONFIG_SCHEMA`] answer carries: [`ConfigSchema`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`ConfigSchema`] ignores the rest; one that reads this type asks\nwith [`super::ConfigSchemaAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add unlimited: bool to SettingKind::Integer and automatic: bool to SettingSpec, and remove ConfigSchemaAnswer, ConfigSchemaAnswered and SettingsService::answer_config_schema.\n\n`SettingKind::Integer`, `SettingSpec` and `ConfigSchema` have only\npublic fields and none is `#[non_exhaustive]`, so a field is a major\nchange, and a client shows no control for a kind it does not know. Until\nthen the schema publishes [`CONFIG_SCHEMA`]'s result as this type.",
+    "ConfigSchema": {
+      "description": "Result of [`CONFIG_SCHEMA`]: every agent setting, in display order.",
       "properties": {
-        "automatic": {
-          "description": "The settings rho chooses a value for while they are unset, which a\nclient shows as automatic. While that value is not one number, such as\none that follows the model's context window, the setting has no\n[`SettingEntry::value`]. A daemon that predates it names none.",
-          "items": {
-            "$ref": "#/$defs/SettingKey"
-          },
-          "type": "array"
-        },
         "categories": {
           "description": "The pages settings sit on, in display order.",
           "items": {
@@ -5493,13 +5402,6 @@
         "settings": {
           "items": {
             "$ref": "#/$defs/SettingSpec"
-          },
-          "type": "array"
-        },
-        "unlimited": {
-          "description": "The [`SettingKind::Integer`] settings that cap something and also\ntake [`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no\ncap. A daemon that predates it names none, and its settings take\nonly numbers.",
-          "items": {
-            "$ref": "#/$defs/SettingKey"
           },
           "type": "array"
         }
@@ -6432,7 +6334,7 @@
         },
         {
           "const": "host_forge",
-          "description": "It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`]\nand [`super::FORGE_FETCH`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves [`super::FORGE_FETCH`]. A daemon that does not name it\nanswers it with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -6833,7 +6735,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloResponse::identity`] says. Absent from\na daemon that predates it."
+          "description": "Which daemon answered, as [`HelloResponse::identity`] says. Absent from\na daemon that predates it, which a refused client can still ask."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
@@ -7384,15 +7286,8 @@
           "type": "boolean"
         },
         "kind": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DeviceKind"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What kind of device holds the token. Absent from a daemon that\npredates it, whose devices are all apps.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make Device::kind required.\n\nA new required field is a major change, so it is optional until\nthen; read an absent kind as [`DeviceKind::App`]."
+          "$ref": "#/$defs/DeviceKind",
+          "description": "What kind of device holds the token."
         },
         "last_seen": {
           "description": "Unix time, in seconds, when the device last reached the bridge: when\nit opened a WebSocket, and about every minute while one stays open.\nAbsent until it first does.",
@@ -7448,7 +7343,8 @@
       },
       "required": [
         "name",
-        "connected"
+        "connected",
+        "kind"
       ],
       "type": "object"
     },
@@ -8848,13 +8744,6 @@
         "pull_request": {
           "$ref": "#/$defs/PullRequestId",
           "description": "The pull request, whose host says which forge acts on it."
-        },
-        "seen": {
-          "description": "For a merge or a pinned custom action of a pull request whose summary\nhas `repos`, that summary's [`super::PullRequestSummary::seen`]: it is\ndone only while each of its heads there is still the one the person\nsaw, and refused without `seen`. Other actions ignore it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move ForgeActParams::seen into ForgePullRequestAction::Merge and ForgePullRequestAction::Custom, beside the `head_oid` it completes, and mark both variants #[non_exhaustive].",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -8997,7 +8886,7 @@
               "type": "null"
             }
           ],
-          "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
+          "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
         },
         "host": {
           "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to. For Discord\npictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,\nwithout credentials or redirects. Older daemons refuse that pairing.",
@@ -9171,7 +9060,7 @@
           "type": "object"
         },
         {
-          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nOne of a pull request whose summary has `repos` needs\n[`ForgeActParams::seen`] too.",
+          "description": "Merge it by `method`, only if its head is still the commit\n`head_oid` (its whole id, as [`super::PullRequestSummary::head_oid`]\ngives it), so a push the person has not seen is never merged. Its\nbranch stays. A `method` the daemon does not know gets\n[`crate::ErrorCode::InvalidParams`].\n\nBuilt with [`Self::merge`].",
           "properties": {
             "head_oid": {
               "type": "string"
@@ -9182,6 +9071,13 @@
             },
             "method": {
               "$ref": "#/$defs/PullRequestMergeMethod"
+            },
+            "seen": {
+              "description": "For a pull request whose summary has `repos`, that summary's\n[`super::PullRequestSummary::seen`]: it is merged only while each\nof its heads there is still the one the person saw, and refused\nwithout `seen`.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9192,7 +9088,7 @@
           "type": "object"
         },
         {
-          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. A pinned one needs\n[`ForgeActParams::seen`] as a merge does.",
+          "description": "Do the forge's own action `id`, one of\n[`super::PullRequestDetail::custom_actions`], with `head_oid` when\nit is `pinned`: then it is done only while the head is still that\ncommit, as a merge is. An `id` the forge does not offer, or one\nsent to `gh`, which offers none, gets\n[`crate::ErrorCode::InvalidParams`] or\n[`crate::ErrorCode::HostCallFailed`] saying so. Built with\n[`Self::custom`].",
           "properties": {
             "head_oid": {
               "type": [
@@ -9206,6 +9102,13 @@
             "kind": {
               "const": "custom",
               "type": "string"
+            },
+            "seen": {
+              "description": "As a merge's, for a pinned one; any other ignores it.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9340,19 +9243,6 @@
         }
       ],
       "description": "Whether a forge's program runs. Protocol minors may add states."
-    },
-    "ForgeStatusParams": {
-      "description": "Params of [`FORGE_STATUS`].",
-      "properties": {
-        "gh": {
-          "description": "The program a person set for `gh`, as they wrote it: an absolute\npath, one from the home (`~/…`), or a name to find on the `PATH`.\nAbsent: find `gh` on the `PATH`, then through the login shell, then\namong mise's shims. An empty one is as if absent.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
     },
     "FsFilesParams": {
       "description": "Params of [`FS_FILES`].",
@@ -10157,125 +10047,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "How [`GhStatus::Found`] found `gh`. Protocol minors may add ways."
-    },
-    "GhState": {
-      "anyOf": [
-        {
-          "description": "It does not run, or is too old to list its accounts: `why` says so,\nfor people.",
-          "properties": {
-            "kind": {
-              "const": "broken",
-              "type": "string"
-            },
-            "why": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "why"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "It runs.",
-          "properties": {
-            "accounts": {
-              "description": "The accounts it is signed in to, by host.",
-              "items": {
-                "$ref": "#/$defs/GhAccount"
-              },
-              "type": "array"
-            },
-            "kind": {
-              "const": "ready",
-              "type": "string"
-            },
-            "version": {
-              "description": "As `gh --version` gives it, such as `2.99.0`.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "version",
-            "accounts"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "properties": {
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object",
-          "x-rho-other": true
-        }
-      ],
-      "description": "Whether a found `gh` runs. Protocol minors may add states."
-    },
-    "GhStatus": {
-      "anyOf": [
-        {
-          "description": "No `gh` was found; a program a person set is never missing.",
-          "properties": {
-            "kind": {
-              "const": "missing",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "A `gh`, which may or may not run.",
-          "properties": {
-            "found_by": {
-              "$ref": "#/$defs/GhFoundBy"
-            },
-            "kind": {
-              "const": "found",
-              "type": "string"
-            },
-            "path": {
-              "$ref": "#/$defs/HostPath",
-              "description": "The program, which the other forge calls take as their `gh`."
-            },
-            "state": {
-              "$ref": "#/$defs/GhState"
-            }
-          },
-          "required": [
-            "kind",
-            "found_by",
-            "path",
-            "state"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "properties": {
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object",
-          "x-rho-other": true
-        }
-      ],
-      "description": "Result of [`FORGE_STATUS`]. Protocol minors may add outcomes."
+      "description": "How [`ForgeKind::Gh`] found its program. Protocol minors may add ways."
     },
     "GhTokenSource": {
       "anyOf": [
@@ -11007,15 +10779,8 @@
           "description": "What [`super::HOST_INFO`] answers, when the hello asked for it\n([`HelloParams::host_info`]) and may make host calls. Absent\notherwise, from a daemon that predates it, or when the machine could\nnot be read: then ask [`super::HOST_INFO`], which says why."
         },
         "identity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DaemonIdentity"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which daemon answered: its stable id and its machine's name. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): require the identity of Service::identity, HelloResponse and DaemonStatus."
+          "$ref": "#/$defs/DaemonIdentity",
+          "description": "Which daemon answered: its stable id and its machine's name."
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",
@@ -11035,7 +10800,8 @@
       },
       "required": [
         "protocol",
-        "daemon"
+        "daemon",
+        "identity"
       ],
       "type": "object"
     },
@@ -11728,17 +11494,62 @@
       "type": "object"
     },
     "HooksFile": {
+      "anyOf": [
+        {
+          "description": "The user's, which always loads.",
+          "properties": {
+            "scope": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The workspace's project's, which loads only when the client trusts\nthe project. `trust` is given whether or not the file exists, so a\nclient can say whether a first project hook will run.",
+          "properties": {
+            "scope": {
+              "const": "project",
+              "type": "string"
+            },
+            "trust": {
+              "$ref": "#/$defs/HooksProjectTrust"
+            }
+          },
+          "required": [
+            "scope",
+            "trust"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "scope": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
       "description": "One hooks file and the hooks it defines.",
       "properties": {
         "hooks": {
-          "description": "The hooks it defines, in file order, each with the\n[`super::HookStatus`] its file's status gives it: `active` when\n`loaded`, `untrusted` when `untrusted`.\nEmpty when it is absent or could not be read or parsed.",
+          "description": "The hooks it defines, in file order, each with the\n[`super::HookStatus`] it has in a session: `untrusted` in a project's\nfile the client does not trust, else `active` or `off`. Empty when the\nfile is absent or could not be read or parsed.",
           "items": {
             "$ref": "#/$defs/HookContract"
           },
           "type": "array"
         },
         "missing": {
-          "description": "The entries of a `loaded` file that do not run because something in\nthem is wrong, in file order; `hooks` lists the others.",
+          "description": "The entries of a `valid` file that do not run because something in\nthem is wrong, in file order; `hooks` lists the others.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },
@@ -11747,27 +11558,12 @@
         "path": {
           "type": "string"
         },
-        "scope": {
-          "$ref": "#/$defs/HooksFileScope"
-        },
         "status": {
           "$ref": "#/$defs/HooksFileStatus"
-        },
-        "trust": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HooksProjectTrust"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The project's file only: whether the asking client trusts the\nproject, so a session it opens loads the file. Given whether or not\nthe file exists, so a client can say whether a first project hook\nwill run. Absent for the user's file, which always loads, and from a\ndaemon before rho 3.10.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): require `trust` on a project's file and drop `HooksFileStatus::Untrusted`, so `status` says only what the file holds and `trust` whether it loads.\n\nA minor can only add an optional field, and clients already read\n`untrusted` from `status`, so both say it until then."
         }
       },
       "required": [
         "path",
-        "scope",
         "status",
         "hooks"
       ],
@@ -11801,26 +11597,6 @@
         "revision"
       ],
       "type": "object"
-    },
-    "HooksFileScope": {
-      "anyOf": [
-        {
-          "const": "user",
-          "description": "The user's, which always loads.",
-          "type": "string"
-        },
-        {
-          "const": "project",
-          "description": "The workspace's project's, which loads only when the client trusts\nthe project.",
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "Whose hooks file it is."
     },
     "HooksFileSetParams": {
       "description": "Params of [`HOOKS_FILE_SET`].",
@@ -11871,10 +11647,10 @@
           "type": "object"
         },
         {
-          "description": "A session loads it and runs its hooks, but for those in\n[`HooksFile::missing`].",
+          "description": "Hooks, but for those in [`HooksFile::missing`].",
           "properties": {
             "type": {
-              "const": "loaded",
+              "const": "valid",
               "type": "string"
             }
           },
@@ -11884,26 +11660,7 @@
           "type": "object"
         },
         {
-          "description": "The project's file, which a session skips because the client does\nnot trust the project; `error` says why it could not be read or\nparsed, or else what is wrong in its first wrong entry, without the\npath [`HooksFile::path`] gives.",
-          "properties": {
-            "error": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "const": "untrusted",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "A file a session would load could not be read or parsed; `error`\nsays why, without the path [`HooksFile::path`] gives. A session runs\nnone of its hooks.",
+          "description": "It could not be read or parsed; `error` says why, without the path\n[`HooksFile::path`] gives. A session runs none of its hooks.",
           "properties": {
             "error": {
               "type": "string"
@@ -11933,7 +11690,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Whether a session would load a hooks file."
+      "description": "What a hooks file holds; [`HooksFile::scope`] says whether a session\nloads it."
     },
     "HooksListParams": {
       "description": "Params of [`HOOKS_LIST`].",
@@ -11972,7 +11729,7 @@
       "anyOf": [
         {
           "const": "trusted",
-          "description": "A session loads the file and runs its hooks.",
+          "description": "A session loads the file and runs its hooks, when it is `valid`.",
           "type": "string"
         },
         {
@@ -12706,7 +12463,7 @@
           "type": "object"
         },
         {
-          "description": "The value the user typed for an [`Ask::Secret`] or\n[`Ask::SessionSecret`]. Must not be empty.",
+          "description": "The value the user typed for an [`Ask::SessionSecret`]. Must not be\nempty.",
           "properties": {
             "kind": {
               "const": "secret",
@@ -14794,6 +14551,13 @@
         {
           "description": "The daemon saved the credential: once the provider approved the\nlogin, or, for a provider that sends no confirmation, the credential\nits prompt asked the user to approve.",
           "properties": {
+            "refreshed": {
+              "description": "The provider's model lists the daemon fetched with the new\ncredential before it said so, and how each fetch went; empty for\na provider that lists no models.",
+              "items": {
+                "$ref": "#/$defs/ModelListRefresh"
+              },
+              "type": "array"
+            },
             "type": {
               "const": "succeeded",
               "type": "string"
@@ -15168,7 +14932,7 @@
     "McpProbeOutcome": {
       "anyOf": [
         {
-          "description": "It connected and listed its tools: `tools` are the names a session\nwould take, after its `tools` filter, in the order it listed them.",
+          "description": "It connected and listed its tools: `tools` are those a session\nwould take, after its `tools` filter, in the order it listed them,\neach with the mark the started server's `tools` table gives it.",
           "properties": {
             "elapsed_ms": {
               "description": "From the start until it listed its tools, in milliseconds.",
@@ -15191,7 +14955,7 @@
             },
             "tools": {
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/McpToolInfo"
               },
               "type": "array"
             },
@@ -15372,16 +15136,6 @@
       "properties": {
         "outcome": {
           "$ref": "#/$defs/McpProbeOutcome"
-        },
-        "tools": {
-          "description": "The tools [`McpProbeOutcome::Connected`] names, in the same order, each\nwith the mark the started server's `tools` table gives it. Absent for\nany other outcome, and from a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.\n\nA variant's field cannot change its type or gain a sibling in a minor.",
-          "items": {
-            "$ref": "#/$defs/McpToolInfo"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
         }
       },
       "required": [
@@ -16283,6 +16037,24 @@
         }
       ],
       "description": "How a session reaches a server, as its configuration says."
+    },
+    "MergedWorktree": {
+      "description": "A worktree of a [`WorktreeVerdict::MergedFolder`].",
+      "properties": {
+        "base": {
+          "description": "As [`WorktreeVerdict::Merged`]'s.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is in the folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "base"
+      ],
+      "type": "object"
     },
     "MeshAcceptVouchedParams": {
       "description": "Params of [`MESH_ACCEPT_VOUCHED`].",
@@ -21381,9 +21153,13 @@
           "type": "array"
         },
         "additions": {
+          "description": "How many lines it adds. This and the two counts below are absent when\nthe forge didn't give them, as GitLab gives no lines.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "author": {
           "description": "The login that opened it.",
@@ -21398,9 +21174,13 @@
           "type": "string"
         },
         "changed_files": {
+          "description": "How many files it changes.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "checks": {
           "description": "Its first checks, those that need a look first: failed, running,\npending, cancelled, passed, neutral, skipped. `checks_total` counts\nthem all, which may be more.",
@@ -21413,10 +21193,6 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
-        },
-        "counts_incomplete": {
-          "description": "Whether the forge left out any of `additions`, `deletions` and\n`changed_files`, as GitLab does the lines. The ones it left out are\n0 here, so show none of the three. Absent when it gave them all.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.",
-          "type": "boolean"
         },
         "custom_actions": {
           "description": "What the forge offers beyond `actions`, as its adapter named it, in\nthe order a client shows it. `actions` then holds `custom`. Empty\nfor a forge with none, such as `gh`.",
@@ -21433,9 +21209,13 @@
           "type": "array"
         },
         "deletions": {
+          "description": "How many lines it deletes.",
           "format": "uint32",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "head": {
           "description": "The branch it merges from.",
@@ -21523,9 +21303,6 @@
         "head",
         "base",
         "body",
-        "additions",
-        "deletions",
-        "changed_files",
         "review",
         "mergeable",
         "merge_methods",
@@ -22054,15 +21831,19 @@
     "PullRequestTrouble": {
       "anyOf": [
         {
-          "description": "The daemon's machine has no `gh`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace PullRequestTrouble::NotInstalled with a kind that names the host whose forge's program is missing.\n\nIt names no host, since `gh` was the only forge, and a field cannot\njoin it in a minor.",
+          "description": "The program of `host`'s forge, such as `gh`, is not on the daemon's\nmachine.",
           "properties": {
+            "host": {
+              "type": "string"
+            },
             "kind": {
               "const": "not_installed",
               "type": "string"
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "host"
           ],
           "type": "object"
         },
@@ -23187,17 +22968,6 @@
           "description": "Accepts entries in [`super::ConfigTable::RuntimeDefaults`].",
           "type": "boolean"
         },
-        "install": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RuntimeInstall"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How to install the runtime's program, present exactly when it is\nmissing and this daemon serves [`RUNTIME_INSTALL`] for it, so a\nclient offers to install it where this is present. Absent from a\ndaemon of an earlier minor, which serves no install.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make RuntimeInfo::unavailable an object of the reason and an optional install, and remove RuntimeInfo::install.\n\n`unavailable` is a string on the wire, so a minor cannot nest this in\nit, though it is only ever present beside a reason."
-        },
         "models": {
           "$ref": "#/$defs/RuntimeModels",
           "description": "The models a session on it may run."
@@ -23245,11 +23015,15 @@
           ]
         },
         "unavailable": {
-          "description": "Why this machine cannot run a session on it now, for a person, such\nas a program that is not installed on the client's `PATH`. Absent\nwhen it can. A [`super::SESSION_NEW`] on a runtime with a reason is\nrefused with [`crate::ErrorCode::SessionOpenFailed`].",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeUnavailable"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why this machine cannot run a session on it now. Absent when it can.\nA [`super::SESSION_NEW`] on a runtime with a reason is refused with\n[`crate::ErrorCode::SessionOpenFailed`]."
         }
       },
       "required": [
@@ -23259,7 +23033,7 @@
       "type": "object"
     },
     "RuntimeInstall": {
-      "description": "How to install a runtime's missing program ([`RuntimeInfo::install`]).",
+      "description": "How to install a runtime's missing program\n([`RuntimeUnavailable::install`]).",
       "properties": {
         "command": {
           "description": "What a person runs to install it by hand, such as\n`npm install -g @agentclientprotocol/claude-agent-acp`. A client may\nshow it; [`RUNTIME_INSTALL`] takes no command.",
@@ -23662,6 +23436,30 @@
       ],
       "type": "object"
     },
+    "RuntimeUnavailable": {
+      "description": "Why a machine cannot run a session on a runtime.",
+      "properties": {
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeInstall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How to install the runtime's program, present exactly when it is\nmissing and this daemon serves [`RUNTIME_INSTALL`] for it, so a\nclient offers to install it where this is present."
+        },
+        "reason": {
+          "description": "Why, for a person, such as a program that is not installed on the\nclient's `PATH`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
     "SealRecipient": {
       "description": "A one-time public key that secrets can be sealed to.",
       "properties": {
@@ -23833,42 +23631,12 @@
       ],
       "description": "The replayed event that shows a message."
     },
-    "SecretAsk": {
-      "description": "The agent asks the user for the secret `name` that MCP server `server`\nreads, as its `env_from_secret` or `headers_from_secret` names it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.",
-      "properties": {
-        "destination": {
-          "$ref": "#/$defs/SecretDestination",
-          "description": "Where the secret goes, as config names the server now. The agent\nmay have written that config, so show it with the ask: the person\nshould know what receives what they type."
-        },
-        "name": {
-          "description": "The variable or header the server reads it as.",
-          "type": "string"
-        },
-        "reason": {
-          "description": "Why the agent asks, in its words; absent when it gave none.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "server": {
-          "description": "The server's identity in config.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "server",
-        "name",
-        "destination"
-      ],
-      "type": "object"
-    },
     "SecretAsks": {
-      "description": "Whether a client shows a kind of secret ask:\n[`SessionSetup::session_secret_asks`] for [`crate::Ask::SessionSecret`],\n[`SessionSetup::secret_asks`] for [`crate::Ask::Secret`].\n\nA client asks for them, so one that has never heard of them gets a\nsession whose agent cannot ask, and a daemon that has never heard of\nthem ignores the field.",
+      "description": "Whether a client shows a [`crate::Ask::SessionSecret`]\n([`SessionSetup::session_secret_asks`]).\n\nA client asks for them, so one that has never heard of them gets a\nsession whose agent cannot ask, and a daemon that has never heard of\nthem ignores the field.",
       "oneOf": [
         {
           "const": "unsupported",
-          "description": "The client does not show this kind of secret ask: a session it\nopens does not ask with it.",
+          "description": "The client does not show a secret ask: a session it opens does not\nask for one.",
           "type": "string"
         },
         {
@@ -23893,65 +23661,6 @@
         "state"
       ],
       "type": "object"
-    },
-    "SecretDestination": {
-      "anyOf": [
-        {
-          "description": "A stdio server: the process Rho starts with this command line, which\nreads the secret from its environment.",
-          "properties": {
-            "args": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "command": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "process",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "command",
-            "args"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "A Streamable HTTP server: the secret goes as a header to `url`.",
-          "properties": {
-            "kind": {
-              "const": "http",
-              "type": "string"
-            },
-            "url": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "url"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "properties": {
-            "kind": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object",
-          "x-rho-other": true
-        }
-      ],
-      "description": "What receives a secret an MCP server reads.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask."
     },
     "SecretItem": {
       "anyOf": [
@@ -29203,10 +28912,6 @@
           ],
           "description": "The model a new session opens on in place of the conversation model,\nas `rho --model` names one: the session opens as if a\n[`super::SessionChange::Model`] with `setup` had switched it to\n`model` as it opened, so it keeps that model as its own, and a\nmodel that change would refuse fails the open with\n[`crate::ErrorCode::InvalidParams`], while one that cannot be\napplied, as when its prompt file is broken, fails it with\n[`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while\n[`super::CONVERSATION_MODEL`] is unset, where one without it, on a\nsession that would run on the conversation model, fails with\n[`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,\na model whose auth has no usable credentials opens signed out, as\nthe conversation model would. Only a new session takes it: a fork\nkeeps the model of the session it forks, and a reopened session runs\non the model it saved, or the conversation model. A daemon applies it only when it names\n[`super::DaemonFeature::SetupModels`]; to another, send the change\nafter the open instead. A session on another runtime than rho's takes\nonly that runtime's own models; rho 3.30 and earlier ignore the model\nthere and open on the runtime's default, as the response's options\nshow, so send the change after the open then too."
         },
-        "secret_asks": {
-          "$ref": "#/$defs/SecretAsks",
-          "description": "Retired: whether the client shows an [`crate::Ask::Secret`] with a\nmasked input, which gave the session an `mcp_request_secret` tool.\nA daemon whose `request_secret` tool replaced that one ignores it;\nset [`Self::session_secret_asks`] instead.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.\n\nClients that predate [`Self::session_secret_asks`] still send it, so\nit stays until the ask it names goes."
-        },
         "session_secret_asks": {
           "$ref": "#/$defs/SecretAsks",
           "description": "Whether the client shows an [`crate::Ask::SessionSecret`] with a\nmasked input: not, when absent, so the session's agent has no\n`request_secret` tool. A session that leaves out\n[`SessionPart::Questions`] has none either. Like\n[`Self::idle_wake`], it is the opening client's and never saved."
@@ -29789,6 +29494,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "unlimited": {
+              "description": "Whether it caps something and also takes\n[`SettingValue::UNLIMITED`], as [`SettingValue::Text`], for no\ncap.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -29850,6 +29559,10 @@
       "properties": {
         "applies": {
           "$ref": "#/$defs/Applies"
+        },
+        "automatic": {
+          "description": "Whether rho chooses the value while the setting is unset, which a\nclient shows as automatic. While that value is not one number, such\nas one that follows the model's context window, the setting has no\n[`SettingEntry::value`].",
+          "type": "boolean"
         },
         "category": {
           "description": "The id of the category whose page lists the setting.",
@@ -29927,7 +29640,7 @@
           "$ref": "#/$defs/ModelSelection"
         }
       ],
-      "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]. A setting\n[`ConfigSchemaAnswer::unlimited`] names takes a whole number, or\n[`Self::UNLIMITED`] as [`Self::Text`]."
+      "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]. An\n`unlimited` [`SettingKind::Integer`] takes a whole number, or\n[`Self::UNLIMITED`] as [`Self::Text`]."
     },
     "SetupChoice": {
       "properties": {
@@ -36590,7 +36303,7 @@
     "WorktreeVerdict": {
       "anyOf": [
         {
-          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits. A folder\nof worktrees is when each of them is, and `base` then names each\nbase once, with commas between.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.\n\nAn older client takes only `Merged` for removed, so a kind of its own\nwould have it say that the folder stayed.",
+          "description": "Clean, and its branch is merged into `base`, the current `HEAD` of\nthe checkout it was added from: removed with its branch kept, or, in\na dry run, would be. A [`WorktreeReport::detached`] one has no branch\nto keep: `base` has its changes, but maybe not its commits.",
           "properties": {
             "base": {
               "type": "string"
@@ -36603,6 +36316,26 @@
           "required": [
             "kind",
             "base"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is a folder of worktrees, each of which is [`Self::Merged`] into\nits own base: removed with their branches kept, or, in a dry run,\nwould be.",
+          "properties": {
+            "kind": {
+              "const": "merged_folder",
+              "type": "string"
+            },
+            "worktrees": {
+              "items": {
+                "$ref": "#/$defs/MergedWorktree"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "worktrees"
           ],
           "type": "object"
         },
@@ -36759,7 +36492,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "What [`WORKTREE_PRUNE`] found a worktree to be. Only a\n[`Self::Merged`] one is removed."
+      "description": "What [`WORKTREE_PRUNE`] found a worktree to be. Only a\n[`Self::Merged`] or [`Self::MergedFolder`] one is removed."
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -37090,7 +36823,7 @@
         "$ref": "#/$defs/BotAddParams"
       },
       "result": {
-        "$ref": "#/$defs/BotState"
+        "$ref": "#/$defs/BotEntry"
       }
     },
     "rho/bot/channel/add": {
@@ -37202,7 +36935,7 @@
         "$ref": "#/$defs/BotDiscordAddParams"
       },
       "result": {
-        "$ref": "#/$defs/BotState"
+        "$ref": "#/$defs/BotEntry"
       }
     },
     "rho/bot/discord/remove": {
@@ -37362,7 +37095,7 @@
         "$ref": "#/$defs/ConfigSchemaParams"
       },
       "result": {
-        "$ref": "#/$defs/ConfigSchemaAnswer"
+        "$ref": "#/$defs/ConfigSchema"
       }
     },
     "rho/config/set": {
@@ -37611,14 +37344,6 @@
       },
       "result": {
         "$ref": "#/$defs/PullRequestDetail"
-      }
-    },
-    "rho/forge/status": {
-      "params": {
-        "$ref": "#/$defs/ForgeStatusParams"
-      },
-      "result": {
-        "$ref": "#/$defs/GhStatus"
       }
     },
     "rho/fs/files": {

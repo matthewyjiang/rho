@@ -96,18 +96,15 @@ fn the_list_shows_each_tokens_record() {
             &connected
         ),
         [
-            Device::new("desk")
-                .with_kind(DeviceKind::App)
+            Device::new("desk", DeviceKind::App)
                 .with_paired_at(Some(1_700_000_000))
                 .with_client_id(Some(client("desk-ui")))
                 .with_also_on(vec![DaemonId::new(STUDIO).unwrap()]),
-            Device::new("mac")
-                .with_kind(DeviceKind::Peer)
+            Device::new("mac", DeviceKind::Peer)
                 .with_paired_at(Some(1_750_000_000))
                 .connected_now(),
-            Device::new("old-laptop").with_kind(DeviceKind::App),
-            Device::new("phone")
-                .with_kind(DeviceKind::App)
+            Device::new("old-laptop", DeviceKind::App),
+            Device::new("phone", DeviceKind::App)
                 .with_platform(Some("ios".to_owned()))
                 .with_paired_at(Some(1_800_000_000))
                 .with_last_seen(Some(1_800_000_090))
@@ -115,9 +112,7 @@ fn the_list_shows_each_tokens_record() {
                 .with_vouched_by(Some(DaemonId::new(MAC).unwrap()))
                 .with_also_on(vec![DaemonId::new(MAC).unwrap()])
                 .connected_now(),
-            Device::new("studio")
-                .with_kind(DeviceKind::Peer)
-                .with_paired_at(Some(1_760_000_000)),
+            Device::new("studio", DeviceKind::Peer).with_paired_at(Some(1_760_000_000)),
         ]
     );
 }

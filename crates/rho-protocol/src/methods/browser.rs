@@ -122,7 +122,7 @@ pub const BROWSER_TAB: &str = "rho/browser/tab";
 /// [`crate::ErrorCode::InternalError`], saying why.
 ///
 /// A take-over may name the size the person views the browser at
-/// ([`BrowserControlParams::viewport`]), which the session's tabs then
+/// ([`BrowserControlDriver::User`]), which the session's tabs then
 /// render at, as with [`BROWSER_VIEWPORT`]; a browser the take-over starts
 /// opens its tabs at it. Handing the browser back puts the tabs back at
 /// the agent's size.
@@ -330,7 +330,7 @@ impl BrowserWatchResponse {
 }
 
 /// A size in CSS pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BrowserViewport {
     pub width: u32,
@@ -804,33 +804,13 @@ impl BrowserTabResponse {
 #[non_exhaustive]
 pub struct BrowserControlParams {
     pub session: SessionId,
+    #[serde(flatten)]
     pub driver: BrowserControlDriver,
-    /// For [`BrowserControlDriver::User`], the size the person views the
-    /// browser at, as [`BrowserViewportParams::viewport`]. Without it, the
-    /// tabs keep the size they have. Handing the browser back with one is
-    /// [`crate::ErrorCode::InvalidParams`]: the agent's tabs keep the
-    /// daemon's size.
-    ///
-    /// NEXT_MAJOR(rho-protocol): carry the viewport on BrowserControlDriver::User so a hand-back cannot name one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub viewport: Option<BrowserViewport>,
 }
 
 impl BrowserControlParams {
     pub fn new(session: SessionId, driver: BrowserControlDriver) -> Self {
-        Self {
-            session,
-            driver,
-            viewport: None,
-        }
-    }
-
-    /// The take-over, for a person viewing the browser at `viewport`.
-    pub fn with_viewport(self, viewport: BrowserViewport) -> Self {
-        Self {
-            viewport: Some(viewport),
-            ..self
-        }
+        Self { session, driver }
     }
 }
 
@@ -839,13 +819,19 @@ impl BrowserControlParams {
 /// daemon knows. A value it does not know is
 /// [`crate::ErrorCode::InvalidParams`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "driver", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum BrowserControlDriver {
     /// Hand the browser back to the agent's browser tools.
     Agent,
     /// Take the browser over for the person.
-    User,
+    User {
+        /// The size the person views the browser at, as
+        /// [`BrowserViewportParams::viewport`]. Without it, the tabs keep
+        /// the size they have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewport: Option<BrowserViewport>,
+    },
 }
 
 /// Result of [`BROWSER_CONTROL`].
@@ -853,7 +839,7 @@ pub enum BrowserControlDriver {
 #[non_exhaustive]
 pub struct BrowserControlResponse {
     /// The viewport the session's tabs render at now: the take-over's
-    /// [`BrowserControlParams::viewport`] as clamped, the size they kept
+    /// viewport ([`BrowserControlDriver::User`]) as clamped, the size they kept
     /// without one, or the agent's once handed back. Absent from a daemon
     /// from before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -905,7 +891,7 @@ impl BrowserViewportParams {
 
     /// The viewport a person's tabs render at for `asked`: each side
     /// clamped to [`Self::MIN`] and [`Self::MAX`]. [`BROWSER_VIEWPORT`] and
-    /// a take-over's [`BrowserControlParams::viewport`] both apply it.
+    /// a take-over's [`BrowserControlDriver::User`] both apply it.
     pub fn clamp(asked: BrowserViewport) -> BrowserViewport {
         BrowserViewport {
             width: asked.width.clamp(Self::MIN.width, Self::MAX.width),

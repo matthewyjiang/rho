@@ -20,7 +20,7 @@
 //! ([`rho_other_agents::devin_runtime::auth::signed_out`]), and Kiro's the last
 //! `kiro-cli whoami`'s ([`rho_other_agents::kiro_runtime::auth::signed_out`]).
 
-use rho_protocol::{self as wire, ModelRef, RpcError, RuntimeListParams};
+use rho_protocol::{self as wire, ModelRef, RpcError, RuntimeListParams, RuntimeUnavailable};
 
 use super::{
     runtime_installs::install_command,
@@ -80,13 +80,9 @@ pub(super) async fn list(
                 },
                 _ => None,
             };
-            let (unavailable, install) = match program.and_then(Result::err) {
-                Some(Missing { why, install }) => (Some(why), install),
-                None => (None, None),
-            };
+            let unavailable = program.and_then(Result::err);
             let choices = RuntimeChoices::listed(runtime);
             let mut info = wire::RuntimeInfo::new(runtime.into(), unavailable, choices.models)
-                .with_install(install)
                 .with_preview(runtime.is_preview())
                 .with_signed_out(signed_out)
                 .with_permission_modes(permission_modes);
@@ -126,39 +122,23 @@ async fn refresh_machine_path() {
 /// itself, or its first turn says how, and the session
 /// still opens.
 pub(super) fn unavailable(runtime: AgentRuntime, ambient: &Ambient) -> Option<String> {
-    Some(executable(runtime, ambient)?.err()?.why)
+    Some(executable(runtime, ambient)?.err()?.reason)
 }
 
-/// A runtime whose program cannot run.
-struct Missing {
-    /// Why, for a person.
-    why: String,
-    /// How to install it, where `rho/runtime/install` can
-    /// ([`super::runtime_installs`]).
-    install: Option<wire::RuntimeInstall>,
+/// A runtime's missing program only a person can install.
+fn by_hand(why: impl ToString) -> RuntimeUnavailable {
+    RuntimeUnavailable::new(why.to_string(), /*install*/ None)
 }
 
-impl Missing {
-    /// A program only a person can install.
-    fn by_hand(why: impl ToString) -> Self {
-        Self {
-            why: why.to_string(),
-            install: None,
-        }
-    }
-
-    /// Claude Code's adapter. Installing it again would not bring the
-    /// Node.js an installed one lacks.
-    fn claude(missing: ClaudeAuthError) -> Self {
-        let install = matches!(missing, ClaudeAuthError::BinaryMissing { .. })
-            .then(|| install_command(AgentRuntime::ClaudeCli))
-            .flatten()
-            .map(wire::RuntimeInstall::new);
-        Self {
-            install,
-            ..Self::by_hand(missing)
-        }
-    }
+/// Claude Code's adapter, missing: `rho/runtime/install` can install it
+/// ([`super::runtime_installs`]), but doing so again would not bring the
+/// Node.js an installed one lacks.
+fn claude_missing(missing: ClaudeAuthError) -> RuntimeUnavailable {
+    let install = matches!(missing, ClaudeAuthError::BinaryMissing { .. })
+        .then(|| install_command(AgentRuntime::ClaudeCli))
+        .flatten()
+        .map(wire::RuntimeInstall::new);
+    RuntimeUnavailable::new(missing.to_string(), install)
 }
 
 /// What the ACP adapter a session on `runtime` runs from `ambient` said,
@@ -172,21 +152,23 @@ pub(in crate::app::daemon_host) fn adapter(
 
 /// The program a session on `runtime` runs from `ambient`, found as its
 /// turns find it, or why it is missing; `None` for rho's own loop.
-fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExecutable, Missing>> {
+fn executable(
+    runtime: AgentRuntime,
+    ambient: &Ambient,
+) -> Option<Result<CliExecutable, RuntimeUnavailable>> {
     let found = match runtime {
         AgentRuntime::Rho => return None,
         AgentRuntime::ClaudeCli => {
-            rho_other_agents::claude_runtime::executable::resolve(ambient).map_err(Missing::claude)
+            rho_other_agents::claude_runtime::executable::resolve(ambient).map_err(claude_missing)
         }
         AgentRuntime::Antigravity => {
-            rho_other_agents::antigravity_runtime::executable::resolve(ambient)
-                .map_err(Missing::by_hand)
+            rho_other_agents::antigravity_runtime::executable::resolve(ambient).map_err(by_hand)
         }
         AgentRuntime::Devin => {
-            rho_other_agents::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+            rho_other_agents::devin_runtime::executable::resolve(ambient).map_err(by_hand)
         }
         AgentRuntime::Kiro => {
-            rho_other_agents::kiro_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+            rho_other_agents::kiro_runtime::executable::resolve(ambient).map_err(by_hand)
         }
     };
     Some(found)

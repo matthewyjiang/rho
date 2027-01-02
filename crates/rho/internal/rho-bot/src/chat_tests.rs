@@ -53,8 +53,11 @@ async fn a_chat_lasts_until_it_or_the_bot_is_deleted() {
     let fake = Fake::start().await;
     let bots = fake.bots();
     assert_eq!(bots.chat(), Err(Refused::NoBot));
-    bots.add(&rho_protocol::BotAddParams::new("Pip", Default::default()))
-        .unwrap();
+    bots.add(&rho_protocol::BotAddParams::new(
+        "Pip",
+        rho_protocol::BotFace::default(),
+    ))
+    .unwrap();
     assert_eq!(bots.chat(), Ok(None));
     let chat = bots.session_in(BotPlace::Chat, &id("first"));
     assert!(!chat.is_current());
@@ -68,8 +71,11 @@ async fn a_chat_lasts_until_it_or_the_bot_is_deleted() {
     assert_eq!(bots.chat(), Ok(None));
     bots.set_chat(&id("second")).unwrap();
     fake.remove(&bots, Part::Whole).await;
-    bots.add(&rho_protocol::BotAddParams::new("Pop", Default::default()))
-        .unwrap();
+    bots.add(&rho_protocol::BotAddParams::new(
+        "Pop",
+        rho_protocol::BotFace::default(),
+    ))
+    .unwrap();
     assert_eq!(bots.chat(), Ok(None));
 }
 

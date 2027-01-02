@@ -104,9 +104,8 @@ pub enum DaemonFeature {
     /// version ([`crate::RefusedConnection`]). A daemon that does not name
     /// it answers them with [`crate::ErrorCode::MethodNotFound`].
     DaemonUpdate,
-    /// It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`]
-    /// and [`super::FORGE_FETCH`]. A daemon that does not name it answers them
-    /// with [`crate::ErrorCode::MethodNotFound`].
+    /// It serves [`super::FORGE_FETCH`]. A daemon that does not name it
+    /// answers it with [`crate::ErrorCode::MethodNotFound`].
     HostForge,
     /// It marks a question it gave the session that started the asking
     /// one, which may answer it, with [`super::InputRequest::told_starter`].

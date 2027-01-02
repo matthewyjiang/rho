@@ -246,6 +246,10 @@ impl InputTimeout {
 /// What an input request asks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a session holds the few asks it waits on, and events box the request that holds one"
+)]
 #[non_exhaustive]
 pub enum Ask {
     /// May a tool use a capability? Answer [`InputAnswer::AllowOnce`],
@@ -257,20 +261,6 @@ pub enum Ask {
     /// Questions for the user. Answer [`InputAnswer::Answers`],
     /// [`InputAnswer::Decline`], or [`InputAnswer::Dismiss`].
     Question(QuestionAsk),
-    /// A secret an MCP server reads, for the user to type. Answer
-    /// [`InputAnswer::Secret`] or [`InputAnswer::Decline`]. The daemon
-    /// stores the value in its credential store, as `rho/mcp/secret/set`
-    /// does; it never reaches the agent, the transcript, or other clients.
-    /// Show the input masked. Only a person answers it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
-    ///
-    /// A daemon whose `request_secret` tool replaced `mcp_request_secret`
-    /// no longer sends it; it stays so a client can still parse a daemon
-    /// from before.
-    Secret(SecretAsk),
     /// A secret the session's commands get as an environment variable, for
     /// the user to type. Answer [`InputAnswer::Secret`] or
     /// [`InputAnswer::Decline`]. The daemon never gives the value to the
@@ -447,27 +437,6 @@ pub enum PathScope {
     Unknown,
 }
 
-/// The agent asks the user for the secret `name` that MCP server `server`
-/// reads, as its `env_from_secret` or `headers_from_secret` names it.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SecretAsk {
-    /// The server's identity in config.
-    pub server: String,
-    /// The variable or header the server reads it as.
-    pub name: String,
-    /// Why the agent asks, in its words; absent when it gave none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Where the secret goes, as config names the server now. The agent
-    /// may have written that config, so show it with the ask: the person
-    /// should know what receives what they type.
-    pub destination: SecretDestination,
-}
-
 /// The agent asks the user for a secret that the commands its session runs
 /// get as the environment variable `name`, until the turn that asked ends.
 /// The agent refers to it by name: the daemon never gives it the value and
@@ -492,26 +461,6 @@ impl SessionSecretAsk {
             reason,
         }
     }
-}
-
-/// What receives a secret an MCP server reads.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove Ask::Secret, SecretAsk and SecretDestination; Ask::SessionSecret is the only secret ask.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum SecretDestination {
-    /// A stdio server: the process Rho starts with this command line, which
-    /// reads the secret from its environment.
-    Process { command: String, args: Vec<String> },
-    /// A Streamable HTTP server: the secret goes as a header to `url`.
-    Http { url: String },
-    /// A value a newer daemon sends that this crate does not know.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
 }
 
 /// A secret's value in an answer. `Debug` shows `[redacted]` in its place,
@@ -752,8 +701,8 @@ pub enum InputAnswer {
     Answers {
         answers: BTreeMap<String, Vec<String>>,
     },
-    /// The value the user typed for an [`Ask::Secret`] or
-    /// [`Ask::SessionSecret`]. Must not be empty.
+    /// The value the user typed for an [`Ask::SessionSecret`]. Must not be
+    /// empty.
     Secret { value: SecretValue },
     /// The user declined to answer the questions, or to give the secret.
     Decline,

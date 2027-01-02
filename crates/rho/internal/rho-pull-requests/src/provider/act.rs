@@ -74,7 +74,9 @@ pub fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
         ),
         ForgePullRequestAction::Ready => ("ready", Vec::new(), None),
         ForgePullRequestAction::Draft => ("ready", vec!["--undo".to_owned()], None),
-        ForgePullRequestAction::Merge { method, head_oid } => {
+        ForgePullRequestAction::Merge {
+            method, head_oid, ..
+        } => {
             let method = match method {
                 PullRequestMergeMethod::Merge => "--merge",
                 PullRequestMergeMethod::Squash => "--squash",
@@ -103,7 +105,9 @@ pub fn pr(action: ForgePullRequestAction) -> Result<Pr, RpcError> {
 /// Reject malformed requests before even probing a host for a sign-in.
 pub fn validate(action: &ForgePullRequestAction) -> Result<(), RpcError> {
     match action {
-        ForgePullRequestAction::Merge { head_oid, method } => match method {
+        ForgePullRequestAction::Merge {
+            head_oid, method, ..
+        } => match method {
             PullRequestMergeMethod::Merge
             | PullRequestMergeMethod::Squash
             | PullRequestMergeMethod::Rebase => whole_commit(head_oid),

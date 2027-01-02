@@ -25,18 +25,16 @@ pub struct PullRequestDetail {
     pub base: String,
     /// Its description, in Markdown.
     pub body: String,
-    pub additions: u32,
-    pub deletions: u32,
-    pub changed_files: u32,
-    /// Whether the forge left out any of `additions`, `deletions` and
-    /// `changed_files`, as GitLab does the lines. The ones it left out are
-    /// 0 here, so show none of the three. Absent when it gave them all.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): make PullRequestDetail::{additions, deletions, changed_files} optional and remove counts_incomplete.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub counts_incomplete: bool,
+    /// How many lines it adds. This and the two counts below are absent when
+    /// the forge didn't give them, as GitLab gives no lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<u32>,
+    /// How many lines it deletes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<u32>,
+    /// How many files it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<u32>,
     pub review: PullRequestReview,
     pub mergeable: PullRequestMergeable,
     /// How the repository lets the reader merge it, the reader's default
@@ -86,7 +84,7 @@ pub struct PullRequestDetail {
 
 impl PullRequestDetail {
     /// A detail of `summary` read at `read_at` with everything else empty:
-    /// no text, counts of 0, no review asked, mergeability undetermined.
+    /// no text, no counts, no review asked, mergeability undetermined.
     pub fn new(summary: PullRequestSummary, read_at: u64) -> Self {
         Self {
             summary,
@@ -95,10 +93,9 @@ impl PullRequestDetail {
             head: String::new(),
             base: String::new(),
             body: String::new(),
-            additions: 0,
-            deletions: 0,
-            changed_files: 0,
-            counts_incomplete: false,
+            additions: None,
+            deletions: None,
+            changed_files: None,
             review: PullRequestReview::None,
             mergeable: PullRequestMergeable::Undetermined,
             merge_methods: Vec::new(),

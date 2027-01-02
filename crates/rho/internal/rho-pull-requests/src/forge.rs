@@ -78,7 +78,6 @@ pub trait MachineForge {
         login: &'a ForgeLogin,
         pr: &'a PullRequestId,
         action: ForgePullRequestAction,
-        seen: Option<String>,
     ) -> BoxFuture<'a, Result<(), RpcError>>;
 
     fn diff<'a>(
@@ -112,7 +111,6 @@ impl MachineForge for super::ScriptedForge {
         _login: &'a ForgeLogin,
         _pr: &'a PullRequestId,
         _action: ForgePullRequestAction,
-        _seen: Option<String>,
     ) -> BoxFuture<'a, Result<(), RpcError>> {
         unreachable!("the scripted poller only reads")
     }

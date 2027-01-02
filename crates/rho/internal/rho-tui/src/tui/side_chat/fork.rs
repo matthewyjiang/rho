@@ -211,7 +211,6 @@ fn fork_setup(mut setup: SessionSetup) -> SessionSetup {
     // Only a new session takes it; the fork opens with it.
     setup.without.remove(&SessionPart::Saving);
     setup.surfaces = Surfaces::default();
-    setup.secret_asks = SecretAsks::default();
     setup.session_secret_asks = SecretAsks::default();
     setup.idle_wake = IdleWake::default();
     setup
@@ -397,7 +396,7 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
         // unanswered by the person.
         Ask::Question(_) => (InputAnswer::Dismiss, None),
         // Nor does it ask for secrets; one asked all the same is declined.
-        Ask::Secret(_) | Ask::SessionSecret(_) => (InputAnswer::Decline, None),
+        Ask::SessionSecret(_) => (InputAnswer::Decline, None),
         // `Unknown`, or an ask a newer daemon sends: the turn waits on it
         // until the person cancels it.
         _ => return None,

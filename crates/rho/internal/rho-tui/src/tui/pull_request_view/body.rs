@@ -135,16 +135,14 @@ fn head_lines(
     if let Some(detail) = detail {
         facts.push(format!("{} → {}", detail.head, detail.base));
         facts.push(detail.author.clone());
-        if !detail.counts_incomplete {
-            facts.push(plural(detail.changed_files as usize, "file"));
-            after.push(Span::styled(
-                format!("  +{}", detail.additions),
-                Theme::success(),
-            ));
-            after.push(Span::styled(
-                format!(" −{}", detail.deletions),
-                Theme::error(),
-            ));
+        if let Some(files) = detail.changed_files {
+            facts.push(plural(files as usize, "file"));
+        }
+        if let Some(additions) = detail.additions {
+            after.push(Span::styled(format!("  +{additions}"), Theme::success()));
+        }
+        if let Some(deletions) = detail.deletions {
+            after.push(Span::styled(format!(" −{deletions}"), Theme::error()));
         }
         let open = matches!(
             summary.state,

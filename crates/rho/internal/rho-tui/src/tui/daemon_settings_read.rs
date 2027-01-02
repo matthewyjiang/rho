@@ -4,7 +4,7 @@
 
 use crate::tui::daemon_failure::{ask, ask_on};
 use rho_protocol::{
-    methods::{ConfigGet, ConfigRegister, ConfigSchemaAnswered, ModelListMethod},
+    methods::{ConfigGet, ConfigRegister, ConfigSchemaMethod, ModelListMethod},
     ClientEnvironment, ConfigChangedParams, ConfigGetParams, ConfigRegisterParams,
     ConfigSchemaParams, ModelListParams,
 };
@@ -135,7 +135,7 @@ pub(super) async fn load_settings(link: &Link) -> anyhow::Result<DaemonSettings>
     };
     let (tui, schema, agent, models, sync) = tokio::join!(
         tui,
-        ask_on::<ConfigSchemaAnswered>(link, &ConfigSchemaParams {}),
+        ask_on::<ConfigSchemaMethod>(link, &ConfigSchemaParams {}),
         ask_on::<ConfigGet>(link, &agent_get),
         ask_on::<ModelListMethod>(link, &model_list),
         sync,

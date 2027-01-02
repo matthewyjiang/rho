@@ -445,7 +445,12 @@ impl App {
             SettingKind::Choice { .. } | SettingKind::Model { .. } => {
                 self.open_config_page(ConfigPage::Setting { namespace, key });
             }
-            SettingKind::Integer { min, max, unit } => {
+            SettingKind::Integer {
+                min,
+                max,
+                unit,
+                unlimited,
+            } => {
                 let range = match max {
                     Some(max) => format!("{min}–{max}"),
                     None => format!("at least {min}"),
@@ -457,7 +462,7 @@ impl App {
                     Some(rho_protocol::IntegerUnit::Bytes) => " bytes",
                     _ => "",
                 };
-                let or_unlimited = if settings.takes_unlimited(namespace, &key) {
+                let or_unlimited = if *unlimited {
                     format!(" or {}", SettingValue::UNLIMITED)
                 } else {
                     String::new()
@@ -524,27 +529,24 @@ impl App {
                 "could not change {label}: what syncs changed meanwhile; try again"
             ));
         }
-        let takes_unlimited = settings.takes_unlimited(namespace, &key);
         let text = text.trim();
         let change = if text.is_empty() {
             Ok(SettingChange::Reset { key })
         } else {
             match &spec.kind {
-                SettingKind::Integer { .. }
-                    if takes_unlimited && text.eq_ignore_ascii_case(SettingValue::UNLIMITED) =>
-                {
-                    Ok(SettingChange::Set {
-                        key,
-                        value: SettingValue::Text(SettingValue::UNLIMITED.into()),
-                    })
-                }
-                SettingKind::Integer { .. } => text
+                SettingKind::Integer {
+                    unlimited: true, ..
+                } if text.eq_ignore_ascii_case(SettingValue::UNLIMITED) => Ok(SettingChange::Set {
+                    key,
+                    value: SettingValue::Text(SettingValue::UNLIMITED.into()),
+                }),
+                SettingKind::Integer { unlimited, .. } => text
                     .parse()
                     .map(|number| SettingChange::Set {
                         key,
                         value: SettingValue::Integer(number),
                     })
-                    .map_err(|_| match takes_unlimited {
+                    .map_err(|_| match *unlimited {
                         true => "enter a whole number or \"unlimited\"",
                         false => "enter a whole number",
                     }),

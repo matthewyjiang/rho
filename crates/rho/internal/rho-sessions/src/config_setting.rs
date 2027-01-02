@@ -96,11 +96,6 @@ pub trait AnySetting<S>: Sync {
     /// Whether the key path `path` in a file belongs to this setting.
     fn owns(&self, path: &[String]) -> bool;
     fn spec(&self) -> SettingSpec;
-    /// Whether the setting is a number that also takes
-    /// [`SettingValue::UNLIMITED`].
-    fn takes_unlimited(&self) -> bool;
-    /// Whether rho chooses the value while the setting is unset.
-    fn is_automatic(&self) -> bool;
     /// The method that changes the setting in place of `rho/config/set`,
     /// which refuses it; `None` for a setting `rho/config/set` changes.
     fn changed_through(&self) -> Option<&'static str>;
@@ -165,15 +160,8 @@ impl<S: Default + 'static, T: SettingType> AnySetting<S> for Setting<S, T> {
             overridable_per_project: self.meta.overridable_per_project,
             per_machine: self.meta.per_machine,
             read_only: self.meta.changed_through.is_some(),
+            automatic: T::AUTOMATIC,
         }
-    }
-
-    fn takes_unlimited(&self) -> bool {
-        T::TAKES_UNLIMITED
-    }
-
-    fn is_automatic(&self) -> bool {
-        T::AUTOMATIC
     }
 
     fn changed_through(&self) -> Option<&'static str> {
@@ -302,9 +290,6 @@ pub(crate) fn path_starts_with(path: &[String], key: &str) -> bool {
 pub trait SettingType: Sized + PartialEq + Clone + 'static {
     /// Static facts about the values allowed, such as an integer's range.
     type Spec: Sync;
-    /// Whether the type is a number that also takes
-    /// [`SettingValue::UNLIMITED`].
-    const TAKES_UNLIMITED: bool = false;
     /// Whether rho chooses the value while the setting is unset.
     const AUTOMATIC: bool = false;
     fn kind(spec: &Self::Spec) -> SettingKind;
@@ -508,9 +493,13 @@ impl SettingType for Option<u64> {
 /// key here means the setting's default.
 impl SettingType for Option<NonZeroUsize> {
     type Spec = IntegerSpec;
-    const TAKES_UNLIMITED: bool = true;
     fn kind(spec: &IntegerSpec) -> SettingKind {
-        integer_kind(spec)
+        SettingKind::Integer {
+            min: spec.min,
+            max: spec.max,
+            unit: spec.unit,
+            unlimited: true,
+        }
     }
     fn read(doc: &ConfigDocument, key: &str, spec: &IntegerSpec) -> Result<Option<Self>, String> {
         let Some(value) = read_value(doc, key)? else {
@@ -564,6 +553,7 @@ fn integer_kind(spec: &IntegerSpec) -> SettingKind {
         min: spec.min,
         max: spec.max,
         unit: spec.unit,
+        unlimited: false,
     }
 }
 

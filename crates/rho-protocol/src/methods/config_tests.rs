@@ -16,6 +16,7 @@ fn spec(per_machine: bool, read_only: bool) -> SettingSpec {
         overridable_per_project: false,
         per_machine,
         read_only,
+        automatic: false,
     }
 }
 

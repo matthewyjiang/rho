@@ -160,6 +160,13 @@ impl<'de> Deserialize<'de> for LookDepth {
 pub(super) fn requested<'de, D: Deserializer<'de>>(de: D) -> Result<Option<BotLook>, D::Error> {
     match Value::deserialize(de)? {
         Value::Null => Ok(None),
+        look => given(look).map(Some).map_err(D::Error::custom),
+    }
+}
+
+/// The look in a request; the error names its part that is wrong.
+pub(super) fn given<'de, D: Deserializer<'de>>(de: D) -> Result<BotLook, D::Error> {
+    match Value::deserialize(de)? {
         object @ Value::Object(_) => {
             serde_path_to_error::deserialize(object).map_err(D::Error::custom)
         }

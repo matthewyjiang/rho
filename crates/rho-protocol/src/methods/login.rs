@@ -162,19 +162,6 @@ impl fmt::Debug for LoginPrompt {
 pub struct AuthLoginFinishedParams {
     pub login: LoginId,
     pub outcome: LoginOutcome,
-    /// For a login that `succeeded`, the provider's model lists the daemon
-    /// fetched with the new credential before it said so, and how each
-    /// fetch went; empty for a provider that lists no models, and for any
-    /// other outcome.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): move `refreshed` into `LoginOutcome::Succeeded`, the only outcome that has it.
-    ///
-    /// `Succeeded` is a unit variant, so a field there would break every
-    /// match on it; send it with [`crate::LoginRelay::succeed`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub refreshed: Vec<ModelListRefresh>,
 }
 
 /// How a login ended. A login that saved a credential applies to every
@@ -192,7 +179,13 @@ pub enum LoginOutcome {
     /// The daemon saved the credential: once the provider approved the
     /// login, or, for a provider that sends no confirmation, the credential
     /// its prompt asked the user to approve.
-    Succeeded,
+    Succeeded {
+        /// The provider's model lists the daemon fetched with the new
+        /// credential before it said so, and how each fetch went; empty for
+        /// a provider that lists no models.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refreshed: Vec<ModelListRefresh>,
+    },
     /// The login failed; `message` says why, for a person.
     Failed { message: String },
     /// A client cancelled it ([`AUTH_LOGIN_CANCEL`]).

@@ -260,7 +260,7 @@ fn finished(auth: &str, outcome: LoginOutcome) -> anyhow::Result<()> {
         // An Ollama Cloud device key saves before the user approves it, and
         // the prompt said to approve it, so this claims the save, not the
         // approval.
-        LoginOutcome::Succeeded => {
+        LoginOutcome::Succeeded { .. } => {
             // An AWS login saves nothing: the AWS CLI keeps its session.
             let aws_cli = rho_providers::provider::resolve_auth_mode(auth).is_some_and(|(_, mode)| {
                 matches!(

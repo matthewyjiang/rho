@@ -348,7 +348,7 @@ async fn host_answer(
         // ACP has no masked field, so an ACP client never declares either
         // secret capability and its sessions never ask; one that a client
         // which masks opened is that client's to answer.
-        Ask::Secret(_) | Ask::SessionSecret(_) => Ok(None),
+        Ask::SessionSecret(_) => Ok(None),
         // `Unknown`, or an ask a newer daemon sends: the host cannot answer
         // it, and another client may.
         _ => Ok(None),

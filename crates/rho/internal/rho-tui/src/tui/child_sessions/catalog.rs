@@ -181,7 +181,7 @@ impl Catalog<'_> {
         let unlisted = offered.is_some() && saved.model.is_some() && choice.is_none();
         let unavailable = match (runtime, info) {
             (AgentRuntime::Unknown, _) => Some("Rho can't read the saved runtime.".into()),
-            (_, Some(info)) => info.unavailable.clone(),
+            (_, Some(info)) => info.unavailable.as_ref().map(|why| why.reason.clone()),
             (AgentRuntime::Rho, None) => None,
             (_, None) => self
                 .runtimes

@@ -40,7 +40,7 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
         ));
     };
     let name = &found.name;
-    if found.kind == Some(DeviceKind::Peer) {
+    if found.kind == DeviceKind::Peer {
         return Err(could_not_say(
             &what,
             &format!(

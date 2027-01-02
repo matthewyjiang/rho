@@ -215,9 +215,20 @@ impl Fake {
         )
     }
 
+    /// The daemon's bot, added if it has none.
+    pub fn bot(&self) -> Bots {
+        let bots = self.bots();
+        if bots.shown().bot.is_none() {
+            let face = rho_protocol::BotFace::default();
+            bots.add(&rho_protocol::BotAddParams::new("matt-rho", face))
+                .unwrap();
+        }
+        bots
+    }
+
     /// A bot in [`CHANNEL`], where John can ask, connected and read so far.
     pub async fn in_channel(&self) -> Bots {
-        let bots = self.bots();
+        let bots = self.bot();
         bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
         self.connect(&bots);
         bots.add_channel(CHANNEL).await.unwrap();

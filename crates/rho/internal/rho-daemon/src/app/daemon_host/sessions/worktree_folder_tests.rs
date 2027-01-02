@@ -280,8 +280,10 @@ async fn a_folder_goes_only_when_all_in_it_may() {
     let unmerged = || WorktreeInFolderVerdict::Unmerged {
         base: "main".to_owned(),
     };
-    let merged = || WorktreeVerdict::Merged {
-        base: "main".to_owned(),
+    let merged = || WorktreeVerdict::MergedFolder {
+        worktrees: ["api", "libs/auth", "web"]
+            .map(|at| rho_protocol::MergedWorktree::new(at.into(), "main"))
+            .to_vec(),
     };
     let cases: [(&str, Edit, WorktreeVerdict); 11] = [
         ("nothing", |_| {}, merged()),

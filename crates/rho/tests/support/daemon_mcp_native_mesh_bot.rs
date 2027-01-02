@@ -22,8 +22,8 @@ async fn the_other_machines_private_chat_is_not_there() {
     let served = serve_bridge(&b).await;
     let linked = Linked::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
     let add = BotAddParams::new("probe", BotFace::Cat);
-    linked.b_client.request::<BotAdd>(&add).await.unwrap();
-    let open = BotOpenParams::default();
+    let bot = linked.b_client.request::<BotAdd>(&add).await.unwrap().id;
+    let open = BotOpenParams::new(bot.clone());
     let chat = linked.b_client.request::<BotOpen>(&open).await.unwrap();
     let other = linked.b.new_session(&linked.b_client).await;
     // Both are saved, so either could be listed.
@@ -38,7 +38,7 @@ async fn the_other_machines_private_chat_is_not_there() {
     let listed: Vec<&Value> = listed.map(|entry| &entry["session"]).collect();
     let read = |session| json!({"action": "read", "session": format!("b:{session}")});
     let read_it = linked.ask(read(&chat.session)).await.unwrap_err();
-    let remove = BotRemoveParams::default();
+    let remove = BotRemoveParams::new(bot);
     linked.b_client.request::<BotRemove>(&remove).await.unwrap();
     let read_the_old = linked.ask(read(&chat.session)).await.unwrap_err();
 

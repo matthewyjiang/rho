@@ -6,7 +6,7 @@ use rho_protocol::{
         SharedEffect, SharedItem, SharedMachine, SharedSettings, SharedSetup, SharedStatus,
         SharedUnavailable, SharedValue, CONVERSATION_MODEL,
     },
-    ConfigSchemaAnswer, DaemonId, DaemonIdentity, LinkState, LinkedMachine,
+    ConfigSchema, DaemonId, DaemonIdentity, LinkState, LinkedMachine,
 };
 use serde::Serialize;
 
@@ -207,7 +207,7 @@ impl View {
 
     pub fn new(
         setup: SharedSetup,
-        settings: ConfigSchemaAnswer,
+        settings: ConfigSchema,
         mut this_machine: DaemonIdentity,
         mut machines: Result<Vec<LinkedMachine>, String>,
     ) -> Self {

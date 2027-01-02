@@ -69,7 +69,6 @@ impl MachineForge for GhCli {
         login: &'a ForgeLogin,
         pr: &'a PullRequestId,
         action: ForgePullRequestAction,
-        _seen: Option<String>,
     ) -> BoxFuture<'a, Result<(), RpcError>> {
         Box::pin(async move {
             if matches!(action, ForgePullRequestAction::Custom { .. }) {
@@ -125,10 +124,9 @@ impl MachineForge for ScriptForge {
         _login: &'a ForgeLogin,
         pr: &'a PullRequestId,
         action: ForgePullRequestAction,
-        seen: Option<String>,
     ) -> BoxFuture<'a, Result<(), RpcError>> {
         Box::pin(async move {
-            self.act(&PrId::from(pr), action, seen)
+            self.act(&PrId::from(pr), action)
                 .await
                 .map_err(|error| RpcError::new(ErrorCode::HostCallFailed, error.message))
         })

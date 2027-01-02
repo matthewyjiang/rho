@@ -4,8 +4,8 @@ use futures_util::future::join_all;
 use rho_protocol::{
     forge_adapter::Status,
     methods::{
-        ForgeKind, ForgeSource, ForgeState, GhAccount, GhAuth, GhFoundBy, GhState, HostPath,
-        ListedForge, FORGE_DEADLINE_SECS,
+        ForgeKind, ForgeSource, ForgeState, GhAccount, GhAuth, GhFoundBy, HostPath, ListedForge,
+        FORGE_DEADLINE_SECS,
     },
 };
 use tokio::time::timeout_at;
@@ -174,29 +174,22 @@ impl ForgeListing<'_> {
             Ok(Err(error)) => return said(None, broken(error.message)),
             Err(_) => return said(None, late()),
         };
-        let asked = state_of(found.0.clone(), self.environment, of);
-        let state = match timeout_at(self.deadline, asked).await {
-            Ok(Ok(GhState::Ready { version, accounts })) => {
-                return Said {
-                    found: Some(found),
-                    state: ForgeState::Ready {
-                        version: Some(version),
-                    },
-                    accounts,
-                }
-            }
-            Ok(Ok(GhState::Broken { why })) => broken(why),
-            Ok(Ok(_)) => ForgeState::Unknown,
-            Ok(Err(error)) => broken(error.message),
+        let asked = state_of(&found.0, self.environment, of);
+        let (state, accounts) = match timeout_at(self.deadline, asked).await {
+            Ok(asked) => asked,
             Err(_) => {
                 tracing::warn!(target: "rho_coding_agent::app::pull_requests::provider::list",
                     deadline_secs = FORGE_DEADLINE_SECS,
                     "a gh didn't say how it is in time, so it was killed"
                 );
-                late()
+                (late(), Vec::new())
             }
         };
-        said(Some(found), state)
+        Said {
+            found: Some(found),
+            state,
+            accounts,
+        }
     }
 }
 

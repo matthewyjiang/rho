@@ -134,8 +134,7 @@ async fn set_looks(
     name: Option<String>,
     look: Option<BotFaceName>,
 ) -> anyhow::Result<()> {
-    let mut params = BotSetParams::new(name, look.map(face));
-    params.bot_id = Some(client.id.clone());
+    let params = BotSetParams::new(client.id.clone(), name, look.map(face));
     let set = client.rpc.request::<methods::BotSet>(&params).await?;
     println!("Changed {}", bot(client).await?.name);
     if let Some(why) = set.discord_picture_failed {
@@ -148,8 +147,7 @@ async fn set_looks(
 async fn remove(client: &Selected<'_>, yes: bool) -> anyhow::Result<()> {
     let name = bot(client).await?.name;
     if yes || agreed(client, BotPart::Whole, &format!("Delete {name}?")).await? {
-        let mut params = BotRemoveParams::default();
-        params.bot_id = Some(client.id.clone());
+        let params = BotRemoveParams::new(client.id.clone());
         client.rpc.request::<methods::BotRemove>(&params).await?;
         println!("Deleted {name}");
     }
@@ -162,8 +160,7 @@ async fn remove_discord(client: &Selected<'_>) -> anyhow::Result<()> {
     let name = bot(client).await?.name;
     let question = format!("Take {name} off Discord?");
     if agreed(client, BotPart::Discord, &question).await? {
-        let mut params = BotDiscordRemoveParams::default();
-        params.bot_id = Some(client.id.clone());
+        let params = BotDiscordRemoveParams::new(client.id.clone());
         client
             .rpc
             .request::<methods::BotDiscordRemove>(&params)
@@ -180,8 +177,7 @@ async fn remove_channel(client: &Selected<'_>, channel: &BotChannel) -> anyhow::
         channel: channel.id.clone(),
     };
     if agreed(client, part, &format!("Remove #{}?", channel.name)).await? {
-        let mut params = BotChannelParams::new(&channel.id);
-        params.bot_id = Some(client.id.clone());
+        let params = BotChannelParams::new(client.id.clone(), &channel.id);
         client
             .rpc
             .request::<methods::BotChannelRemove>(&params)
@@ -200,8 +196,7 @@ async fn agreed(client: &Selected<'_>, part: BotPart, question: &str) -> anyhow:
         BotPart::Whole => "Sessions it started, and everything on Discord",
         _ => "The bot's Rho chat and memory, sessions it started, and everything on Discord",
     };
-    let mut params = BotRemovalParams::new(part);
-    params.bot_id = Some(client.id.clone());
+    let params = BotRemovalParams::new(client.id.clone(), part);
     let removal = client
         .rpc
         .request::<methods::BotRemovalRead>(&params)
@@ -248,8 +243,7 @@ pub(super) async fn open_chat(target: BotTarget<'_>) -> anyhow::Result<SessionId
                 .0
         }
     };
-    let mut params = BotOpenParams::default();
-    params.bot_id = Some(client.id);
+    let params = BotOpenParams::new(client.id);
     let opened = rho.client.request::<methods::BotOpen>(&params).await;
     Ok(opened.map_err(plain)?.session)
 }
@@ -296,13 +290,12 @@ async fn add_discord(
     println!("Create an app and copy its token");
     let token =
         secret_input::read_prompted("Token", &format!("Token {}: ", "(hidden)".dim())).await?;
-    let mut params = BotDiscordAddParams::new(SecretValue::new(token));
-    params.bot_id = Some(client.id.clone());
+    let params = BotDiscordAddParams::new(client.id.clone(), SecretValue::new(token));
     let added = client
         .rpc
         .request::<methods::BotDiscordAdd>(&params)
         .await?;
-    let bot = client.read_bot(added)?;
+    let bot = added.bot.context(REMOVED)?;
     let signed_in = format!("Signed in as {}", bot.name);
     let discord = on_discord(bot)?;
     println!("{} · yours, {}\n", signed_in.green(), discord.owner);
@@ -387,8 +380,7 @@ async fn set_up_channel(
     };
     let chosen = choose("Channel", &mut channels, line, |_, _| {}).await?;
     let channel = &channels[chosen];
-    let mut params = BotChannelParams::new(&channel.id);
-    params.bot_id = Some(client.id.clone());
+    let params = BotChannelParams::new(client.id.clone(), &channel.id);
     client
         .rpc
         .request::<methods::BotChannelAdd>(&params)
@@ -433,8 +425,8 @@ async fn choose_access(client: &Selected<'_>, channel: &str) -> anyhow::Result<(
     .await?;
     for (account, before) in accounts.iter().zip(&before) {
         if account.level != before.level {
-            let mut params = BotChannelLevelParams::new(channel, &account.id, account.level);
-            params.bot_id = Some(client.id.clone());
+            let params =
+                BotChannelLevelParams::new(client.id.clone(), channel, &account.id, account.level);
             client
                 .rpc
                 .request::<methods::BotChannelSetLevel>(&params)
@@ -487,13 +479,13 @@ async fn can_read(client: &Selected<'_>, channel: &str, folder: &Path) -> anyhow
         let (name, path) = folder.split_once(':')?;
         Some((machines.find(|machine| machine.name == name)?.id, path))
     });
-    let mut params = match there {
+    let bot = client.id.clone();
+    let params = match there {
         Some((machine, path)) => {
-            BotChannelCanReadParams::new(channel, path.into(), /*allowed*/ true).on(machine)
+            BotChannelCanReadParams::new(bot, channel, path.into(), /*allowed*/ true).on(machine)
         }
-        None => BotChannelCanReadParams::new(channel, full(folder)?, /*allowed*/ true),
+        None => BotChannelCanReadParams::new(bot, channel, full(folder)?, /*allowed*/ true),
     };
-    params.bot_id = Some(client.id.clone());
     let read = client.rpc.request::<methods::BotChannelCanRead>(&params);
     read.await.map(drop).map_err(plain)
 }
@@ -558,8 +550,7 @@ async fn choices(client: &Selected<'_>) -> anyhow::Result<Vec<BotVisibleChannel>
 }
 
 async fn visible(client: &Selected<'_>) -> anyhow::Result<Vec<BotVisibleChannel>> {
-    let mut params = BotChannelsParams::default();
-    params.bot_id = Some(client.id.clone());
+    let params = BotChannelsParams::new(client.id.clone());
     Ok(client
         .rpc
         .request::<methods::BotChannels>(&params)
@@ -568,8 +559,7 @@ async fn visible(client: &Selected<'_>) -> anyhow::Result<Vec<BotVisibleChannel>
 }
 
 async fn writers(client: &Selected<'_>, channel: &str) -> anyhow::Result<Vec<BotAccount>> {
-    let mut params = BotChannelParams::new(channel);
-    params.bot_id = Some(client.id.clone());
+    let params = BotChannelParams::new(client.id.clone(), channel);
     Ok(client
         .rpc
         .request::<methods::BotChannelWriters>(&params)

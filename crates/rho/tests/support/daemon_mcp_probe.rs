@@ -7,7 +7,7 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::McpProbe, ClientEnvironment, McpProbeDraft, McpProbeOutcome, McpProbeParams,
-    McpProbeSecret, McpProbeServer, McpSecretKind, McpSecretSlot,
+    McpProbeSecret, McpProbeServer, McpSecretKind, McpSecretSlot, McpToolInfo,
 };
 use serde_json::{json, Value};
 
@@ -184,7 +184,11 @@ async fn a_client_tests_saved_and_draft_mcp_servers_without_writing_anything() {
     let connected = |version: &str| McpProbeOutcome::Connected {
         server_name: Some("probe".to_owned()),
         server_version: Some(version.to_owned()),
-        tools: vec!["search".to_owned()],
+        tools: vec![McpToolInfo::new(
+            "search",
+            /*read_only*/ Some(false),
+            /*read_only_hint*/ None,
+        )],
         elapsed_ms: 0,
     };
     let needs_token = McpProbeOutcome::NeedsSecret {

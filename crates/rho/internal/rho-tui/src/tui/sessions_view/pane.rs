@@ -102,10 +102,6 @@ fn ask_lines(request: &InputRequest, width: usize) -> Vec<Line<'static>> {
                 }
             }
         }
-        Ask::Secret(secret) => add(
-            &format!("{} for {}", secret.name, secret.server),
-            Theme::warning(),
-        ),
         Ask::SessionSecret(secret) => add(&secret.name, Theme::warning()),
         // `Ask` is non-exhaustive.
         _ => add("asks something this rho cannot show", Theme::dim()),

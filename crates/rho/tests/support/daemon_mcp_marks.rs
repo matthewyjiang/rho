@@ -5,8 +5,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{McpConfigGet, McpConfigSet, McpList, McpProbe, SessionMcp, SessionMcpReload},
     Client, ClientEnvironment, McpConfigGetParams, McpConfigSetParams, McpListParams,
-    McpProbeParams, McpProbeServer, McpServer, McpServerChange, McpToolInfo, SecretMap, SessionId,
-    SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionSetup,
+    McpProbeOutcome, McpProbeParams, McpProbeServer, McpServer, McpServerChange, McpToolInfo,
+    SecretMap, SessionId, SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams,
+    SessionSetup,
 };
 use serde_json::json;
 
@@ -116,6 +117,9 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
         ))
         .await
         .unwrap();
+    let McpProbeOutcome::Connected { tools: probed, .. } = probed.outcome else {
+        panic!("the saved server did not connect");
+    };
     let reloaded = client
         .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session.clone()))
         .await
@@ -154,7 +158,7 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
         (
             before,
             after,
-            probed.tools,
+            probed,
             reloaded.outcome,
             listed.servers[0].seen.is_some(),
             brought
@@ -162,7 +166,7 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
         (
             Some(shown(Some(false), Some(false), Some(true))),
             Some(shown(Some(true), Some(false), Some(true))),
-            Some(shown(Some(true), Some(false), None)),
+            shown(Some(true), Some(false), None),
             SessionMcpReloadOutcome::Reloaded {
                 kept: vec!["tracker".to_owned()],
                 started: Vec::new(),

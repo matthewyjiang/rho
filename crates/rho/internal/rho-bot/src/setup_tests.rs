@@ -1,7 +1,7 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_gateways::discord::gateway::Event;
-use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
+use rho_protocol::{Bot, BotEntry, BotFace, BotLevel, SecretValue};
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -20,7 +20,7 @@ use super::super::{
 #[tokio::test]
 async fn a_bot_that_is_refused_changes_nothing() {
     let fake = Fake::start().await;
-    let bots = fake.bots();
+    let bots = fake.bot();
     let add = async |token: &str| bots.add_discord(&SecretValue::new(token)).await;
     assert_eq!(add("wrong").await, Err(Refused::BadToken));
     assert_eq!(add("two words").await, Err(Refused::NotAToken));
@@ -28,7 +28,7 @@ async fn a_bot_that_is_refused_changes_nothing() {
     assert_eq!(add(TOKEN).await, Err(Refused::Team));
     assert!(fake.world().profile_changes.is_empty());
     assert!(!fake.has_token());
-    assert!(!fake.file().exists());
+    assert!(bots.shown().bot.unwrap().discord.is_none());
 
     fake.world().app = app("9");
     add(TOKEN).await.unwrap();
@@ -65,7 +65,8 @@ async fn a_bot_need_not_be_on_discord() {
     let bots = fake.bots();
     assert_eq!(
         bots.shown(),
-        BotState::new(
+        BotEntry::new(
+            bots.bot_id(),
             Some(Bot::new("rho", BotFace::Cat, None, None)),
             /*removal_waits*/ None
         )
@@ -86,7 +87,7 @@ async fn a_bot_need_not_be_on_discord() {
     let added = bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert!(added.bot.unwrap().discord.is_some());
     fake.remove(&bots, Part::Whole).await;
-    assert_eq!(bots.shown(), BotState::default());
+    assert_eq!(bots.shown().bot, None);
 }
 
 // Covers: a revoked level given back, or a channel no longer heard, by a
@@ -189,7 +190,11 @@ async fn a_bot_is_what_its_person_makes_it() {
         unknown
     );
     assert_eq!(
-        bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None)),
+        bots.set(&rho_protocol::BotSetParams::new(
+            bots.bot_id(),
+            Some("Pip".into()),
+            None
+        )),
         Err(Refused::NoBot)
     );
     assert!(!fake.file().exists());
@@ -201,9 +206,14 @@ async fn a_bot_is_what_its_person_makes_it() {
         bots.add(&rho_protocol::BotAddParams::new("Pop", BotFace::Cat)),
         another
     );
-    bots.set(&rho_protocol::BotSetParams::new(None, Some(BotFace::Cloud)))
-        .unwrap();
+    bots.set(&rho_protocol::BotSetParams::new(
+        bots.bot_id(),
+        None,
+        Some(BotFace::Cloud),
+    ))
+    .unwrap();
     let refused = bots.set(&rho_protocol::BotSetParams::new(
+        bots.bot_id(),
         Some("Pop".into()),
         Some(BotFace::Unknown),
     ));
@@ -220,26 +230,32 @@ async fn a_bot_is_what_its_person_makes_it() {
 #[tokio::test]
 async fn custom_look_survives_rename_and_sign_in_until_a_face_replaces_it() {
     let fake = Fake::start().await;
-    let mut add = rho_protocol::BotAddParams::new("Kit", BotFace::Bunny);
-    add.look = Some(
-        serde_json::from_value(json!({
-            "shape":"cat", "material":"metal", "body":"#123456", "eyes":"#ffffff", "depth":6
-        }))
-        .unwrap(),
-    );
+    let look: rho_protocol::BotLook = serde_json::from_value(json!({
+        "shape":"cat", "material":"metal", "body":"#123456", "eyes":"#ffffff", "depth":6
+    }))
+    .unwrap();
+    let add = rho_protocol::BotAddParams::new("Kit", look.clone());
     fake.bots().add(&add).unwrap();
     let bots = fake.bots();
-    bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None))
-        .unwrap();
+    bots.set(&rho_protocol::BotSetParams::new(
+        bots.bot_id(),
+        Some("Pip".into()),
+        None,
+    ))
+    .unwrap();
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert!(fake.world().profile_changes.is_empty());
     let saved = fake.bots().shown().bot.unwrap();
     assert_eq!(
         (saved.name.as_str(), saved.face, saved.look),
-        ("Pip", BotFace::Cat, add.look)
+        ("Pip", BotFace::Cat, Some(look))
     );
-    bots.set(&rho_protocol::BotSetParams::new(None, Some(BotFace::Cat)))
-        .unwrap();
+    bots.set(&rho_protocol::BotSetParams::new(
+        bots.bot_id(),
+        None,
+        Some(BotFace::Cat),
+    ))
+    .unwrap();
     assert_eq!(fake.bots().shown().bot.unwrap().look, None);
 }
 
@@ -272,8 +288,12 @@ async fn rename_preserves_old_and_future_records() {
         let bots = fake.bots();
         let shown = bots.shown().bot.unwrap();
         assert_eq!((shown.face, shown.look.is_some()), (BotFace::Cat, drawable));
-        bots.set(&rho_protocol::BotSetParams::new(Some("Pip".into()), None))
-            .unwrap();
+        bots.set(&rho_protocol::BotSetParams::new(
+            bots.bot_id(),
+            Some("Pip".into()),
+            None,
+        ))
+        .unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
         bot["name"] = json!("Pip");
@@ -288,25 +308,20 @@ async fn setup_fills_an_empty_discord_picture() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
     for (face, name) in [
-        (None, "chat"),
-        (Some(BotFace::Cat), "cat"),
-        (Some(BotFace::Bunny), "bunny"),
-        (Some(BotFace::Cloud), "cloud"),
-        (Some(BotFace::Shield), "shield"),
-        (Some(BotFace::Sprout), "sprout"),
+        (BotFace::Chat, "chat"),
+        (BotFace::Cat, "cat"),
+        (BotFace::Bunny, "bunny"),
+        (BotFace::Cloud, "cloud"),
+        (BotFace::Shield, "shield"),
+        (BotFace::Sprout, "sprout"),
     ] {
         let fake = Fake::start().await;
         let registry = BotRegistry::new(fake.bots());
         let token = SecretValue::new(TOKEN);
-        let bots = if let Some(face) = face {
-            let bot = registry
-                .create(&rho_protocol::BotAddParams::new("rho", face))
-                .unwrap();
-            bot.add_discord(&token).await.unwrap();
-            bot
-        } else {
-            registry.create_discord(&token).await.unwrap()
-        };
+        let bots = registry
+            .create(&rho_protocol::BotAddParams::new("rho", face))
+            .unwrap();
+        bots.add_discord(&token).await.unwrap();
         assert_eq!(fake.world().profile_changes.len(), 1);
         bots.add_discord(&token).await.unwrap();
         let world = fake.world();
@@ -338,7 +353,7 @@ async fn setup_needs_a_confirmed_empty_profile() {
     ] {
         let fake = Fake::start().await;
         fake.world().profile = profile;
-        fake.bots()
+        fake.bot()
             .add_discord(&SecretValue::new(TOKEN))
             .await
             .unwrap();
@@ -352,26 +367,11 @@ async fn setup_needs_a_confirmed_empty_profile() {
 async fn setup_keeps_the_bot_if_discord_refuses_the_picture() {
     let fake = Fake::start().await;
     fake.world().refuses = Some(50013);
-    let bots = fake.bots();
+    let bots = fake.bot();
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert_eq!(fake.world().profile_changes.len(), 1);
     assert!(fake.has_token());
     assert!(bots.api().await.is_ok());
-}
-
-// Covers: updating Discord before the new bot has a registered address
-// Owner: runtime contract
-#[tokio::test]
-async fn an_unregistered_bot_cannot_change_the_profile() {
-    let fake = Fake::start().await;
-    let result = fake
-        .bots()
-        .sign_in(&SecretValue::new(TOKEN), /*creating*/ true, || {
-            Err(Refused::ApplicationInUse)
-        })
-        .await;
-    assert_eq!(result, Err(Refused::ApplicationInUse));
-    assert!(fake.world().profile_changes.is_empty());
 }
 
 // Covers: a stalled Discord profile request blocking setup and removal
@@ -381,7 +381,7 @@ async fn a_stalled_profile_cannot_hold_the_sign_in_lock() {
     let fake = Fake::start().await;
     let (started, waiting) = tokio::sync::oneshot::channel();
     fake.world().stall_profile = Some(started);
-    let bots = fake.bots();
+    let bots = fake.bot();
     let token = SecretValue::new(TOKEN);
     let mut setup = std::pin::pin!(bots.add_discord(&token));
     tokio::select! {

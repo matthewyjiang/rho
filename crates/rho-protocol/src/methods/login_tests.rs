@@ -93,7 +93,12 @@ fn login_messages_travel_in_their_wire_form() {
         }),
     );
     for (outcome, wire) in [
-        (LoginOutcome::Succeeded, json!({"type": "succeeded"})),
+        (
+            LoginOutcome::Succeeded {
+                refreshed: Vec::new(),
+            },
+            json!({"type": "succeeded"}),
+        ),
         (
             LoginOutcome::Failed {
                 message: "the code expired".into(),
@@ -106,7 +111,6 @@ fn login_messages_travel_in_their_wire_form() {
             AuthLoginFinishedParams {
                 login: LoginId::new("l1"),
                 outcome,
-                refreshed: Vec::new(),
             },
             json!({"login": "l1", "outcome": wire}),
         );

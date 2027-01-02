@@ -336,8 +336,6 @@ pub(super) enum LoginUpdate {
     Finished {
         login: LoginId,
         outcome: LoginOutcome,
-        /// The model lists the daemon fetched once it saved the login.
-        refreshed: Vec<rho_protocol::ModelListRefresh>,
     },
     /// The connection it belonged to closed, which cancelled it.
     Lost,

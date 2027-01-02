@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::FixedOffset;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    AwayReason, DaemonId, DaemonIdentity, Device, DeviceClientId, LinkGrant, LinkPath, LinkState,
-    LinkedMachine, PendingRemoval, PendingRevoke, PendingRevokeState, PermissionMode,
+    AwayReason, DaemonId, DaemonIdentity, Device, DeviceClientId, DeviceKind, LinkGrant, LinkPath,
+    LinkState, LinkedMachine, PendingRemoval, PendingRevoke, PendingRevokeState, PermissionMode,
     PushEnvironment, RevokePendingOn,
 };
 
@@ -31,7 +31,7 @@ fn reader() -> Reader {
 }
 
 fn device(name: &str, platform: &str) -> Device {
-    let mut device = Device::new(name);
+    let mut device = Device::new(name, DeviceKind::App);
     device.platform = Some(platform.to_owned());
     device
 }

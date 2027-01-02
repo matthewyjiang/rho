@@ -43,7 +43,6 @@ use futures_util::future::join_all;
 use rho_protocol::{
     ErrorCode, RpcError, WorktreeContents, WorktreeDeleteOutcome, WorktreeDeleteResult,
     WorktreeDeletion, WorktreeFolder, WorktreeInFolderRefusal, WorktreeRefusal, WorktreeToDelete,
-    WorktreeVerdict,
 };
 
 use super::{
@@ -756,7 +755,7 @@ impl Sessions {
                 origin: worktree.origin.clone(),
                 head: wire_head(head),
                 verdict: match self.removable(worktree, job, &checked).await {
-                    Ok(Removable { base, .. }) => WorktreeVerdict::Merged { base },
+                    Ok(Removable { merged, .. }) => merged,
                     Err(kept) => kept,
                 },
                 stale,

@@ -8,14 +8,14 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        ConfigGet, ConfigSchemaAnswered, ConfigSet, JobList, SessionCancel, SessionConfigure,
+        ConfigGet, ConfigSchemaMethod, ConfigSet, JobList, SessionCancel, SessionConfigure,
         SessionList, SessionNew,
     },
     AgentRuntime, Budget, ChildInfo, ChildRole, Client, ConfigGetParams, ConfigLayer,
     ConfigNamespace, ConfigSchemaParams, ConfigSetParams, IdleWake, JobListParams, JobState,
     JobSummary, MessageOrigin, PermissionMode, QueuePlace, ReasoningLevel, SessionCancelParams,
     SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionListParams,
-    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey,
+    SessionNewParams, SessionNewResponse, SessionOptions, SessionSetup, SettingChange, SettingKey, SettingKind,
     SettingValue, StartedSessionDefaults,
 };
 
@@ -226,13 +226,22 @@ async fn turning_the_agent_cap_off_and_on_applies_at_once() {
     sandbox.set_config("bypass", "agent_concurrency = 1\n");
     let client = sandbox.start_daemon("tool-call").await;
     let schema = client
-        .request::<ConfigSchemaAnswered>(&ConfigSchemaParams {})
+        .request::<ConfigSchemaMethod>(&ConfigSchemaParams {})
         .await
         .unwrap();
-    assert_eq!(
-        schema.unlimited,
-        [SettingKey::new("behavior.agent_concurrency")]
-    );
+    let uncapped: Vec<_> = (schema.settings.iter())
+        .filter(|spec| {
+            matches!(
+                spec.kind,
+                SettingKind::Integer {
+                    unlimited: true,
+                    ..
+                }
+            )
+        })
+        .map(|spec| spec.key.as_str())
+        .collect();
+    assert_eq!(uncapped, ["behavior.agent_concurrency"]);
     let parent = sandbox.new_session(&client).await;
     let [first, second, third] = [
         start_child(&sandbox, &client, &parent).await,

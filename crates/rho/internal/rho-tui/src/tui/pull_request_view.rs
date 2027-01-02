@@ -524,15 +524,10 @@ impl PullRequestView {
         }
     }
 
-    fn want_forge(&mut self, action: ForgePullRequestAction, seen: Option<String>) {
+    fn want_forge(&mut self, action: ForgePullRequestAction) {
         if let Some(id) = self.shown.clone() {
             let target = self.target();
-            self.want(Act::Forge {
-                id,
-                target,
-                action,
-                seen,
-            });
+            self.want(Act::Forge { id, target, action });
         }
     }
 
@@ -612,9 +607,9 @@ impl PullRequestView {
             (KeyModifiers::NONE, KeyCode::Char('c')) => self.begin_comment(),
             (KeyModifiers::NONE, KeyCode::Char('r')) => {
                 if self.allows(PullRequestActionKind::Ready).is_some() {
-                    self.want_forge(ForgePullRequestAction::Ready, /*seen*/ None);
+                    self.want_forge(ForgePullRequestAction::Ready);
                 } else if self.allows(PullRequestActionKind::Draft).is_some() {
-                    self.want_forge(ForgePullRequestAction::Draft, /*seen*/ None);
+                    self.want_forge(ForgePullRequestAction::Draft);
                 }
             }
             (KeyModifiers::NONE, KeyCode::Char('u')) => {
@@ -694,7 +689,7 @@ impl PullRequestView {
                 if body.is_empty() {
                     self.mode = Mode::Browse;
                 } else {
-                    self.want_forge(ForgePullRequestAction::Comment { body }, /*seen*/ None);
+                    self.want_forge(ForgePullRequestAction::Comment { body });
                 }
             }
             _ => {
@@ -746,11 +741,8 @@ impl PullRequestView {
         };
         match confirm.what {
             Asked::Merge { saw, methods } => {
-                let action = ForgePullRequestAction::Merge {
-                    method: methods[0],
-                    head_oid: saw.head_oid,
-                };
-                self.want_forge(action, saw.seen);
+                let action = ForgePullRequestAction::merge(methods[0], saw.head_oid, saw.seen);
+                self.want_forge(action);
             }
             Asked::Unlink(mut linkers) => {
                 let Linker { session, url, .. } = linkers.swap_remove(0);

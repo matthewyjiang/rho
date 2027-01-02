@@ -68,16 +68,6 @@ pub trait ForgeService: Send + Sync {
         unsupported(FORGE_SHOW)
     }
 
-    /// Answers `rho/forge/status`.
-    fn status(
-        &self,
-        caller: Caller,
-        params: ForgeStatusParams,
-    ) -> impl Future<Output = Result<GhStatus, RpcError>> + Send {
-        let _ = (caller, params);
-        unsupported(FORGE_STATUS)
-    }
-
     /// Answers `rho/forge/fetch`.
     fn fetch(
         &self,
@@ -96,7 +86,6 @@ pub(crate) enum ForgeCall {
     Diff(ForgeDiffParams),
     Artifacts(ForgeArtifactsParams),
     Show(ForgeShowParams),
-    Status(ForgeStatusParams),
     Fetch(ForgeFetchParams),
 }
 
@@ -113,7 +102,6 @@ impl ForgeCall {
             FORGE_DIFF => decode_params::<ForgeDiffMethod>(params).map(Self::Diff),
             FORGE_ARTIFACTS => decode_params::<ForgeArtifacts>(params).map(Self::Artifacts),
             FORGE_SHOW => decode_params::<ForgeShow>(params).map(Self::Show),
-            FORGE_STATUS => decode_params::<ForgeStatus>(params).map(Self::Status),
             FORGE_FETCH => decode_params::<ForgeFetch>(params).map(Self::Fetch),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -137,7 +125,6 @@ impl ForgeCall {
                 call.answer::<ForgeArtifacts>(forge.artifacts(caller, params).await)
             }
             Self::Show(params) => call.answer::<ForgeShow>(forge.show(caller, params).await),
-            Self::Status(params) => call.answer::<ForgeStatus>(forge.status(caller, params).await),
             Self::Fetch(params) => call.answer::<ForgeFetch>(forge.fetch(caller, params).await),
         }
     }

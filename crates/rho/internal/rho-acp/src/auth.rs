@@ -312,7 +312,7 @@ enum Step {
 
 fn finished(outcome: LoginOutcome) -> Result<(), AcpError> {
     match outcome {
-        LoginOutcome::Succeeded => Ok(()),
+        LoginOutcome::Succeeded { .. } => Ok(()),
         LoginOutcome::Failed { message } => Err(AcpError::internal_error().data(message)),
         LoginOutcome::Cancelled => Err(AcpError::request_cancelled()),
         // `Unknown`, or an outcome a newer daemon sends.

@@ -197,7 +197,9 @@ fn trouble(
         Trouble::Refused(why) => wire::PullRequestTrouble::NotFound {
             message: why.clone(),
         },
-        Trouble::Failed(ReadError::NotInstalled(_)) => wire::PullRequestTrouble::NotInstalled,
+        Trouble::Failed(ReadError::NotInstalled(_)) => wire::PullRequestTrouble::NotInstalled {
+            host: host.to_owned(),
+        },
         Trouble::Failed(ReadError::SignedOut(_)) => wire::PullRequestTrouble::SignedOut {
             host: host.to_owned(),
         },
@@ -313,11 +315,9 @@ impl From<&Detailed> for wire::PullRequestDetail {
         sent.head.clone_from(head);
         sent.base.clone_from(base);
         sent.body.clone_from(body);
-        let counts = [additions, deletions, changed_files];
-        sent.counts_incomplete = counts.iter().any(|count| count.is_none());
-        sent.additions = additions.unwrap_or_default();
-        sent.deletions = deletions.unwrap_or_default();
-        sent.changed_files = changed_files.unwrap_or_default();
+        sent.additions = *additions;
+        sent.deletions = *deletions;
+        sent.changed_files = *changed_files;
         // An adapter that didn't say.
         let unsaid = wire::PullRequestReview::Unknown;
         sent.review = summary.review.map_or(unsaid, Into::into);

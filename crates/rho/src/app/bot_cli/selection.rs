@@ -26,20 +26,13 @@ impl<'a> Selected<'a> {
             None if in_terminal() => typed("Name: ").await?,
             None => anyhow::bail!("name the bot with `rho bot new NAME`"),
         };
-        let params = BotAddParams::new(name, look.map(face).unwrap_or_default()).additional();
+        let params = BotAddParams::new(name, look.map(face).unwrap_or_default());
         let added = rpc
             .request::<methods::BotAdd>(&params)
             .await
             .map_err(plain)?;
-        let [entry] = added.bots.as_slice() else {
-            anyhow::bail!("daemon didn't return the new bot")
-        };
-        let selected = Self {
-            rpc,
-            id: entry.id.clone(),
-        };
-        let name = selected.read_bot(added)?.name;
-        Ok((selected, name))
+        let name = added.bot.context(REMOVED)?.name;
+        Ok((Self { rpc, id: added.id }, name))
     }
 
     pub(super) async fn resolve(

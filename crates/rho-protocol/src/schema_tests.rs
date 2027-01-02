@@ -250,8 +250,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("FsWrite", reads_as(unseen_kind(), FsWrite::Unknown)),
         ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
         ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
-        ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
-        ("GhStatus", reads_as(unseen_kind(), GhStatus::Unknown)),
         (
             "GhTokenSource",
             reads_as(unseen_kind(), GhTokenSource::Unknown),
@@ -265,8 +263,9 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("HookTools", reads_as(unseen_tag(), HookTools::Unknown)),
         ("HookWarning", reads_as(unseen_tag(), HookWarning::Unknown)),
         (
-            "HooksFileScope",
-            reads_as(unseen(), HooksFileScope::Unknown),
+            // Its scope, which is flattened into it.
+            "HooksFile",
+            reads_as(json!({"scope": "a_newer_value"}), HooksFileScope::Unknown),
         ),
         (
             "HooksFileStatus",
@@ -557,10 +556,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         (
             "SearchLocation",
             reads_as(unseen_kind(), SearchLocation::Unknown),
-        ),
-        (
-            "SecretDestination",
-            reads_as(unseen_kind(), crate::SecretDestination::Unknown),
         ),
         ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
         ("Selection", reads_as(unseen(), Selection::Unknown)),

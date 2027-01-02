@@ -127,12 +127,16 @@ fn viewports_are_optional_on_the_wire() {
     let viewport = BrowserViewport::new(600, 1000);
     let controls = [
         (
-            BrowserControlParams::new(session(), BrowserControlDriver::User),
+            BrowserControlParams::new(session(), BrowserControlDriver::User { viewport: None }),
             json!({"session": "s", "driver": "user"}),
         ),
         (
-            BrowserControlParams::new(session(), BrowserControlDriver::User)
-                .with_viewport(viewport),
+            BrowserControlParams::new(
+                session(),
+                BrowserControlDriver::User {
+                    viewport: Some(viewport),
+                },
+            ),
             json!({"session": "s", "driver": "user", "viewport": {"width": 600, "height": 1000}}),
         ),
     ];

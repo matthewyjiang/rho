@@ -1,5 +1,4 @@
-//! A machine's bot addresses. Each record commits independently; a named
-//! record (even a tombstone) means old, unqualified callers must never choose.
+//! A machine's bot addresses. Each record commits independently.
 
 use rho_gateways::discord::ids::ApplicationId;
 use std::{
@@ -8,7 +7,7 @@ use std::{
     sync::{atomic::Ordering, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{BotAddParams, SecretValue, SessionId};
+use rho_protocol::{BotAddParams, BotId, SessionId};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -29,8 +28,6 @@ pub struct BotRegistry {
 pub(super) struct Directory {
     members: Mutex<Members>,
     changed: watch::Sender<()>,
-    /// First sign-in needs an empty machine. Other creations can run together.
-    pub(super) creating: tokio::sync::RwLock<()>,
 }
 
 /// Never take a bot lock or do I/O while holding this lock.
@@ -149,7 +146,7 @@ impl BotRegistry {
         Ok(())
     }
 
-    fn readable(&self) -> Result<(), Refused> {
+    pub fn readable(&self) -> Result<(), Refused> {
         match &self.unreadable {
             Some(error) => Err(error.clone()),
             None => Ok(()),
@@ -158,14 +155,6 @@ impl BotRegistry {
 
     pub fn legacy(&self) -> &Bots {
         &self.legacy
-    }
-
-    pub fn single(&self) -> Result<&Bots, Refused> {
-        self.readable()?;
-        if self.legacy.retired() || self.directory.members().ever_named {
-            return Err(Refused::ChooseBot);
-        }
-        Ok(&self.legacy)
     }
 
     pub fn all(&self) -> Vec<Bots> {
@@ -217,15 +206,6 @@ impl BotRegistry {
 
     pub fn create(&self, params: &BotAddParams) -> Result<Bots, Refused> {
         self.readable()?;
-        let _creating = self
-            .directory
-            .creating
-            .try_read()
-            .map_err(|_| Refused::Creating)?;
-        if !params.additional {
-            self.single()?.add(params)?;
-            return Ok(self.legacy.clone());
-        }
         if !self.directory.members().ever_named && !self.legacy.retired() {
             match self.legacy.add(params) {
                 Ok(_) => return Ok(self.legacy.clone()),
@@ -243,40 +223,6 @@ impl BotRegistry {
     fn fresh(&self) -> Bots {
         let identity = Identity::new(self.state_dir(), BotRoot::Named(Uuid::new_v4()));
         self.legacy.named(identity, Record::default())
-    }
-
-    pub async fn create_discord(&self, token: &SecretValue) -> Result<Bots, Refused> {
-        self.readable()?;
-        let _creating = self
-            .directory
-            .creating
-            .try_write()
-            .map_err(|_| Refused::Creating)?;
-        if !self.directory.members().named.is_empty() {
-            return Err(Refused::ChooseBot);
-        }
-        {
-            let state = self.legacy.state();
-            state.record.refuse_while_removing(&state.live)?;
-            if let Some(bot) = &state.record.bot {
-                return Err(Refused::AnotherBot(bot.name.clone()));
-            }
-        }
-        let fresh = self.legacy.retired() || self.directory.members().ever_named;
-        let bot = if fresh {
-            self.fresh()
-        } else {
-            self.legacy.clone()
-        };
-        bot.sign_in(token, /*creating*/ true, || {
-            if fresh {
-                self.register(&bot)?;
-                self.directory.notify();
-            }
-            Ok(())
-        })
-        .await?;
-        Ok(bot)
     }
 
     pub fn claims_session(&self, session: &str) -> bool {
@@ -313,6 +259,11 @@ impl BotRegistry {
 impl Bots {
     pub fn id(&self) -> Uuid {
         self.0.identity.id
+    }
+
+    /// Its [`Self::id`], as clients name it.
+    pub fn bot_id(&self) -> BotId {
+        BotId::new(self.id().to_string())
     }
 
     pub fn root(&self) -> BotRoot {

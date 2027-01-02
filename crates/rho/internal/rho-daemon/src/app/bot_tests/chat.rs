@@ -108,7 +108,10 @@ async fn without_approval_only_the_question_is_skipped() {
     bots.add_channel(OTHER).await.unwrap();
     let registry = rho_bot::BotRegistry::new(bots.clone());
     let sibling = registry
-        .create(&rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            rho_protocol::BotFace::Cat,
+        ))
         .unwrap();
     fake.another_in_channel(&sibling).await;
     fake.read(&bots).await;
@@ -179,7 +182,10 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
     let first = fake.in_channel().await;
     let registry = rho_bot::BotRegistry::new(first.clone());
     let other = registry
-        .create(&rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::Cat).additional())
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            rho_protocol::BotFace::Cat,
+        ))
         .unwrap();
     fake.another_in_channel(&other).await;
     first.set_chat(&id("first")).unwrap();
@@ -206,7 +212,11 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
                 HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
             match change {
                 "rename" => first
-                    .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
+                    .set(&rho_protocol::BotSetParams::new(
+                        first.bot_id(),
+                        Some("Finch".into()),
+                        None,
+                    ))
                     .unwrap(),
                 "relink" => {
                     fake.remove(&first, Part::Channel(CHANNEL)).await;
@@ -216,7 +226,11 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
                 "sibling" => registry
                     .get(other.id())
                     .unwrap()
-                    .set(&rho_protocol::BotSetParams::new(Some("Finch".into()), None))
+                    .set(&rho_protocol::BotSetParams::new(
+                        other.bot_id(),
+                        Some("Finch".into()),
+                        None,
+                    ))
                     .unwrap(),
                 _ => fake.remove(&first, Part::Whole).await,
             }

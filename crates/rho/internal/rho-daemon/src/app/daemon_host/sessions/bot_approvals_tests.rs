@@ -290,7 +290,10 @@ async fn approvals_stay_in_their_own_chat() {
     let other = asking
         .sessions
         .bots()
-        .create(&rho_protocol::BotAddParams::new("Robin", wire::BotFace::default()).additional())
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            wire::BotFace::default(),
+        ))
         .unwrap();
     asking.fake.another_in_channel(&other).await;
     let second = asking.seat(&other, BotPlace::Chat).await;

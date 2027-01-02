@@ -1851,7 +1851,7 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         .unwrap()
         .runtimes
         .into_iter()
-        .filter_map(|runtime| Some((runtime.runtime, runtime.unavailable?)))
+        .filter_map(|runtime| Some((runtime.runtime, runtime.unavailable?.reason)))
         .collect();
     // Each reason names the program and that it was looked for on the PATH
     // the client sent, which a desktop app's may lack where its user's
@@ -1942,7 +1942,9 @@ async fn the_runtime_list_offers_to_install_claude_codes_missing_adapter() {
             .unwrap();
         (
             claude.unavailable.is_none(),
-            claude.install.map(|install| install.command),
+            (claude.unavailable)
+                .and_then(|why| why.install)
+                .map(|install| install.command),
         )
     };
 

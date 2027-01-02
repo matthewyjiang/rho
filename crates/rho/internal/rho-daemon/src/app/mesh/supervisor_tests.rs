@@ -165,6 +165,7 @@ async fn answer(stream: DuplexStream) {
             answer["result"] = json!({
                 "protocol": PROTOCOL_VERSION,
                 "daemon": {"version": "test", "pid": 1, "build": "test"},
+                "identity": {"id": "67e55044-10b1-426f-9247-bb680e5fe0c8", "name": "test"},
             });
         } else {
             answer["error"] = json!({"code": -32601, "message": "no such method"});
