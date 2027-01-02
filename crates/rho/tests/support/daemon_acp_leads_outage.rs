@@ -564,9 +564,7 @@ async fn a_stop_during_the_switch_ends_the_turn_for_good() {
             .await;
         std::fs::remove_file(outage(&stage)).unwrap();
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .expect("the session stops");
     });

@@ -431,9 +431,7 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
             })
             .await;
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .unwrap();
         // The turn's end is told under the lock a prompt starts its turn
@@ -463,7 +461,7 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
     .await;
     assert_eq!(seen, [Seen::Options(Box::new(expected)), Seen::Prompt]);
     client
-        .request::<SessionCancel>(&SessionCancelParams { session })
+        .request::<SessionCancel>(&SessionCancelParams::new(session))
         .await
         .unwrap();
 }

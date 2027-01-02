@@ -216,9 +216,7 @@ async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
         removals.push(removed.unwrap().outcome);
     }
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     settled_job(&sandbox, &client, &session).await;

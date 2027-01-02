@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rho_protocol::{RpcError, SessionCancelQuery, SessionCancelResponse, TurnId, TurnOutcome};
+use rho_protocol::{RpcError, SessionCancelParams, SessionCancelResponse, TurnId, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 use tokio::sync::OwnedMutexGuard;
 
@@ -65,12 +65,12 @@ impl Sessions {
     /// is not under way any more does nothing: what waited behind it runs.
     pub(in crate::app::daemon_host) async fn cancel(
         &self,
-        query: SessionCancelQuery,
+        params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        let SessionCancelQuery { params, turn, .. } = query;
-        let mut session = self.loaded_session(&params.session).await?;
+        let SessionCancelParams::new(id, turn, ..) = params;
+        let mut session = self.loaded_session(&id).await?;
         if session.is_none() && turn.is_none() {
-            let id = parse_session(&params.session)?;
+            let id = parse_session(&id)?;
             self.stop_closed(&id);
             // A load meanwhile may have started its first message.
             session = self.loaded().get(&id).cloned();

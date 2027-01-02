@@ -939,7 +939,7 @@ async fn a_delete_is_refused_while_the_turn_runs() {
             "the session has a turn in progress; delete it once the turn ends",
         ))
     );
-    call::<SessionCancel>(&client, &SessionCancelParams { session })
+    call::<SessionCancel>(&client, &SessionCancelParams::new(session))
         .await
         .unwrap();
 }

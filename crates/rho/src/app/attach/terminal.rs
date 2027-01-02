@@ -156,7 +156,7 @@ impl Terminal {
                 .await
                 .map(drop),
             Action::Cancel => client
-                .request::<SessionCancel>(&SessionCancelParams { session })
+                .request::<SessionCancel>(&SessionCancelParams::new(session))
                 .await
                 .map(drop),
         };

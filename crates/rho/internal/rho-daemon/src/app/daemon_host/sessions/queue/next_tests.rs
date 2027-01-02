@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, CommandKind, CompactionStatus, CompactionTrigger, ContentBlock, QueueRemoval,
-    SessionCancelParams, SessionCancelQuery, SessionEvent, TurnId, TurnOutcome,
+    SessionCancelParams, SessionEvent, TurnId, TurnOutcome,
 };
 use rho_sdk::{
     model::{ContentBlock as ModelBlock, ModelIdentity, ModelResponse},
@@ -81,7 +81,7 @@ fn view_of(
 
 async fn stop(sessions: &Sessions, session: &LoadedSession) {
     let session = session_to_wire(session.id.clone());
-    let stopped = sessions.cancel(SessionCancelParams { session }.into());
+    let stopped = sessions.cancel(SessionCancelParams::new(session));
     stopped.await.unwrap();
 }
 
@@ -547,11 +547,9 @@ async fn a_stop_for_an_ended_turn_spares_the_next_message() {
         (turn, view_of(&session, started, sent))
     };
     let stop = async |turn: &TurnId| {
-        let params = SessionCancelParams {
-            session: session_to_wire(session.id.clone()),
-        };
-        let query = SessionCancelQuery::of_turn(params, turn.clone());
-        sessions.cancel(query).await.unwrap();
+        let params = SessionCancelParams::new(session_to_wire(session.id.clone()))
+            .of_turn(Some(turn.clone()));
+        sessions.cancel(params).await.unwrap();
         let cancelled = session.turn().cancel.is_cancelled();
         (cancelled, session.queue.lock().hold.is_some())
     };

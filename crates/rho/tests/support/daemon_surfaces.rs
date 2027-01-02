@@ -592,9 +592,7 @@ async fn a_cancelled_wait_keeps_its_surface_after_a_reload() {
     let waiting = surface(&shown(&live.events).1).cloned();
 
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     live.read_until(is_state(JobState::Cancelled)).await;
@@ -778,9 +776,7 @@ root = Text("second")"#,
                 })
                 .await;
                 client
-                    .request::<SessionCancel>(&SessionCancelParams {
-                        session: session.clone(),
-                    })
+                    .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
                     .await
                     .unwrap();
                 JobState::Cancelled

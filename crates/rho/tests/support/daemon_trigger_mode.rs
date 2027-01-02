@@ -114,9 +114,7 @@ async fn limit_while(
     call: &Value,
 ) -> Option<PermissionMode> {
     let run = waiting(sandbox, client, name, session, call).await;
-    let params = SessionCancelParams {
-        session: session.clone(),
-    };
+    let params = SessionCancelParams::new(session.clone());
     client.request::<SessionCancel>(&params).await.unwrap();
     settled_job(sandbox, client, session).await;
     run.mode_limit

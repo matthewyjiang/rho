@@ -504,9 +504,7 @@ async fn an_agent_command_ended_while_its_servers_start_is_not_saved() {
                 return Some(stop.unwrap());
             }
             client
-                .request::<SessionCancel>(&SessionCancelParams {
-                    session: session.clone(),
-                })
+                .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
                 .await
                 .unwrap();
             std::fs::write(&go, "").unwrap();

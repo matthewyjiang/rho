@@ -953,9 +953,7 @@ impl Adapter {
         let Some(link) = self.daemon.current().await else {
             return;
         };
-        let params = SessionCancelParams {
-            session: live.id.clone(),
-        };
+        let params = SessionCancelParams::new(live.id.clone());
         if let Err(error) = link.request::<SessionCancel>(&params).await {
             tracing::warn!(target: "rho_coding_agent::app::acp::sessions", %error, "could not cancel an ACP session's turn");
         }

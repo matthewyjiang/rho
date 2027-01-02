@@ -438,9 +438,7 @@ async fn an_upgrade_waits_for_a_sessions_background_work() {
     // A turn waits for the processes it started, so only its cancel lets
     // one outlive it.
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let cancelled = settled_job(&sandbox, &client, &session).await.state;

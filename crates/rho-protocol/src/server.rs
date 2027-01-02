@@ -266,7 +266,8 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/cancel`: ask the session's turn in progress to
-    /// stop, without waiting for it to end.
+    /// stop, without waiting for it to end, or nothing once the turn it names
+    /// ([`SessionCancelParams::turn`]) ended.
     fn cancel_session(
         &self,
         params: SessionCancelParams,

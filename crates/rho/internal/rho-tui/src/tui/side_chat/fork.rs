@@ -286,13 +286,7 @@ async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow:
 }
 
 async fn cancel(daemon: &Daemon, id: &SessionId) {
-    let _ = ask::<SessionCancel>(
-        daemon,
-        &SessionCancelParams {
-            session: id.clone(),
-        },
-    )
-    .await;
+    let _ = ask::<SessionCancel>(daemon, &SessionCancelParams::new(id.clone())).await;
 }
 
 /// Deletes the fork now. One the delete misses is memory-only all the same:

@@ -59,7 +59,7 @@ impl SessionsView {
 
     pub(super) fn stop(&self, session: SessionId) {
         self.request(|daemon| async move {
-            let params = SessionCancelParams { session };
+            let params = SessionCancelParams::new(session);
             let refused = daemon_failure::ask::<SessionCancel>(&daemon, &params)
                 .await
                 .err()?;

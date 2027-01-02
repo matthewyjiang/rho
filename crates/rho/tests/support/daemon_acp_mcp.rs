@@ -57,9 +57,7 @@ async fn a_claude_session_reaches_the_users_mcp_servers() {
             })
             .await;
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .unwrap();
     };

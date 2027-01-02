@@ -395,9 +395,7 @@ async fn a_session_that_can_not_go_back_stays_on_claude_code() {
             })
             .await;
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .expect("the session stops");
     });

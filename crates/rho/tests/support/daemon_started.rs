@@ -171,9 +171,7 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
     );
 
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: cancelled.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(cancelled.clone()))
         .await
         .unwrap();
     let withdrawn = settled_job(&sandbox, &client, &cancelled).await;

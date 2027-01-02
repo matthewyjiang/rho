@@ -322,9 +322,7 @@ async fn only_a_finished_turn_of_the_persons_asks_for_a_suggestion() {
     ended(failed, JobState::Failed).await;
     let cancelled = sandbox.prompt_text(&client, &session, "wait").await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     ended(cancelled, JobState::Cancelled).await;

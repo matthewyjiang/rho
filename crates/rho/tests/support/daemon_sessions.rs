@@ -2303,9 +2303,7 @@ async fn subagent_approvals_are_withdrawn_on_stop() {
             }
             Stop::Session => {
                 client
-                    .request::<SessionCancel>(&SessionCancelParams {
-                        session: session.clone(),
-                    })
+                    .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
                     .await
                     .unwrap();
             }
@@ -2786,9 +2784,7 @@ async fn a_turn_ended_early_is_recorded_and_its_session_continues() {
         let client = match ending {
             Ending::Cancel => {
                 client
-                    .request::<SessionCancel>(&SessionCancelParams {
-                        session: session.clone(),
-                    })
+                    .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
                     .await
                     .unwrap();
                 client
@@ -3231,9 +3227,7 @@ async fn clients_that_leave_and_come_back_see_the_same_turn() {
         .await;
     let (mut joiner, joined) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     watcher.read_until(is_state(JobState::Cancelled)).await;

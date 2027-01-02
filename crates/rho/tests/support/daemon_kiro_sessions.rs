@@ -557,9 +557,7 @@ async fn a_cancelled_kiro_session_goes_on_and_a_lost_one_says_so() {
         .read_until(|event| matches!(event, SessionEvent::AgentMessageChunk { .. }))
         .await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let cancelled = settled_job(&sandbox, &client, &session).await.state;

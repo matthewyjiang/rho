@@ -339,9 +339,7 @@ async fn the_daemons_stop_ends_the_processes_its_sessions_started() {
     // A daemon turn waits for the background processes it started, so only
     // its cancel lets one outlive it.
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: cancelled.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(cancelled.clone()))
         .await
         .unwrap();
     let cancelled_state = settled_job(&sandbox, &client, &cancelled).await.state;

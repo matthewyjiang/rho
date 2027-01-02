@@ -447,9 +447,7 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
         })
         .await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let cancelled = settled_job(&sandbox, &client, &session).await.state;
@@ -465,9 +463,7 @@ async fn a_cancel_ends_an_agents_turn_and_the_session_goes_on() {
         })
         .await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let cancelled_again = settled_job(&sandbox, &client, &session).await.state;

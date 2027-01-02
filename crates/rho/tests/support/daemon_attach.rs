@@ -266,9 +266,7 @@ async fn attach_follows_a_turn_and_detaches_on_ctrl_c() {
     let mut follower = Attach::spawn(&sandbox, "delay", &[session.as_str(), "--output", "jsonl"]);
     follower.read_until(is_event).await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let (status, lines) = follower.finish().await;
