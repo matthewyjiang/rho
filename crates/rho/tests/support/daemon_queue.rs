@@ -76,7 +76,7 @@ async fn follow(
     let (client, mut notifications) = sandbox.connect_following().await;
     let params = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     let answer = client
-        .request::<SessionAttach>(&with(params.into()))
+        .request::<SessionAttach>(&with(params))
         .await
         .unwrap();
     let mut events = Vec::new();

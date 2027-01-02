@@ -197,7 +197,7 @@ async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody
     let wrong = [missing(&persons).await, missing(&started).await];
     let attach = SessionAttachParams::new(persons.clone(), sandbox.client_environment());
     let attached = client
-        .request::<SessionAttach>(&attach.into())
+        .request::<SessionAttach>(&attach)
         .await
         .expect("a person attaches");
     let refused = detach(&sandbox, "fixed", &["hello"]);
@@ -276,10 +276,7 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
     let mut missing = Vec::new();
     for session in [session, run] {
         let params = SessionObserveParams::new(session);
-        let observed = client
-            .request::<SessionObserve>(&params.into())
-            .await
-            .unwrap();
+        let observed = client.request::<SessionObserve>(&params).await.unwrap();
         let hooks = observed.missing.into_iter();
         missing.push(hooks.map(|hook| hook.hook).collect::<Vec<_>>());
     }
