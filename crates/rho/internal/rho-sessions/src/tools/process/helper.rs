@@ -190,6 +190,7 @@ fn legacy_command() -> String {
 }
 
 struct Owner {
+    rho_home: PathBuf,
     receipt: Receipt,
     path: PathBuf,
     socket: PathBuf,
@@ -208,12 +209,8 @@ impl Owner {
         title: Option<String>,
     ) -> io::Result<Self> {
         let metadata = home.metadata()?;
-        let dir = rho_other_agents::paths::state_path(home, "process-v1");
-        if let Err(error) = DirBuilder::new().mode(0o700).create(&dir) {
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
-        }
+        let dir = receipts::place(home);
+        DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
         let private = dir.symlink_metadata()?;
         let uid = rho_local_ipc::current_uid();
         if !private.is_dir() || private.mode() & 0o077 != 0 || private.uid() != uid {
@@ -222,6 +219,7 @@ impl Owner {
         let socket = dir.join(id.simple().to_string());
         let listener = UnixListener::bind(&socket)?;
         let owner = Self {
+            rho_home: home.to_owned(),
             path: socket.with_extension("json"),
             socket,
             listener,
@@ -361,8 +359,7 @@ impl Owner {
                         return Ok(());
                     }
                     // It may never open the session, and is there all the same.
-                    let home = self.path.parent().and_then(rho_other_agents::paths::home_of);
-                    if home.is_some_and(runs_for) {
+                    if runs_for(&self.rho_home) {
                         offline = Some(Instant::now() + retention);
                         continue;
                     }

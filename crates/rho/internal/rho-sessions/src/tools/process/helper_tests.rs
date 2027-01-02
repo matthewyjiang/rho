@@ -286,6 +286,34 @@ async fn reads_the_result(run: &Run, consumed: &[String]) -> super::super::Proce
     manager
 }
 
+// Covers: an update loses the processes an older Rho started, which keep their
+// files at the top of the home, or leaves that folder there once they are done.
+// Owner: process helper client.
+#[tokio::test]
+async fn an_older_rhos_process_is_found_and_its_folder_goes() {
+    timeout(Duration::from_secs(10), async {
+        let (run, daemon) = Run::start("printf output; exit 37", ProcessLimits::default(), None);
+        drop(daemon);
+        let home = run.home.path();
+        let old = home.join("process-v1");
+        fs::rename(home.join("state/process-v1"), &old).unwrap();
+
+        let manager = reads_the_result(&run, &[]).await;
+        let result = manager.poll(&run.id, None, Duration::ZERO).await.unwrap();
+        let output: String = result.chunks.into_iter().map(|chunk| chunk.text).collect();
+        assert_eq!(output, "output");
+
+        let session = rho_sdk::SessionId::from_string("session").unwrap();
+        let inventory = Inventory::scan(home).unwrap();
+        inventory.retire(home, &session, &run.id).unwrap();
+        let _ = fs::remove_file(old.join(run.socket.file_name().unwrap()));
+        Inventory::scan(home).unwrap();
+        assert!(!old.exists());
+    })
+    .await
+    .unwrap();
+}
+
 // Covers: a daemon that ends after it read a command's result, but before the
 // conversation was saved with it, takes the output with it.
 // Owner: process helper client.
