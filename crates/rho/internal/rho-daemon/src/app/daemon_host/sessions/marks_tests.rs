@@ -1095,10 +1095,7 @@ async fn the_merge_of_its_own_branch_pull_request_marks_a_session_done() {
     // Past the list's 5-minute cadence, so the next list reads the link.
     const LATER: u64 = 6 * 60 * 1000;
     let done = Some(std::mem::discriminant(&SessionMark::Done { at: 0 }));
-    let pinned = Some(std::mem::discriminant(&SessionMark::Pinned {
-        at: 0,
-        place: None,
-    }));
+    let pinned = Some(std::mem::discriminant(&SessionMark::Pinned { at: 0 }));
     let cases = [
         (Load::WakingInOwnWorktree, None, (vec![Branch], done)),
         (

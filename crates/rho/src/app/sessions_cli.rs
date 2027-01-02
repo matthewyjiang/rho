@@ -482,6 +482,7 @@ mod tests {
             started_by: None,
             runs_on: None,
             mark: None,
+            place: None,
         };
         assert!(session_matches(&session, "aaaa"));
         assert!(session_matches(&session, "LOGIN"));

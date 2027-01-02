@@ -1249,6 +1249,7 @@ pub(super) fn test_index_record(id: &str, path: &str, first_user: &str) -> Sessi
             started_by: None,
             runs_on: None,
             mark: None,
+            place: None,
         },
         file_size: Some(10),
         file_mtime: Some(10),

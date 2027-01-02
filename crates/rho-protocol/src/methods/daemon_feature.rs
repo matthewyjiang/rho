@@ -709,6 +709,15 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.
     AgentDone,
+    /// It keeps where the person put any session ([`super::SESSION_PLACE`]),
+    /// whatever mark it has or gets, and lists when each was created
+    /// ([`super::DetailedSessionSummary::created_at`]). An earlier daemon
+    /// keeps the place of a pinned session alone, until its next mark.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SessionPlace feature gate; every daemon keeps every session's place.
+    SessionPlace,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

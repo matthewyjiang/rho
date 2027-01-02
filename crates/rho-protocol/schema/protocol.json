@@ -6916,6 +6916,11 @@
           "type": "string"
         },
         {
+          "const": "session_place",
+          "description": "It keeps where the person put any session ([`super::SESSION_PLACE`]),\nwhatever mark it has or gets, and lists when each was created\n([`super::DetailedSessionSummary::created_at`]). An earlier daemon\nkeeps the place of a pinned session alone, until its next mark.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SessionPlace feature gate; every daemon keeps every session's place.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -7347,6 +7352,15 @@
             "null"
           ]
         },
+        "created_at": {
+          "description": "Unix time, in seconds, when the session was created, which never\nchanges. Absent from a daemon that does not name\n[`super::DaemonFeature::SessionPlace`].\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "cwd": {
           "description": "The workspace the session was saved in, which an attach reopens it\nin.",
           "type": "string"
@@ -7418,7 +7432,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the person put a pinned session among the pinned ones, the\nlatest place on top. Absent while they never moved it, and from a\ndaemon that does not name [`super::DaemonFeature::CustomOrder`]: its\nplace is then [`super::Place::since`] it was pinned.\n\nNEXT_MAJOR(rho-protocol): move the place into SessionMark::Pinned and remove DetailedSessionSummary::place."
+          "description": "Where the person put the session among the others, whatever its mark,\nthe latest place on top. Absent while they never moved it: a list a\nperson orders then puts it at [`super::Place::since`] it was pinned or\n[created](Self::created_at). A daemon that does not name\n[`super::DaemonFeature::SessionPlace`] has one for a pinned session\nalone, and one that does not name\n[`super::DaemonFeature::CustomOrder`] has none."
         },
         "seen_at_ms": {
           "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends. The end of a turn of the bot's Rho chat that completed\nand told its person nothing counts as seen at once.",
@@ -27110,7 +27124,7 @@
           "type": "object"
         },
         {
-          "description": "Keep the session on top; pinned at `at`. The later its place among the\npinned sessions ([`super::DetailedSessionSummary::place`]), the\nhigher it stands.",
+          "description": "Keep the session on top; pinned at `at`. The later its place\n([`super::DetailedSessionSummary::place`]), the higher it stands among\nthe pinned sessions.",
           "properties": {
             "at": {
               "format": "uint64",
@@ -27186,7 +27200,7 @@
               "type": "null"
             }
           ],
-          "description": "Where to put the session among the pinned ones, with\n[`NewSessionMark::Pinned`] alone: with another mark or none the call\nis [`crate::ErrorCode::InvalidParams`]. Without it, the session is\npinned anew. With it, a pinned session keeps the time it was pinned.\nRequires [`super::DaemonFeature::CustomOrder`]: an earlier daemon\nignores it.\n\nIt is beside the mark because a new field in the public\n`Pinned` variants breaks semver.\n\nNEXT_MAJOR(rho-protocol): move the place into NewSessionMark::Pinned and SessionMark::Pinned, and remove it beside the mark."
+          "description": "Where to put the session, as [`super::SESSION_PLACE`] does, with\n[`NewSessionMark::Pinned`] alone: with another mark or none the call\nis [`crate::ErrorCode::InvalidParams`]. With it, a pinned session\nkeeps the time it was pinned. Requires\n[`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.\nWithout it, the session is pinned anew and a place it has stays; a\ndaemon that does not name [`super::DaemonFeature::SessionPlace`] drops\nthat place then, and with every other mark.\n\nNEXT_MAJOR(rho-protocol): remove SessionMarkParams::place and pinned_at; rho/session/place puts a session at its place."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -28147,6 +28161,26 @@
           "type": "string"
         }
       ]
+    },
+    "SessionPlaceParams": {
+      "description": "Params of [`SESSION_PLACE`].",
+      "properties": {
+        "place": {
+          "$ref": "#/$defs/Place"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "place"
+      ],
+      "type": "object"
+    },
+    "SessionPlaceResponse": {
+      "description": "Result of [`SESSION_PLACE`]: the place is saved, on a session the daemon\nhas not loaded too, and [`super::SESSION_LIST_DETAILED`] has it. If it\nchanged, clients attached to the session receive\n[`super::SessionEvent::MarkChanged`] with the mark as it was, and list the\nsessions again. A session nothing is saved under is\n[`crate::ErrorCode::SessionNotFound`].",
+      "type": "object"
     },
     "SessionProcessesAnswer": {
       "description": "The full answer to [`SESSION_PROCESSES`], including display metadata.\nUse [`super::SessionProcessesAnswered`] to read it. Older clients read\n[`SessionProcessesResponse`] and ignore the extra fields. Its process\nand output structs cannot gain fields in a minor release.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move title and preview onto SessionProcess and remove ListedProcess, ListedProcessOutput, SessionProcessesAnswer, SessionProcessesAnswered and Service::answer_session_processes.",
@@ -38303,6 +38337,14 @@
       },
       "result": {
         "$ref": "#/$defs/SessionOwnedResponse"
+      }
+    },
+    "rho/session/place": {
+      "params": {
+        "$ref": "#/$defs/SessionPlaceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionPlaceResponse"
       }
     },
     "rho/session/processes": {

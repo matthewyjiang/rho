@@ -33,6 +33,13 @@ async fn extension_inventory(
 }
 
 impl SettingsService for DaemonHost {
+    async fn place_session(
+        &self,
+        params: SessionPlaceParams,
+    ) -> Result<SessionPlaceResponse, RpcError> {
+        self.sessions.place(params).await
+    }
+
     async fn inherit_started_sessions(
         &self,
         params: SessionStartedInheritParams,
