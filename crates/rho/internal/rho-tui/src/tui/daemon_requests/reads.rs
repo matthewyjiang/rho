@@ -7,9 +7,9 @@ use std::future::Future;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
 use rho_protocol::{
-    methods::{SessionBackgroundEnded, SessionInspect, SessionProcesses},
-    ProcessOutputParams, SessionBackgroundEndedParams, SessionInspectParams,
-    SessionProcessesParams, SessionReport,
+    methods::{SessionBackgroundEnded, SessionProcesses, SessionReportRead},
+    ProcessOutputParams, SessionBackgroundEndedParams, SessionProcessesParams, SessionReport,
+    SessionReportParams,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -125,7 +125,8 @@ impl Read {
             },
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
-                    ask_on::<SessionInspect>(&link, &SessionInspectParams { session, report }).await
+                    ask_on::<SessionReportRead>(&link, &SessionReportParams::new(session, report))
+                        .await
                 })
                 .await;
                 DaemonView::Report {

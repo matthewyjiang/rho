@@ -260,33 +260,6 @@ fn every_typed_report_round_trips_through_its_wire_form() {
                 },
             }),
         ),
-        (
-            SessionReportData::ProviderContext(SessionProviderContextReport {
-                target: ModelRef {
-                    provider: "openai".into(),
-                    model: "gpt".into(),
-                },
-                omitted_blocks: 2,
-                omitted_kinds: vec!["reasoning".into()],
-                omitted_block_ids: vec![ProviderContextBlockId(7), ProviderContextBlockId(9)],
-                source: Some(ModelRef {
-                    provider: "anthropic".into(),
-                    model: "claude".into(),
-                }),
-                can_compact: true,
-                source_selectable: false,
-            }),
-            json!({
-                "type": "provider_context",
-                "target": {"provider": "openai", "model": "gpt"},
-                "omitted_blocks": 2,
-                "omitted_kinds": ["reasoning"],
-                "omitted_block_ids": [7, 9],
-                "source": {"provider": "anthropic", "model": "claude"},
-                "can_compact": true,
-                "source_selectable": false,
-            }),
-        ),
     ];
     for (typed, wire) in cases {
         let response = SessionReportResponse::new(typed);

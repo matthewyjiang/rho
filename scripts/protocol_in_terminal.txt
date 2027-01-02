@@ -255,7 +255,6 @@ rho/session/fork tui
 rho/session/history tui
 rho/session/hold tui
 rho/session/hooks/reload tui
-rho/session/inspect tui
 rho/session/list no: /sessions reads rho/session/list_detailed
 rho/session/list_detailed tui
 rho/session/mark gap: pinning, snoozing and settling a session
@@ -281,7 +280,7 @@ rho/session/queue/remove tui
 rho/session/queue/sendNow gap: moving running shell commands to the background for a staged steer
 rho/session/remote_changed no: the terminal lists local sessions
 rho/session/rename tui
-rho/session/report no: the TUI reads rho/session/inspect
+rho/session/report tui
 rho/session/rewind tui
 rho/session/rewind/preview tui
 rho/session/search gap: searching in every conversation

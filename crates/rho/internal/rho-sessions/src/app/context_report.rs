@@ -20,13 +20,11 @@ use rho_protocol::{
     ToolSchemaOrigin,
 };
 use rho_sdk::{ContextBreakdown, ContextItem};
-use serde::{Deserialize, Serialize};
 
 use crate::prompt::{PromptSource, PromptSourceKind};
 
 /// What the header total is based on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextBasis {
     /// The last provider-reported prompt plus local estimates for later additions.
     ProviderCalibrated,
@@ -34,7 +32,7 @@ pub enum ContextBasis {
     LocalEstimate,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextRow {
     pub label: String,
     /// Secondary text such as a source path or a schema count.
@@ -42,16 +40,15 @@ pub struct ContextRow {
     pub tokens: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextGroup {
     pub label: String,
     pub tokens: u64,
     pub rows: Vec<ContextRow>,
 }
 
-/// The `/context` overlay's view of a [`SessionContextReport`], in the shape
-/// a daemon session's untyped report has always had.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The `/context` overlay's view of a [`SessionContextReport`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextReport {
     /// Total for the next request, calibrated when the basis says so.
     pub tokens: u64,

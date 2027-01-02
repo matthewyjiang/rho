@@ -13,10 +13,15 @@
 //! is dropped once the overlay closed. The daemon refuses the read during a
 //! turn, so [`InfoCompactionRead`] asks again when the turn ends.
 
-use rho_protocol::SessionReport;
+use rho_protocol::{SessionReport, SessionReportData};
 
 use super::{App, Entry, PanelOverlay};
-use rho_sessions::hooks::HookReport;
+use rho_sessions::{
+    app::{compaction_report::CompactionReport, context_report::ContextReport},
+    hooks::{HookReport, MissingHookView},
+};
+
+const UNKNOWN_REPORT: &str = "this rho does not know the report";
 
 /// Why the daemon did not answer a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +175,7 @@ impl App {
         }
     }
 
-    fn show_daemon_info_compaction(&mut self, result: Result<serde_json::Value, ReportRefusal>) {
+    fn show_daemon_info_compaction(&mut self, result: Result<SessionReportData, ReportRefusal>) {
         match result {
             Err(refusal) if refusal.busy => {
                 let (next, ask) = self.info_compaction_read.refused_as_busy();
@@ -184,9 +189,13 @@ impl App {
             }
             result => {
                 self.info_compaction_read = InfoCompactionRead::Idle;
-                self.apply_info_compaction(result.map_err(|refusal| refusal.message).and_then(
-                    |value| serde_json::from_value(value).map_err(|error| error.to_string()),
-                ));
+                self.apply_info_compaction(match result {
+                    Ok(SessionReportData::Compaction(report)) => {
+                        Ok(CompactionReport::from(report.as_ref()))
+                    }
+                    Ok(_) => Err(UNKNOWN_REPORT.to_owned()),
+                    Err(refusal) => Err(refusal.message),
+                });
             }
         }
     }
@@ -195,16 +204,14 @@ impl App {
     pub(super) fn show_daemon_report(
         &mut self,
         report: SessionReport,
-        result: Result<serde_json::Value, ReportRefusal>,
+        result: Result<SessionReportData, ReportRefusal>,
     ) {
         if report == SessionReport::Compaction {
             return self.show_daemon_info_compaction(result);
         }
         let result = result.map_err(|refusal| refusal.message);
-        if let (SessionReport::Hooks, Ok(value)) = (report, &result) {
-            if let Ok(report) = serde_json::from_value::<HookReport>(value.clone()) {
-                self.show_missing_hooks(report.missing);
-            }
+        if let Ok(SessionReportData::Hooks(report)) = &result {
+            self.show_missing_hooks(report.missing.iter().map(MissingHookView::from).collect());
         }
         // An answer to a report the person asked for before another, or
         // before moving on, is not what they wait on.
@@ -216,15 +223,18 @@ impl App {
         if result.is_ok() && !self.message_focused() {
             return;
         }
-        let shown = result.and_then(|value| match report {
-            SessionReport::Context => serde_json::from_value(value)
-                .map(|report| self.show_context_report(report))
-                .map_err(|error| error.to_string()),
-            SessionReport::Hooks => serde_json::from_value(value)
-                .map(|report| self.show_hooks_report(report))
-                .map_err(|error| error.to_string()),
-            _ => Err("this rho does not know the report".to_owned()),
-        });
+        let shown = match result {
+            Ok(SessionReportData::Context(report)) => {
+                self.show_context_report(ContextReport::from(&report));
+                Ok(())
+            }
+            Ok(SessionReportData::Hooks(report)) => {
+                self.show_hooks_report(HookReport::from(&report));
+                Ok(())
+            }
+            Ok(_) => Err(UNKNOWN_REPORT.to_owned()),
+            Err(error) => Err(error),
+        };
         if let Err(error) = shown {
             self.insert_entry(&Entry::Error(format!(
                 "could not read {}: {error}",

@@ -97,7 +97,6 @@ pub(crate) enum ServiceCall {
     ShowSessionPullRequest(SessionPullRequestShowParams),
     LinkSessionPullRequest(SessionPullRequestLinkParams),
     UnlinkSessionPullRequest(SessionPullRequestUnlinkParams),
-    InspectSession(SessionInspectParams),
     ReportSession(SessionReportParams),
     SessionTree(SessionTreeParams),
     SessionHistory(SessionHistoryParams),
@@ -292,7 +291,6 @@ impl ServiceCall {
             }
             SESSION_PULL_REQUEST_UNLINK => decode_params::<SessionPullRequestUnlink>(params)
                 .map(Self::UnlinkSessionPullRequest),
-            SESSION_INSPECT => decode_params::<SessionInspect>(params).map(Self::InspectSession),
             SESSION_REPORT => decode_params::<SessionReportRead>(params).map(Self::ReportSession),
             SESSION_TREE => decode_params::<SessionTree>(params).map(Self::SessionTree),
             SESSION_HISTORY => decode_params::<SessionHistory>(params).map(Self::SessionHistory),
@@ -435,7 +433,6 @@ impl ServiceCall {
             | Self::ShowSessionPullRequest(SessionPullRequestShowParams { session, .. })
             | Self::LinkSessionPullRequest(SessionPullRequestLinkParams { session, .. })
             | Self::UnlinkSessionPullRequest(SessionPullRequestUnlinkParams { session, .. })
-            | Self::InspectSession(SessionInspectParams { session, .. })
             | Self::ReportSession(SessionReportParams { session, .. })
             | Self::SessionTree(SessionTreeParams { session, .. })
             | Self::SessionHistory(SessionHistoryParams { session, .. })
@@ -656,9 +653,6 @@ impl ServiceCall {
             Self::UnlinkSessionPullRequest(params) => answer::<SessionPullRequestUnlink, _>(|| {
                 service.unlink_session_pull_request(params)
             }),
-            Self::InspectSession(params) => {
-                answer::<SessionInspect, _>(|| service.inspect_session(params))
-            }
             Self::ReportSession(params) => {
                 answer::<SessionReportRead, _>(|| service.report_session(params))
             }

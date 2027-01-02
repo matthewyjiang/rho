@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{self as wire, SessionInspectParams, SessionReport, SessionReportParams};
+use rho_protocol::{self as wire, SessionReport, SessionReportParams};
 use tempfile::TempDir;
 
 use crate::app::daemon_host::{
@@ -13,12 +13,9 @@ use crate::app::daemon_host::{
     wire::session_to_wire,
 };
 use rho_pull_requests::ScriptedForge;
-use rho_sessions::app::context_report::ContextReport;
 
-// Covers: a client reads what fills a loaded session's context window,
-// typed (`rho/session/report`) and as the report the TUI's overlay shows
-// (`rho/session/inspect`); while a turn holds the
-// session the daemon refuses rather than making the person wait for it.
+// Covers: a client reads what fills a loaded session's context window; while
+// a turn holds the session the daemon refuses rather than making the person wait for it.
 // Owner: daemon session reports.
 #[tokio::test]
 async fn a_context_report_is_read_between_turns() {
@@ -34,19 +31,12 @@ async fn a_context_report_is_read_between_turns() {
     );
     let session = load(&sessions, &root, Load::Saved).await;
     let in_turn = load(&sessions, &other_root, Load::Busy).await;
-    let context = |session: &LoadedSession| SessionInspectParams {
-        session: session_to_wire(session.id.clone()),
-        report: SessionReport::Context,
+    let context = |session: &LoadedSession| {
+        SessionReportParams::new(session_to_wire(session.id.clone()), SessionReport::Context)
     };
 
-    let shown = sessions.inspect(context(&session)).await.map(|answer| {
-        serde_json::from_value::<ContextReport>(answer.report).map_err(|error| error.to_string())
-    });
-    let typed = sessions
-        .report(SessionReportParams::new(
-            session_to_wire(session.id.clone()),
-            SessionReport::Context,
-        ))
+    let read = sessions
+        .report(context(&session))
         .await
         .map(|answer| answer.report);
     let expected = session
@@ -59,15 +49,14 @@ async fn a_context_report_is_read_between_turns() {
         .unwrap()
         .context_report();
     let during_turn = sessions
-        .inspect(context(&in_turn))
+        .report(context(&in_turn))
         .await
         .map(|_| ())
         .map_err(|error| error.code);
 
     assert_eq!(
-        (shown, typed, during_turn),
+        (read, during_turn),
         (
-            Ok(Ok(ContextReport::from(&expected))),
             Ok(wire::SessionReportData::Context(expected)),
             Err(wire::ErrorCode::SessionBusy.code())
         )

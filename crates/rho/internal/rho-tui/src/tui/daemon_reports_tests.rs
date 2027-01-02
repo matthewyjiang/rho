@@ -1,7 +1,19 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::SessionReport;
+use rho_protocol::{SessionReport, SessionReportData};
 
 use crate::tui::{tests::test_app, Entry, PanelOverlay};
+
+/// The hooks report of a session without hooks.
+fn hooks_report(enabled: bool) -> SessionReportData {
+    let report = serde_json::json!({
+        "type": "hooks",
+        "enabled": enabled,
+        "files": [],
+        "hooks": [],
+        "recent_activity": [],
+    });
+    serde_json::from_value(report).unwrap()
+}
 
 // Covers: a report's answer opens its overlay only while the person still
 // waits on that report. One they asked for before another, or before
@@ -10,12 +22,7 @@ use crate::tui::{tests::test_app, Entry, PanelOverlay};
 // Owner: daemon TUI report overlays.
 #[test]
 fn only_the_awaited_report_opens_its_overlay() {
-    let hooks = serde_json::json!({
-        "enabled": false,
-        "files": [],
-        "hooks": [],
-        "recent_activity": [],
-    });
+    let hooks = hooks_report(/*enabled*/ false);
     let opened: Vec<_> = [
         Some(SessionReport::Hooks),
         Some(SessionReport::Context),
@@ -39,12 +46,7 @@ fn only_the_awaited_report_opens_its_overlay() {
 // Owner: daemon TUI report overlays.
 #[test]
 fn a_refused_hooks_reload_shows_with_its_awaited_report() {
-    let hooks = serde_json::json!({
-        "enabled": true,
-        "files": [],
-        "hooks": [],
-        "recent_activity": [],
-    });
+    let hooks = hooks_report(/*enabled*/ true);
     let shown: Vec<_> = [Some(SessionReport::Hooks), None]
         .into_iter()
         .map(|awaited| {

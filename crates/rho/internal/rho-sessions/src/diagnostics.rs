@@ -347,7 +347,11 @@ impl RuntimeDiagnostics {
                     .hooks
                     .as_ref()
                     .map(crate::hooks::HookInspector::report)
-                    .unwrap_or_else(|| crate::hooks::HookSnapshot::disabled().report()),
+                    .unwrap_or_else(|| {
+                        crate::hooks::HookReport::from(
+                            &crate::hooks::HookSnapshot::disabled().session_report(),
+                        )
+                    }),
             ),
             _ => return Err(unsupported_action_error(action)),
         }

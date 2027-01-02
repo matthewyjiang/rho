@@ -30,7 +30,6 @@ mod parent_steering;
 pub mod peer_sessions;
 pub mod policy;
 pub mod prompt_content;
-pub mod provider_context_report;
 pub mod pull_request_news;
 pub mod question_choices;
 #[cfg(debug_assertions)]

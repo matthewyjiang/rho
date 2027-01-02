@@ -59,9 +59,7 @@ pub use catalog::{project_hooks_path, user_hooks_path};
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
 pub use check::HooksSave;
 pub use config::HookConfigError;
-pub use diagnostics::{
-    HookActivityView, HookContractView, HookListedStatus, InvalidHooksFileView, MissingHookView,
-};
+pub use diagnostics::{HookActivityView, HookContractView, InvalidHooksFileView, MissingHookView};
 pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;

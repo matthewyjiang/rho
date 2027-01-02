@@ -439,16 +439,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PULL_REQUEST_UNLINK)
     }
 
-    /// Handles `rho/session/inspect`: read a report about the loaded
-    /// session between its turns, refusing while one runs.
-    fn inspect_session(
-        &self,
-        params: SessionInspectParams,
-    ) -> impl Future<Output = Result<SessionInspectResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(SESSION_INSPECT)
-    }
-
     /// Handles `rho/session/report`: read a report about the loaded session
     /// as typed data, between its turns, refusing while one runs.
     fn report_session(

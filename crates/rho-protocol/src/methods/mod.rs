@@ -84,7 +84,6 @@
 //! | [`SESSION_PULL_REQUEST_SHOW`] | [`SessionPullRequestShowParams`] | [`SessionPullRequestShowResponse`] |
 //! | [`SESSION_PULL_REQUEST_LINK`] | [`SessionPullRequestLinkParams`] | [`SessionPullRequestLinkResponse`] |
 //! | [`SESSION_PULL_REQUEST_UNLINK`] | [`SessionPullRequestUnlinkParams`] | [`SessionPullRequestUnlinkResponse`] |
-//! | [`SESSION_INSPECT`] | [`SessionInspectParams`] | [`SessionInspectResponse`] |
 //! | [`SESSION_REPORT`] | [`SessionReportParams`] | [`SessionReportResponse`] |
 //! | [`SESSION_TREE`] | [`SessionTreeParams`] | [`SessionTreeResponse`] |
 //! | [`SESSION_REWIND_PREVIEW`] | [`SessionRewindPreviewParams`] | [`SessionRewindPreviewResponse`] |
@@ -649,7 +648,6 @@ protocol! {
         SessionPullRequestShow = SESSION_PULL_REQUEST_SHOW: SessionPullRequestShowParams => SessionPullRequestShowResponse,
         SessionPullRequestLink = SESSION_PULL_REQUEST_LINK: SessionPullRequestLinkParams => SessionPullRequestLinkResponse,
         SessionPullRequestUnlink = SESSION_PULL_REQUEST_UNLINK: SessionPullRequestUnlinkParams => SessionPullRequestUnlinkResponse,
-        SessionInspect = SESSION_INSPECT: SessionInspectParams => SessionInspectResponse,
         SessionReportRead = SESSION_REPORT: SessionReportParams => SessionReportResponse,
         SessionTree = SESSION_TREE: SessionTreeParams => SessionTreeResponse,
         SessionRewindPreview = SESSION_REWIND_PREVIEW: SessionRewindPreviewParams => SessionRewindPreviewResponse,

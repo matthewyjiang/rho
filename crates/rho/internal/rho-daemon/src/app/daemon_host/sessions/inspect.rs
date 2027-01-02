@@ -1,56 +1,24 @@
-//! Reads a report about a loaded session between its turns, as rho's
-//! frontends show it (`rho/session/inspect`) or typed (`rho/session/report`).
-//! A report changes nothing about the session it reads.
+//! Reads a report about a loaded session between its turns
+//! (`rho/session/report`). A report changes nothing about the session it reads.
 
 use std::sync::Arc;
 
 use rho_protocol::{
-    ErrorCode, RpcError, SessionCapability, SessionId, SessionInspectParams,
-    SessionInspectResponse, SessionReport, SessionReportData, SessionReportParams,
-    SessionReportResponse,
+    ErrorCode, RpcError, SessionCapability, SessionId, SessionReport, SessionReportData,
+    SessionReportParams, SessionReportResponse,
 };
 
 use super::{LoadedSession, Sessions};
 use crate::app::daemon_host::jobs::SessionJob;
-use rho_sessions::app::{
-    compaction_report::{session_compaction_report, CompactionReport},
-    context_report::ContextReport,
-};
-
-/// One report both ways: the typed data and the presentation view derived
-/// from it.
-struct ReadReport {
-    typed: SessionReportData,
-    shown: serde_json::Value,
-}
+use rho_sessions::app::compaction_report::session_compaction_report;
 
 impl Sessions {
-    pub(in crate::app::daemon_host) async fn inspect(
-        &self,
-        params: SessionInspectParams,
-    ) -> Result<SessionInspectResponse, RpcError> {
-        let read = self.read_report(&params.session, params.report).await?;
-        Ok(SessionInspectResponse { report: read.shown })
-    }
-
     pub(in crate::app::daemon_host) async fn report(
         &self,
         params: SessionReportParams,
     ) -> Result<SessionReportResponse, RpcError> {
-        let read = self.read_report(&params.session, params.report).await?;
-        Ok(SessionReportResponse::new(read.typed))
-    }
-
-    // NEXT_MAJOR(rho-protocol): make rho/session/inspect answer the typed SessionReportData, render rho's TUI from it, and remove rho/session/report.
-    // Until then both methods read the report here, and inspect answers
-    // only the presentation view.
-    async fn read_report(
-        &self,
-        session_id: &SessionId,
-        report: SessionReport,
-    ) -> Result<ReadReport, RpcError> {
         let session = self
-            .between_turns(session_id, SessionCapability::ContextReports)
+            .between_turns(&params.session, SessionCapability::ContextReports)
             .await?;
         let runtime = session.engine.lock().await;
         // `None` once the daemon's stop or the idle unload took it.
@@ -58,35 +26,14 @@ impl Sessions {
             .as_ref()
             .ok_or_else(not_loaded)?
             .rho_for(SessionCapability::ContextReports)?;
-        let (shown, typed) = match report {
-            SessionReport::Context => {
-                let report = runtime.context_report();
-                (
-                    serde_json::to_value(ContextReport::from(&report)),
-                    SessionReportData::Context(report),
-                )
-            }
+        let report = match params.report {
+            SessionReport::Context => SessionReportData::Context(runtime.context_report()),
             SessionReport::Compaction => {
-                let report =
-                    session_compaction_report(&runtime.compaction_diagnostics(&session.config()));
-                (
-                    serde_json::to_value(CompactionReport::from(&report)),
-                    SessionReportData::Compaction(Box::new(report)),
-                )
-            }
-            SessionReport::ProviderContext => {
-                let report = runtime.provider_context_report();
-                (
-                    serde_json::to_value(&report),
-                    SessionReportData::ProviderContext((&report).into()),
-                )
+                let diagnostics = runtime.compaction_diagnostics(&session.config());
+                SessionReportData::Compaction(Box::new(session_compaction_report(&diagnostics)))
             }
             SessionReport::Hooks => {
-                let snapshot = runtime.hooks_report();
-                (
-                    serde_json::to_value(snapshot.report()),
-                    SessionReportData::Hooks(snapshot.session_report()),
-                )
+                SessionReportData::Hooks(runtime.hooks_report().session_report())
             }
             _ => {
                 return Err(RpcError::new(
@@ -95,9 +42,7 @@ impl Sessions {
                 ))
             }
         };
-        let shown =
-            shown.map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
-        Ok(ReadReport { typed, shown })
+        Ok(SessionReportResponse::new(report))
     }
 
     /// The loaded session `session_id` names, for a request that reads or

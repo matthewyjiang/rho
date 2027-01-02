@@ -21,7 +21,7 @@ fn project_with_hook() -> TempDir {
 #[test]
 fn a_session_without_hooks_reports_itself_disabled() {
     assert_eq!(
-        serde_json::to_value(HookSnapshot::disabled().report()).unwrap(),
+        serde_json::to_value(HookReport::from(&HookSnapshot::disabled().session_report())).unwrap(),
         json!({
             "enabled": false,
             "files": [],
@@ -235,7 +235,7 @@ fn an_activity_view_carries_the_denial_reason() {
     };
 
     assert_eq!(
-        serde_json::to_value(HookActivityView::from(&activity)).unwrap(),
+        serde_json::to_value(HookActivityView::from(&activity_record(&activity))).unwrap(),
         json!({
             "hook": "user:no-force-push",
             "event": "before_tool_use",

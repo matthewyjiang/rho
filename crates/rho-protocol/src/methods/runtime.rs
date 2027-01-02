@@ -667,7 +667,7 @@ pub enum SessionCapability {
     /// Run rho's hooks, and reload them ([`super::SESSION_HOOKS_RELOAD`]).
     Hooks,
     /// Report on its context, compaction, and provider requests
-    /// ([`super::SESSION_INSPECT`], [`super::SESSION_REPORT`]).
+    /// ([`super::SESSION_REPORT`]).
     ContextReports,
     /// Take images in a prompt ([`super::SESSION_PROMPT`]).
     Attachments,

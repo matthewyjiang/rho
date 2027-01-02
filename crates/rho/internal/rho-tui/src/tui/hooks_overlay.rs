@@ -25,9 +25,8 @@ use super::{
     theme::Theme,
     App, PanelOverlay,
 };
-use rho_sessions::hooks::{
-    HookActivityView, HookContractView, HookListedStatus, HookReport, InvalidHooksFileView,
-};
+use rho_protocol::HookStatus;
+use rho_sessions::hooks::{HookActivityView, HookContractView, HookReport, InvalidHooksFileView};
 
 const TITLE: &str = "Hooks";
 const FOOTER: &str = "Enter/Esc close";
@@ -336,23 +335,24 @@ fn hook_lines(
 
 /// What a hook's status adds under its id; nothing for a hook that runs as
 /// its file defines it.
-fn status_note(status: HookListedStatus) -> Option<(&'static str, Style)> {
+fn status_note(status: HookStatus) -> Option<(&'static str, Style)> {
     match status {
-        HookListedStatus::Active => None,
-        HookListedStatus::Off => Some(("off: its file sets enabled = false", Theme::dim())),
-        HookListedStatus::Untrusted => Some(("inactive", Theme::warning())),
-        HookListedStatus::Pending => Some((
+        HookStatus::Active => None,
+        HookStatus::Off => Some(("off: its file sets enabled = false", Theme::dim())),
+        HookStatus::Untrusted => Some(("inactive", Theme::warning())),
+        HookStatus::Pending => Some((
             "not loaded: its file changed since the session loaded its hooks",
             Theme::warning(),
         )),
-        HookListedStatus::NeedsReopen => Some((
+        HookStatus::NeedsReopen => Some((
             "not loaded: the session started without hooks of its kind; open it again to load it",
             Theme::warning(),
         )),
-        HookListedStatus::Stale => Some((
+        HookStatus::Stale => Some((
             "still runs: its file no longer defines it this way",
             Theme::warning(),
         )),
+        _ => Some(("this rho does not know its state", Theme::warning())),
     }
 }
 
@@ -360,11 +360,8 @@ fn status_note(status: HookListedStatus) -> Option<(&'static str, Style)> {
 /// not fail. `activity` is oldest first.
 fn failure_note(hook: &HookContractView, activity: &[HookActivityView]) -> Option<(String, Style)> {
     match hook.status {
-        HookListedStatus::Active | HookListedStatus::Stale => {}
-        HookListedStatus::Off
-        | HookListedStatus::Untrusted
-        | HookListedStatus::Pending
-        | HookListedStatus::NeedsReopen => return None,
+        HookStatus::Active | HookStatus::Stale => {}
+        _ => return None,
     }
     let (runs_since, failure) = activity
         .iter()
