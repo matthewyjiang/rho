@@ -93,7 +93,9 @@ pub(super) enum SessionOutput {
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
     SetupModels(Vec<rho_protocol::ModelListRefresh>),
     Providers(super::provider_setup::Loaded),
-    ConnectedProvider(Result<rho_protocol::ProviderSetupResponse, String>),
+    ConnectedProvider(
+        Result<rho_protocol::ProviderSetupResponse, super::provider_setup::SaveFailure>,
+    ),
     ExternalLoginCheck(super::external_login::CheckedLogin),
 }
 

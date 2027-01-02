@@ -74,6 +74,10 @@ pub(in crate::tui) fn inline_choice_frame(
             lines.extend(keys);
             return ComposerFrame::new(lines, Position { x: 0, y: 0 });
         }
+        ChoiceLayout::Progress => {
+            lines.pop();
+            return ComposerFrame::new(lines, Position::default());
+        }
         ChoiceLayout::Notice => {
             push_footer(&mut lines, [esc], width);
             return ComposerFrame::new(lines, Position { x: 0, y: 0 });

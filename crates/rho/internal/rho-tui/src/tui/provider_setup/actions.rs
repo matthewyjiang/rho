@@ -1,4 +1,4 @@
-use super::form::Form;
+use super::{form::Form, SaveFailure};
 use crate::tui::{
     background_tasks::{SessionOutput, TaskId},
     daemon_failure::ask_on,
@@ -151,24 +151,33 @@ impl App {
                 return self.start_setup_login(target, params, terminal).await;
             }
             self.show_login_choice(
-                InlineChoice::notice("Connecting…", ""),
+                InlineChoice::progress(if form.manual.is_some() {
+                    "Saving model…"
+                } else {
+                    "Connecting…"
+                }),
                 InlineChoicePending::ConnectingProvider(form),
             );
-            self.tasks.abort(|id| *id == TaskId::ConnectProvider);
             let link = self.info.session.daemon.connected_link();
             self.tasks.spawn(
                 TaskId::ConnectProvider,
                 async move {
-                    let link = link.await.map_err(|error| error.to_string())?;
+                    let link = link
+                        .await
+                        .map_err(|error| SaveFailure::Refused(error.to_string()))?;
                     ask_on::<ProviderSetup>(&link, &params)
                         .await
-                        .map_err(|error| error.brief())
+                        .map_err(|error| {
+                            if error.may_have_applied() {
+                                SaveFailure::Unknown
+                            } else {
+                                SaveFailure::Refused(error.brief())
+                            }
+                        })
                 },
                 |result| {
-                    SessionOutput::ConnectedProvider(
-                        result.unwrap_or_else(|error| Err(error.to_string())),
-                    )
-                    .into()
+                    SessionOutput::ConnectedProvider(result.unwrap_or(Err(SaveFailure::Unknown)))
+                        .into()
                 },
             );
             return Ok(());
@@ -185,7 +194,7 @@ impl App {
 
     pub(in crate::tui) async fn provider_connected(
         &mut self,
-        result: Result<ProviderSetupResponse, String>,
+        result: Result<ProviderSetupResponse, SaveFailure>,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if !matches!(self.input_ui.composer(),ComposerMode::InlineChoice(modal) if matches!(modal.pending,InlineChoicePending::ConnectingProvider(_)))
@@ -274,7 +283,14 @@ impl App {
                 }
                 return Ok(());
             }
-            Err(message) => form.error = Some((None, message)),
+            Err(SaveFailure::Refused(message)) => form.error = Some((None, message)),
+            Err(SaveFailure::Unknown) => {
+                self.fail_sign_in("login failed", "Connection lost while saving; it may still have saved. Check settings before trying again.".into());
+                if let Some(step) = self.setup_step() {
+                    self.open_setup_step(step);
+                }
+                return Ok(());
+            }
             _ => form.error = Some((None, "Update Rho to use this sign-in method.".into())),
         }
 

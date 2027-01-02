@@ -41,9 +41,7 @@ impl App {
                         self.dismiss_setup_screen();
                     }
                     InlineChoicePending::ConnectingProvider(_) => {
-                        self.tasks
-                            .abort(|id| *id == super::background_tasks::TaskId::ConnectProvider);
-                        self.restore_after_cancelled_login();
+                        unreachable!("progress takes no actions")
                     }
                     InlineChoicePending::ProviderForm(_) => self.restore_after_cancelled_login(),
                     InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),

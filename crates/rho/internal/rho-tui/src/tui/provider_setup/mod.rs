@@ -15,6 +15,11 @@ use rho_protocol::{
     SetupMethod, SetupPurpose,
 };
 
+pub(super) enum SaveFailure {
+    Refused(String),
+    Unknown,
+}
+
 pub(super) struct Loaded {
     purpose: LoginPurpose,
     requested: Option<String>,

@@ -92,6 +92,8 @@ pub(super) enum ChoiceLayout {
     },
     /// Something to read, with nothing to pick: only Esc closes it.
     Notice,
+    /// The action is committed to the daemon. Only its result closes this view.
+    Progress,
 }
 
 /// What a [`ChoiceLayout::Confirm`] choice answers when Enter says yes.
@@ -260,6 +262,13 @@ impl InlineChoice {
         }
     }
 
+    pub(super) fn progress(title: impl Into<String>) -> Self {
+        Self {
+            layout: ChoiceLayout::Progress,
+            ..Self::notice(title, "")
+        }
+    }
+
     pub(super) fn selected_value(&self) -> &str {
         &self.options[self.active].value
     }
@@ -296,6 +305,7 @@ impl InlineChoice {
                 }
                 _ => InlineChoiceKeyOutcome::Handled,
             },
+            ChoiceLayout::Progress => InlineChoiceKeyOutcome::Handled,
             ChoiceLayout::Notice => match key.code {
                 KeyCode::Esc => InlineChoiceKeyOutcome::Cancelled,
                 _ => InlineChoiceKeyOutcome::Handled,
