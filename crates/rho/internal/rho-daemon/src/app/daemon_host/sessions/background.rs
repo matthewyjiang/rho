@@ -408,6 +408,7 @@ impl SessionBackground {
         let peers = sources.peers.as_ref().map(PeerInbox::arrived_owned);
         let finished = self.workflows.notified_owned();
         let launched = self.workflows.started_owned();
+        let outcomes = self.workflows.told_owned();
         async move {
             let replaced = async move {
                 // The sender lives as long as the session.
@@ -422,6 +423,7 @@ impl SessionBackground {
                 () = or_pending(peers) => {}
                 () = finished => {}
                 () = launched => {}
+                () = outcomes => {}
                 () = replaced => {}
             }
         }

@@ -249,12 +249,13 @@ async fn terminal_helper_claim_holds_its_slot_until_saved() {
     let ends = ReadEnds {
         processes: Some(manager.clone()),
         subagents: None,
+        workflows: None,
         lost: None,
         triggers: None,
     };
     let failed = ends.save_with_processes(TurnSave::Step.into(), |_| anyhow::bail!("disk full"));
     assert!(failed.is_err());
-    manager.conversation_saved();
+    manager.conversation_saved(SavedResults::All);
     ends.save_with_processes(TurnSave::Step.into(), |turn| {
         assert_eq!(turn.consumed_processes, vec!["fixture".to_owned()]);
         Ok(())

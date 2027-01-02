@@ -1,5 +1,6 @@
 use super::types::{terminal, Stream};
 use super::*;
+use crate::app::result_delivery::SavedResults;
 use rho_tools::tool::{Tool, ToolContext, ToolError};
 #[cfg(unix)]
 use rho_tui_pty::process_is_running;
@@ -818,9 +819,9 @@ async fn terminal_poll_observes_and_suppresses_notification() {
     let told = || manager.kept_summaries()[0].told;
     let answered = told();
     // A cut-off turn may be saved without the answer.
-    manager.notices_saved();
+    manager.conversation_saved(SavedResults::Notices);
     let cut_off = told();
-    manager.conversation_saved();
+    manager.conversation_saved(SavedResults::All);
     assert_eq!((answered, cut_off, told()), (false, false, true));
 }
 

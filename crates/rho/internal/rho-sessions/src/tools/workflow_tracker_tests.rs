@@ -35,9 +35,11 @@ fn rail_rows_are_session_scoped_and_follow_delivery() {
     assert_eq!(ids("parent"), vec!["active"]);
     tracker.restore_notifications(&delivery);
     assert_eq!(ids("parent"), vec!["active", "finished"]);
+    assert_eq!(tracker.take_notifications("parent"), delivery);
     tracker.observe("finished");
     tracker.restore_notifications(&delivery);
     assert_eq!(ids("parent"), vec!["active"]);
+    assert!(tracker.take_notifications("parent").is_empty());
 }
 
 // Covers: runtime events must keep completion counts/current task accurate,
@@ -251,51 +253,6 @@ fn take_notifications_drains_finished_runs_once() {
     assert_eq!(batch.len(), 1);
     assert_eq!(batch[0].run_id, "run-b");
     assert!(!tracker.has_active_or_pending_notification("session-1"));
-}
-
-#[test]
-fn observe_suppresses_automatic_delivery() {
-    let tracker = WorkflowRunTracker::new();
-    tracker.bind_parent_session("session-1");
-    tracker.register_start("run-a", "review", "digest-a", None);
-    tracker.mark_finished(
-        "run-a",
-        WorkflowFinishedSnapshot {
-            lifecycle: "completed".into(),
-            outcome: Some(WorkflowOutcome::Success),
-            nodes: Vec::new(),
-            error: None,
-            outputs: Vec::new(),
-        },
-    );
-    tracker.observe("run-a");
-    assert!(tracker.take_notifications("session-1").is_empty());
-}
-
-#[test]
-fn restored_notifications_can_drain_again() {
-    let tracker = WorkflowRunTracker::new();
-    tracker.bind_parent_session("session-1");
-    tracker.register_start("run-a", "review", "digest-a", None);
-    tracker.mark_finished(
-        "run-a",
-        WorkflowFinishedSnapshot {
-            lifecycle: "completed".into(),
-            outcome: Some(WorkflowOutcome::Success),
-            nodes: Vec::new(),
-            error: None,
-            outputs: Vec::new(),
-        },
-    );
-    let batch = tracker.take_notifications("session-1");
-    assert_eq!(batch.len(), 1);
-    tracker.restore_notifications(&batch);
-    let again = tracker.take_notifications("session-1");
-    assert_eq!(again.len(), 1);
-    assert_eq!(again[0].run_id, "run-a");
-    tracker.observe("run-a");
-    tracker.restore_notifications(&again);
-    assert!(tracker.take_notifications("session-1").is_empty());
 }
 
 #[test]

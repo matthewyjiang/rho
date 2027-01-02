@@ -22,9 +22,11 @@ use std::{
 
 use super::{lost_processes::LostProcess, lost_subagents::LostSubagent};
 use crate::{
-    app::{subagent_manager::SubagentManager, triggers::TriggerInbox},
+    app::{
+        result_delivery::SavedResults, subagent_manager::SubagentManager, triggers::TriggerInbox,
+    },
     session::settled_turn::TurnMark,
-    tools::process::ProcessManager,
+    tools::{process::ProcessManager, workflow_tracker::WorkflowRunTracker},
 };
 
 /// One piece of work its agent has yet to be told of.
@@ -194,6 +196,7 @@ impl LostInbox {
 pub struct ReadEnds {
     pub processes: Option<ProcessManager>,
     pub subagents: Option<SubagentManager>,
+    pub workflows: Option<WorkflowRunTracker>,
     pub lost: Option<LostInbox>,
     pub triggers: Option<TriggerInbox>,
 }
@@ -209,7 +212,6 @@ impl ReadEnds {
         #[cfg(unix)]
         if let Some(processes) = &self.processes {
             let mut turn = turn;
-            use super::result_delivery::SavedResults;
             let saved = if turn.interrupted() {
                 SavedResults::Notices
             } else {
@@ -224,33 +226,17 @@ impl ReadEnds {
         save(turn)
     }
 
-    /// The conversation was saved with all the agent read so far.
-    pub fn conversation_saved(&self) {
+    /// The conversation was saved with `saved` of what the agent read so
+    /// far.
+    pub fn conversation_saved(&self, saved: SavedResults) {
         if let Some(processes) = &self.processes {
-            processes.conversation_saved();
+            processes.conversation_saved(saved);
         }
         if let Some(subagents) = &self.subagents {
-            subagents.conversation_saved();
+            subagents.conversation_saved(saved);
         }
-        if let Some(lost) = &self.lost {
-            lost.conversation_saved();
-        }
-        if let Some(triggers) = &self.triggers {
-            triggers.conversation_saved();
-        }
-    }
-
-    /// The conversation was saved with the notices it took, but maybe not
-    /// with every answer its calls got. Those stay untold, so when the
-    /// daemon ends or the idle session is unloaded before the next whole save,
-    /// an end the agent may have is told again: told twice costs a few tokens,
-    /// lost the work.
-    pub(crate) fn notices_saved(&self) {
-        if let Some(processes) = &self.processes {
-            processes.notices_saved();
-        }
-        if let Some(subagents) = &self.subagents {
-            subagents.notices_saved();
+        if let Some(workflows) = &self.workflows {
+            workflows.conversation_saved(saved);
         }
         if let Some(lost) = &self.lost {
             lost.conversation_saved();

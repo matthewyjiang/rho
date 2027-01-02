@@ -203,7 +203,7 @@ impl Reserved {
     /// The run applied the input that offered the results: they are
     /// delivered. Pull request news is also removed from disk now, and only
     /// now, so a crash before this delivers it again rather than never;
-    /// triggers' runs, subagents' results and processes' ends once the
+    /// triggers' runs, subagents' and workflows' results and processes' ends once the
     /// conversation is saved with them (see `app::lost_work`).
     pub(crate) fn commit(&mut self) {
         match self {
@@ -211,7 +211,10 @@ impl Reserved {
                 manager.delivered(results);
                 results.clear();
             }
-            Self::Workflows(_, results) => results.clear(),
+            Self::Workflows(tracker, results) => {
+                tracker.delivered(results);
+                results.clear();
+            }
             Self::Processes(processes, results) => {
                 processes.delivered(results);
                 results.clear();

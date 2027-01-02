@@ -17,6 +17,7 @@ use rho_protocol::display::{
     NotificationSubject, NotificationTone, NotificationVisibility,
 };
 
+use crate::app::result_delivery::{oldest_first, ResultDelivery, SavedResults};
 use crate::display_transcript::NotificationRow;
 use crate::presentation::label::short_id;
 use rho_workflow::driver::RuntimeEvent;
@@ -132,13 +133,6 @@ impl WorkflowRailSummary {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Notice {
-    Pending,
-    Claimed,
-    Observed,
-}
-
 #[derive(Clone, Debug)]
 struct WorkflowEntry {
     run_id: String,
@@ -152,8 +146,15 @@ struct WorkflowEntry {
     tasks: BTreeMap<String, NodeState>,
     finished: Option<WorkflowFinishedSnapshot>,
     terminal_revisions: (Bound<u64>, Bound<u64>),
-    notice: Notice,
+    delivery: ResultDelivery,
     cancellation: Option<rho_sdk::CancellationToken>,
+}
+
+impl WorkflowEntry {
+    /// It finished, and nobody has its result yet.
+    fn result_waits(&self) -> bool {
+        self.finished.is_some() && self.delivery.is_waiting()
+    }
 }
 
 #[derive(Default)]
@@ -168,6 +169,7 @@ pub struct WorkflowRunTracker {
     inner: Arc<Mutex<Inner>>,
     started: Arc<tokio::sync::Notify>,
     finished: Arc<tokio::sync::Notify>,
+    told: Arc<tokio::sync::Notify>,
 }
 
 impl WorkflowRunTracker {
@@ -259,7 +261,7 @@ impl WorkflowRunTracker {
                 tasks: BTreeMap::new(),
                 finished: None,
                 terminal_revisions: (first, Bound::Unbounded),
-                notice: Notice::Pending,
+                delivery: ResultDelivery::Waiting,
                 cancellation: None,
             },
         );
@@ -320,14 +322,15 @@ impl WorkflowRunTracker {
     /// Active and finished-undelivered rows belonging to this parent session.
     pub fn rail_summaries(&self, session_id: &str) -> Vec<WorkflowRailSummary> {
         let rows = self.summaries(session_id, |entry| {
-            entry.finished.is_none() || entry.notice == Notice::Pending
+            entry.finished.is_none() || entry.delivery.is_waiting()
         });
         rows.into_iter().map(|(_, row, _)| row).collect()
     }
 
     /// Every run of this parent session the tracker keeps, delivered or
     /// not, oldest first, each with when it last started: a resume runs a
-    /// run again under its id. The daemon reads it to record each run's end.
+    /// run again under its id, and whether the saved conversation has its
+    /// result. The daemon reads it to record each run's end.
     pub fn kept_summaries(&self, session_id: &str) -> Vec<(Instant, WorkflowRailSummary, bool)> {
         self.summaries(session_id, |_| true)
     }
@@ -373,7 +376,7 @@ impl WorkflowRunTracker {
                             .duration_since(entry.started)
                             .as_secs(),
                     },
-                    entry.notice != Notice::Pending,
+                    entry.delivery.is_saved(),
                 )
             })
             .collect()
@@ -442,7 +445,7 @@ impl WorkflowRunTracker {
             entry.outcome = finished.outcome.or(entry.outcome);
             if finished.error.is_some() {
                 // Reading a graph result never acknowledges a driver error.
-                entry.notice = Notice::Pending;
+                entry.delivery = ResultDelivery::Waiting;
             }
         }
         entry.finished_at.get_or_insert_with(Instant::now);
@@ -514,11 +517,12 @@ impl WorkflowRunTracker {
                 .as_ref()
                 .is_none_or(|result| result.error.is_none())
         {
-            entry.notice = Notice::Observed;
+            entry.delivery.answer();
         }
     }
 
-    /// Marks a terminal run observed so automatic delivery does not repeat it.
+    /// The agent was answered with run `run_id`'s result, if it ended, so
+    /// automatic delivery does not repeat it.
     pub fn observe(&self, run_id: &str) {
         let _delivery = crate::app::notification_delivery::lock();
         let mut inner = self.inner.lock().expect("workflow tracker lock");
@@ -526,47 +530,42 @@ impl WorkflowRunTracker {
             return;
         };
         if entry.finished.is_some() {
-            entry.notice = Notice::Observed;
+            entry.delivery.answer();
         }
     }
 
     pub fn has_active_or_pending_notification(&self, session_id: &str) -> bool {
-        self.inner
-            .lock()
-            .expect("workflow tracker lock")
-            .runs
-            .values()
-            .any(|entry| {
-                entry.session_id.as_deref() == Some(session_id)
-                    && (entry.finished.is_none() || entry.notice == Notice::Pending)
-            })
+        self.any_run(session_id, |entry| {
+            entry.finished.is_none() || entry.delivery.is_waiting()
+        })
     }
 
     /// Whether a run for the session is still live: the complement, among
     /// undelivered runs, of [`Self::has_pending_notification`].
     pub fn has_live(&self, session_id: &str) -> bool {
-        self.inner
-            .lock()
-            .expect("workflow tracker lock")
-            .runs
-            .values()
-            .any(|entry| {
-                entry.session_id.as_deref() == Some(session_id) && entry.finished.is_none()
-            })
+        self.any_run(session_id, |entry| entry.finished.is_none())
     }
 
     /// Whether a finished run for the session still awaits delivery.
     pub fn has_pending_notification(&self, session_id: &str) -> bool {
+        self.any_run(session_id, WorkflowEntry::result_waits)
+    }
+
+    /// Whether a run for the session that started at or after `since` is
+    /// still live. Headless prompts wait only for their own runs.
+    pub fn has_live_started_since(&self, session_id: &str, since: Instant) -> bool {
+        self.any_run(session_id, |entry| {
+            entry.finished.is_none() && entry.started >= since
+        })
+    }
+
+    fn any_run(&self, session_id: &str, wanted: impl Fn(&WorkflowEntry) -> bool) -> bool {
         self.inner
             .lock()
             .expect("workflow tracker lock")
             .runs
             .values()
-            .any(|entry| {
-                entry.session_id.as_deref() == Some(session_id)
-                    && entry.finished.is_some()
-                    && entry.notice == Notice::Pending
-            })
+            .any(|entry| entry.session_id.as_deref() == Some(session_id) && wanted(entry))
     }
 
     /// The runs of the session that finished and whose result has not been
@@ -577,44 +576,25 @@ impl WorkflowRunTracker {
             .expect("workflow tracker lock")
             .runs
             .values()
-            .filter(|entry| {
-                entry.session_id.as_deref() == Some(session_id)
-                    && entry.finished.is_some()
-                    && entry.notice == Notice::Pending
-            })
+            .filter(|entry| entry.session_id.as_deref() == Some(session_id) && entry.result_waits())
             .map(|entry| entry.run_id.clone())
             .collect()
-    }
-
-    /// Whether a run for the session that started at or after `since` is
-    /// still live. Headless prompts wait only for their own runs.
-    pub fn has_live_started_since(&self, session_id: &str, since: Instant) -> bool {
-        self.inner
-            .lock()
-            .expect("workflow tracker lock")
-            .runs
-            .values()
-            .any(|entry| {
-                entry.session_id.as_deref() == Some(session_id)
-                    && entry.finished.is_none()
-                    && entry.started >= since
-            })
     }
 
     /// Drains unobserved terminal runs for the session, oldest first.
     pub(crate) fn take_notifications(&self, session_id: &str) -> Vec<WorkflowNotification> {
         let mut inner = self.inner.lock().expect("workflow tracker lock");
-        let mut notifications = inner
+        let taken = inner
             .runs
             .values_mut()
             .filter_map(|entry| {
                 if entry.session_id.as_deref() != Some(session_id)
-                    || entry.notice != Notice::Pending
+                    || !entry.delivery.is_waiting()
                     || entry.finished.is_none()
                 {
                     return None;
                 }
-                entry.notice = Notice::Claimed;
+                entry.delivery.take();
                 let finished = entry.finished.clone().expect("checked above");
                 Some((
                     entry.started,
@@ -627,32 +607,50 @@ impl WorkflowRunTracker {
                 ))
             })
             .collect::<Vec<_>>();
-        notifications.sort_by(|(a_started, a), (b_started, b)| {
-            a_started
-                .cmp(b_started)
-                .then_with(|| a.run_id.cmp(&b.run_id))
-        });
-        notifications
-            .into_iter()
-            .map(|(_, notification)| notification)
-            .collect()
+        oldest_first(taken, |notification| &notification.run_id)
     }
 
     /// Returns drained notifications so a failed turn setup can deliver them
-    /// again. Only terminal entries still present are reopened.
+    /// again.
     pub(crate) fn restore_notifications(&self, notifications: &[WorkflowNotification]) {
         if notifications.is_empty() {
             return;
         }
         let mut inner = self.inner.lock().expect("workflow tracker lock");
         for notification in notifications {
-            let Some(entry) = inner.runs.get_mut(&notification.run_id) else {
-                continue;
-            };
-            if entry.notice == Notice::Claimed {
-                entry.notice = Notice::Pending;
+            if let Some(entry) = inner.runs.get_mut(&notification.run_id) {
+                entry.delivery.put_back();
             }
         }
+    }
+
+    /// The model took `notifications`: the agent has these results.
+    pub(crate) fn delivered(&self, notifications: &[WorkflowNotification]) {
+        let mut inner = self.inner.lock().expect("workflow tracker lock");
+        for notification in notifications {
+            if let Some(entry) = inner.runs.get_mut(&notification.run_id) {
+                entry.delivery.notice();
+            }
+        }
+    }
+
+    /// The conversation was saved with `saved` of the results the agent got.
+    pub(crate) fn conversation_saved(&self, saved: SavedResults) {
+        let mut any = false;
+        let mut inner = self.inner.lock().expect("workflow tracker lock");
+        for entry in inner.runs.values_mut() {
+            any |= entry.delivery.save(saved);
+        }
+        drop(inner);
+        if any {
+            self.told.notify_waiters();
+        }
+    }
+
+    /// Fires once the saved conversation has a run's result. Subscribe
+    /// before reading the runs.
+    pub fn told_owned(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        self.told.clone().notified_owned()
     }
 }
 

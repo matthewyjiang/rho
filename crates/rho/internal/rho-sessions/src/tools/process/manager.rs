@@ -321,17 +321,9 @@ impl ProcessManager {
         self.told.clone().notified_owned()
     }
 
-    /// The conversation was saved with every answer the agent got so far:
-    /// it is told of the ends among them, whatever becomes of the daemon.
-    pub(crate) fn conversation_saved(&self) {
-        self.settle(SavedResults::All, |record| !record.is_helper_backed());
-    }
-
-    /// The conversation was saved with the notices it took, but maybe not
-    /// with every answer its calls got: a turn that is cut off loses those of
-    /// a script.
-    pub(crate) fn notices_saved(&self) {
-        self.settle(SavedResults::Notices, |record| !record.is_helper_backed());
+    /// The conversation was saved with `saved` of the ends the agent got.
+    pub(crate) fn conversation_saved(&self, saved: SavedResults) {
+        self.settle(saved, |record| !record.is_helper_backed());
     }
 
     /// Only the helper claims included in the successful append, never
