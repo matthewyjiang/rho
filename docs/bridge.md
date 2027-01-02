@@ -47,7 +47,7 @@ Before 3.38, setup installed a service that ran the bridge as a process of its o
 
 - **Port in use.** If the port is taken, setup stops before installing anything, and a bridge it set up earlier keeps running as it was. Pass `--http` with another port, such as `--http 100.101.102.103:8767`. Overlay names are still allowed on the overlay's own address.
 - **Access policies.** If your Tailscale or NetBird network limits which ports its peers can reach, allow TCP to the bridge's port from the machine that runs Rho UI. Otherwise the overlay drops the connection without a word: the bridge never sees it, and Rho UI gives up after 15 seconds of no answer.
-- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it.
+- **Extra `Host` names.** `--allow-host <name>` allows another `Host` header, as with `rho daemon serve`. You can repeat it. `--allow-origin <origin>` allows a browser origin; a request with any other is refused.
 - **Through a proxy.** With `--url`, the URL's host name is allowed as `Host`. Put a TLS-terminating proxy at that address that forwards WebSocket upgrades, `Authorization` header included, to the loopback address.
 
 ### What it refuses

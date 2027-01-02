@@ -9,12 +9,13 @@
 //! Re-running setup converges, though the named token is rotated, since only its
 //! hash is kept and a pairing string cannot be shown twice.
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Context as _;
 use rho_protocol::{BridgeUrl, Pairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
+use crate::{app::separate_servers::mcp_service_note, cli::BridgeSetupArgs};
 use rho_daemon::app::{
     daemon_http::{
         bridge_store, device_pair,
@@ -33,28 +34,28 @@ use rho_daemon::app::{
     http_guard::validate_name,
     mcp_server::token_store,
 };
-use rho_daemon_link::daemon::{
-    find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
-};
+use rho_daemon_link::daemon::{DaemonPaths, ServiceFiles};
 use rho_sessions::app::config_repository::ConfigRepository;
 
 /// `rho daemon bridge setup`.
-pub(crate) async fn setup(
-    token: &str,
-    http: Option<SocketAddr>,
-    url: Option<&str>,
-    allow_host: &[String],
-    config: Option<PathBuf>,
-) -> anyhow::Result<()> {
+pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> anyhow::Result<()> {
+    let BridgeSetupArgs {
+        http,
+        url,
+        allow_host,
+        allow_origin,
+        token,
+    } = args;
     let (service, home) = bridge_service()?;
     validate_name("token", token)?;
-    let listen = Listen::of(http, url)?;
+    let listen = Listen::of(*http, url.as_deref())?;
     let overlay = if listen.wants_overlay() {
         Some(find_overlay().await)
     } else {
         None
     };
-    let plan = plan(listen, overlay, allow_host)?;
+    let mut plan = plan(listen, overlay, allow_host)?;
+    plan.allow_origins.clone_from(allow_origin);
     let store = ConfigRepository::new(config).open_credential_store()?;
     if let Some(warning) = keyring_warning(&service)? {
         eprintln!("{warning}");
@@ -216,6 +217,7 @@ pub(crate) async fn service(desired: Service) -> anyhow::Result<()> {
                 let plan = Plan {
                     listen,
                     allow_hosts: setup_service::allowed_hosts(text),
+                    allow_origins: Vec::new(),
                     url,
                 };
                 // Its tokens' store, whether or not it runs now.
@@ -244,24 +246,6 @@ pub(crate) async fn service(desired: Service) -> anyhow::Result<()> {
         }
     }
     Ok(())
-}
-
-/// What to say of an MCP server that runs as a service of its own, which a
-/// person saved: rho leaves it alone.
-pub(crate) fn mcp_service_note() -> Option<String> {
-    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let services = find_services(&rho_other_agents::paths::home_dir()?, xdg_config_home);
-    let mut services = services.into_iter();
-    let service = services.find(|service| [SYSTEMD_UNIT, LAUNCHD_LABEL].contains(&service.unit))?;
-    let (unit, file) = (service.unit, service.definition.display());
-    let stop = if service.manager == ServiceManager::Launchd {
-        format!("launchctl bootout gui/$(id -u)/{unit}")
-    } else {
-        format!("systemctl --user disable --now {unit}")
-    };
-    Some(format!(
-        "{unit} runs an MCP server of its own, which Rho does itself now. Look up the options of its `rho mcp serve` in {file}, remove it with `{stop}; rm '{file}'`, then run `rho mcp setup` with those options"
-    ))
 }
 
 /// `rho daemon bridge remove`: has the daemon serve no bridge, deletes the

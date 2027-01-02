@@ -364,7 +364,11 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             };
             update_cli::run_check(version, format).await
         } else {
-            update_cli::run_update(version).await
+            update_cli::run_update(version).await?;
+            for note in super::separate_servers::service_notes() {
+                eprintln!("warning: {note}");
+            }
+            Ok(())
         };
         return Ok(EarlyDispatch::Handled(result));
     }

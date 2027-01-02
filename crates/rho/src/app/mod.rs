@@ -24,6 +24,7 @@ mod plugins_cli;
 mod secret_input;
 mod sessions_cli;
 
+mod separate_servers;
 mod triggers_cli;
 mod uninstall;
 mod update_cli;
