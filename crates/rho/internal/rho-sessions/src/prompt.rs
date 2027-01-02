@@ -17,7 +17,7 @@ pub use host_prompt::{HostPrompt, HostPromptMode};
 pub use mcp_context::ScriptOnlyTools;
 pub(crate) use mcp_context::ScriptToolNames;
 pub(crate) use model_prompt_template::ModelPromptTemplate;
-pub use project_instructions::{added_dir_context, UnreadInstructions};
+pub use project_instructions::{added_dir_context, removed_dir_context, UnreadInstructions};
 
 pub const BASE_SYSTEM_PROMPT: &str = r#"You are a coding agent in the rho coding-agent harness, working with the user in a shared workspace. Use available tools to inspect files, run commands, and edit or create files.
 

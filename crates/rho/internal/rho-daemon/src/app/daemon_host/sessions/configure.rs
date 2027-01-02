@@ -85,6 +85,7 @@ enum Change {
     },
     AgentCatalog,
     AddDirectory(PathBuf),
+    RemoveDirectory(PathBuf),
     ModelCatalog,
     SelectNode(NodeId),
     RewindWorkspace {
@@ -544,6 +545,7 @@ impl Change {
             | Self::AgentCatalog
             | Self::Context { .. }
             | Self::AddDirectory(_)
+            | Self::RemoveDirectory(_)
             | Self::SelectNode(_)
             | Self::RewindWorkspace { .. }
             | Self::RuntimeOptions(_) => None,
@@ -564,7 +566,7 @@ impl Change {
             Self::PermissionMode(_) => Needs::PermissionMode,
             Self::AgentCatalog => Needs::Delegation,
             Self::Context { .. } => Needs::AddContext,
-            Self::AddDirectory(_) => Needs::AddDirectory,
+            Self::AddDirectory(_) | Self::RemoveDirectory(_) => Needs::AddDirectory,
             Self::SelectNode(_) => Needs::Fork,
             Self::RewindWorkspace { .. } => Needs::Rewind,
             Self::RuntimeOptions(_) => Needs::RuntimeOptions,
@@ -600,6 +602,10 @@ impl Change {
                 Err(invalid("the directory to add must be an absolute path"))
             }
             wire::SessionChange::AddDirectory { path } => Ok(Self::AddDirectory(path)),
+            wire::SessionChange::RemoveDirectory { path } if !path.is_absolute() => {
+                Err(invalid("the directory to remove must be an absolute path"))
+            }
+            wire::SessionChange::RemoveDirectory { path } => Ok(Self::RemoveDirectory(path)),
             wire::SessionChange::ModelCatalog => Ok(Self::ModelCatalog),
             wire::SessionChange::SelectNode { node } => NodeId::from_string(node.as_str())
                 .map(Self::SelectNode)
@@ -667,6 +673,17 @@ impl Change {
                     }),
                     Err(error @ AddDirError::Covered { .. }) => Err(invalid(error.to_string())),
                     Err(AddDirError::Change(error)) => Err(setting_error(error)),
+                };
+            }
+            Self::RemoveDirectory(path) => {
+                return match runtime.remove_dir(&path, config).await {
+                    Ok(dir) => Ok(Applied::Rows {
+                        notice: Some(format!(
+                            "removed directory {}",
+                            rho_other_agents::paths::display(&dir)
+                        )),
+                    }),
+                    Err(error) => Err(setting_error(error)),
                 };
             }
             Self::ModelCatalog => {

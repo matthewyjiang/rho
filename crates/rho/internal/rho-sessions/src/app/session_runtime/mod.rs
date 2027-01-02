@@ -96,6 +96,7 @@ mod workflow;
 mod workspace_rewind;
 
 use crate::app::background_delivery::HeldNotices;
+pub(crate) use added_dirs::not_added;
 pub use added_dirs::AddDirError;
 pub(crate) use agent::AgentTask;
 pub use approval_policy::{ensure_auto_classifier_model, ApprovalPolicy, UnattendedApprovals};

@@ -207,3 +207,17 @@ pub fn added_dir_context(dir: &Path, files: &[(PathBuf, String)]) -> (String, St
     let display = format!("added directory {}", rho_other_agents::paths::display(dir));
     (model, display)
 }
+
+/// Model context and transcript notice for a directory removed mid-session,
+/// whose instructions the live system prompt, or its adding, may still hold.
+pub fn removed_dir_context(dir: &Path) -> (String, String) {
+    let model = format!(
+        "[workspace directory removed]\n\nThe user removed {} from this session's workspace scope. Access there follows the permission rules for paths outside the working directory again, and AGENTS.md instructions that came only with that directory no longer apply.\n",
+        crate::paths::prompt_data(dir),
+    );
+    let display = format!(
+        "removed directory {}",
+        rho_other_agents::paths::display(dir)
+    );
+    (model, display)
+}

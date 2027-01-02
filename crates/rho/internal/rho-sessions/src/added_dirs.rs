@@ -1,6 +1,7 @@
 //! Directories added to a session's workspace scope with `--add-dir` or
 //! `/add-dir`, or by the client that opens it: an ACP host's
-//! `additionalDirectories` or a daemon client's setup.
+//! `additionalDirectories` or a daemon client's setup. `/remove-dir` takes one
+//! out again.
 //!
 //! An added directory becomes an SDK granted root, so checked permission modes
 //! treat reads there like workspace reads. Its `AGENTS.md` files join prompt
@@ -62,6 +63,12 @@ impl AddedDirs {
         Insertion::Added
     }
 
+    /// Takes out the entry `path` names, by [`position`], and returns it;
+    /// `None` when the set has none.
+    pub(crate) fn remove(&mut self, path: &Path) -> Option<PathBuf> {
+        position(&self.0, path).map(|ix| self.0.remove(ix))
+    }
+
     /// Entries of `self` and `other`, minus any `workspace_root` or another
     /// entry already covers.
     pub fn union(&self, workspace_root: &Path, other: &Self) -> Self {
@@ -72,10 +79,13 @@ impl AddedDirs {
         merged
     }
 
-    /// Grants every added directory on top of the primary `workspace`.
+    /// Grants every added directory on top of the primary `workspace`, but
+    /// for one gone from the disk since, as a resume leaves it out: it must
+    /// not keep the session from changing, such as removing it.
     pub(crate) fn apply_to(&self, workspace: Workspace) -> Result<Workspace, WorkspacePathError> {
         self.0
             .iter()
+            .filter(|dir| dir.is_dir())
             .try_fold(workspace, |workspace, dir| workspace.with_granted_root(dir))
     }
 
@@ -114,6 +124,19 @@ impl AddedDirs {
         let encoded = serde_json::to_string(&self.0).unwrap_or_else(|_| "[]".into());
         snapshot.with_metadata(METADATA_KEY, encoded)
     }
+}
+
+/// Where `dirs`, canonical, hold the directory at `path`, absolute: as it is
+/// written there, else as it resolves. Of one gone from the disk, the part
+/// still there resolves, as in `sub/../gone`.
+pub(crate) fn position(dirs: &[PathBuf], path: &Path) -> Option<usize> {
+    let at = |path: &Path| dirs.iter().position(|dir| dir == path);
+    at(path).or_else(|| {
+        let (there, resolved) = path
+            .ancestors()
+            .find_map(|there| Some((there, std::fs::canonicalize(there).ok()?)))?;
+        at(&resolved.join(path.strip_prefix(there).ok()?))
+    })
 }
 
 /// The directories a [`METADATA_KEY`] value names, as saved: possibly gone
@@ -190,22 +213,10 @@ pub fn session_added_dirs(
     Ok(client)
 }
 
-/// Resolves a user-supplied directory: `~` expands to `home`, relative paths
-/// join `cwd`, and the result is canonical.
+/// Resolves a user-supplied directory, [`expand`]ed: it exists, and the
+/// result is canonical.
 pub fn resolve(raw: &Path, cwd: &Path, home: Option<&Path>) -> anyhow::Result<PathBuf> {
-    let text = raw
-        .to_str()
-        .ok_or_else(|| anyhow::anyhow!("{} is not valid UTF-8", raw.display()))?;
-    if text.trim().is_empty() {
-        anyhow::bail!("directory path is empty");
-    }
-    let expanded = match text.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = home.ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?;
-            home.join(rest.trim_start_matches('/'))
-        }
-        _ => cwd.join(raw),
-    };
+    let expanded = expand(raw, cwd, home)?;
     let canonical = std::fs::canonicalize(&expanded)
         .map_err(|error| anyhow::anyhow!("{}: {error}", expanded.display()))?;
     if !canonical.is_dir() {
@@ -215,6 +226,24 @@ pub fn resolve(raw: &Path, cwd: &Path, home: Option<&Path>) -> anyhow::Result<Pa
         anyhow::bail!("{} is not valid UTF-8", canonical.display());
     }
     Ok(canonical)
+}
+
+/// A user-supplied path made absolute, whether or not anything is there:
+/// `~` expands to `home`, and relative paths join `cwd`.
+pub fn expand(raw: &Path, cwd: &Path, home: Option<&Path>) -> anyhow::Result<PathBuf> {
+    let text = raw
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("{} is not valid UTF-8", raw.display()))?;
+    if text.trim().is_empty() {
+        anyhow::bail!("directory path is empty");
+    }
+    Ok(match text.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let home = home.ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?;
+            home.join(rest.trim_start_matches('/'))
+        }
+        _ => cwd.join(raw),
+    })
 }
 
 #[cfg(test)]

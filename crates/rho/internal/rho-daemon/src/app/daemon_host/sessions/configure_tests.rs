@@ -268,12 +268,13 @@ async fn added_context_reaches_the_model_and_a_later_replay() {
 }
 
 // Covers: a directory a client adds between turns joins the session's
-// scope, which its options report; clients attached now are told, and a
-// later attach replays the row that says so. A relative path, and a
-// directory the workspace already reaches, are refused.
+// scope, which its options report, and leaves it again when a client
+// removes it; clients attached now are told, and a later attach replays the
+// rows that say so. A relative path, a directory the workspace already
+// reaches, and removing one it was not given are refused.
 // Owner: daemon session settings.
 #[tokio::test]
-async fn an_added_directory_joins_the_sessions_scope() {
+async fn an_added_directory_joins_and_leaves_the_sessions_scope() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (outside, inside) = (TempDir::new().unwrap(), root.path().join("inside"));
     std::fs::create_dir(&inside).unwrap();
@@ -282,6 +283,10 @@ async fn an_added_directory_joins_the_sessions_scope() {
     let add = |path: &std::path::Path| SessionConfigureParams {
         session: session_to_wire(session.id.clone()),
         change: SessionChange::AddDirectory { path: path.into() },
+    };
+    let remove = |path: &std::path::Path| SessionConfigureParams {
+        session: session_to_wire(session.id.clone()),
+        change: SessionChange::RemoveDirectory { path: path.into() },
     };
     let code = |answer: Result<wire::SessionConfigureResponse, wire::RpcError>| {
         answer.map(|_| ()).map_err(|error| error.code)
@@ -297,6 +302,11 @@ async fn an_added_directory_joins_the_sessions_scope() {
         .configure(add(outside.path()))
         .await
         .map(|added| added.options.added_dirs);
+    let never_added = code(sessions.configure(remove(&inside)).await);
+    let removed = sessions
+        .configure(remove(outside.path()))
+        .await
+        .map(|removed| removed.options.added_dirs);
 
     let dir = outside.path().canonicalize().unwrap();
     let told: Vec<_> = session
@@ -316,16 +326,27 @@ async fn an_added_directory_joins_the_sessions_scope() {
         .count();
     let invalid = wire::ErrorCode::InvalidParams.code();
     assert_eq!(
-        (relative, covered, added, told, replayed),
+        (
+            relative,
+            covered,
+            added,
+            never_added,
+            removed,
+            told,
+            replayed
+        ),
         (
             Err(invalid),
             Err(invalid),
             Ok(vec![dir.clone()]),
-            vec![format!(
-                "added directory {}",
-                rho_other_agents::paths::display(&dir)
-            )],
-            1,
+            Err(invalid),
+            Ok(Vec::new()),
+            ["added", "removed"]
+                .map(|did| {
+                    format!("{did} directory {}", rho_other_agents::paths::display(&dir))
+                })
+                .to_vec(),
+            2,
         )
     );
 }
