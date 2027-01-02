@@ -132,16 +132,19 @@ impl TryFrom<SavedTokens> for AccountTokens {
 
     fn try_from(saved: SavedTokens) -> Result<Self, Self::Error> {
         let account_token = saved.identity_token.or(saved.github_access_token);
-        let (access_token, refresh_token, expires_at_unix) = match (saved.access_token, account_token) {
-            (Some(access_token), _) => (access_token, saved.refresh_token, saved.expires_at_unix),
-            (None, Some(account_token)) => (
-                saved.api_key.unwrap_or_default(),
-                Some(account_token),
-                // Without a key, one is due.
-                Some(saved.api_key_expires_at_unix.unwrap_or_default()),
-            ),
-            (None, None) => return Err("no token"),
-        };
+        let (access_token, refresh_token, expires_at_unix) =
+            match (saved.access_token, account_token) {
+                (Some(access_token), _) => {
+                    (access_token, saved.refresh_token, saved.expires_at_unix)
+                }
+                (None, Some(account_token)) => (
+                    saved.api_key.unwrap_or_default(),
+                    Some(account_token),
+                    // Without a key, one is due.
+                    Some(saved.api_key_expires_at_unix.unwrap_or_default()),
+                ),
+                (None, None) => return Err("no token"),
+            };
         Ok(Self {
             access_token,
             refresh_token,

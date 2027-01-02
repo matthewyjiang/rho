@@ -72,8 +72,10 @@ pub(super) async fn fetch(
                 _ => None,
             };
             let base = provider::request_base(descriptor.name, api_base.as_str(), token_base);
-            let url = Url::parse(&format!("{}/models", base.trim_end_matches('/')))
-                .map_err(|error| ModelError::InvalidResponse(format!("invalid models URL: {error}")))?;
+            let url =
+                Url::parse(&format!("{}/models", base.trim_end_matches('/'))).map_err(|error| {
+                    ModelError::InvalidResponse(format!("invalid models URL: {error}"))
+                })?;
             let request = super::request_auth::authorize_get(client, url, &auth)?;
             let headers = provider::request_headers(descriptor.name);
             Ok::<_, ModelError>(request.headers(headers).send().await?)

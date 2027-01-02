@@ -15,8 +15,8 @@ use crate::{credentials::AccountTokens, model::TransportError};
 use super::{
     account_token::{AccountSignIn, KeyTrade},
     device_code::{
-        poll_device_token, standard_device_poll_step, DeviceCodeResponse,
-        DevicePollOutcome, DevicePollRequest, DevicePollStep,
+        poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollOutcome,
+        DevicePollRequest, DevicePollStep,
     },
 };
 

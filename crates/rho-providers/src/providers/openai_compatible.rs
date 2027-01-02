@@ -258,7 +258,9 @@ impl OpenAiCompatibleProvider {
         let base = crate::provider::request_base(self.provider, &self.api_base, token_base);
         let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
         let (url, authorization) = match &auth {
-            RequestAuth::None | RequestAuth::Bearer(_) | RequestAuth::Account(_) => (endpoint, None),
+            RequestAuth::None | RequestAuth::Bearer(_) | RequestAuth::Account(_) => {
+                (endpoint, None)
+            }
             RequestAuth::OllamaDevice(key) => {
                 let url = url::Url::parse(&endpoint).map_err(|error| {
                     ModelError::InvalidResponse(format!("invalid chat completions URL: {error}"))

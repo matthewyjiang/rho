@@ -17,9 +17,13 @@ use super::{
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
 use crate::{
-    auth::account_token::{AccountSignIn, KeyTrade}, openai_compatible_dialect::OpenAiCompatibleDialect,
-    protocol::openai_chat::ChatReasoningReplay, provider_limits::ProviderLimits, provider_script::ProviderFunction,
-    reasoning::ReasoningLevel, system_one::SystemOneLimits,
+    auth::account_token::{AccountSignIn, KeyTrade},
+    openai_compatible_dialect::OpenAiCompatibleDialect,
+    protocol::openai_chat::ChatReasoningReplay,
+    provider_limits::ProviderLimits,
+    provider_script::ProviderFunction,
+    reasoning::ReasoningLevel,
+    system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -181,8 +185,15 @@ fn read(name: &'static str, source: &'static str) -> anyhow::Result<Vec<Declared
         }
         fixed_headers(&provider.headers, None)?;
         for login in &provider.logins {
-            if let Login::Account(Account { key: Some(Call(key)), .. }) = login {
-                anyhow::ensure!(key.url.starts_with("https://"), "keys need an https address");
+            if let Login::Account(Account {
+                key: Some(Call(key)),
+                ..
+            }) = login
+            {
+                anyhow::ensure!(
+                    key.url.starts_with("https://"),
+                    "keys need an https address"
+                );
                 fixed_headers(&key.headers, None)?;
             }
         }

@@ -7,8 +7,8 @@ use url::Url;
 use crate::{credentials::XaiTokens, model::TransportError};
 
 use super::device_code::{
-    poll_device_token, standard_device_poll_step, DeviceCodeResponse,
-    DevicePollOutcome, DevicePollRequest, DevicePollStep,
+    poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollOutcome,
+    DevicePollRequest, DevicePollStep,
 };
 use super::loopback::{
     accept_on, bind_loopback, pkce_challenge, random_token, wait_for_sign_in, CallbackWaitError,

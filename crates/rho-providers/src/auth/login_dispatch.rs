@@ -6,10 +6,7 @@ use crate::{
         account_token::AccountSignIn,
         browser, browser_key, codex_oauth, ollama_device, xai_oauth,
     },
-    credentials::{
-        self, AccountTokens, CodexTokens, CredentialResult, CredentialStore,
-        XaiTokens,
-    },
+    credentials::{self, AccountTokens, CodexTokens, CredentialResult, CredentialStore, XaiTokens},
     provider::{self, AuthMode, BrowserKeyLogin, ProviderAuthKind, ResolvedProviderProfile},
 };
 

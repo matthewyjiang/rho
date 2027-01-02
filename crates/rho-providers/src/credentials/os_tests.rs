@@ -1,10 +1,7 @@
 use std::{cell::RefCell, collections::BTreeMap};
 
 use super::*;
-use crate::provider::{
-    ANTHROPIC_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
-    OPENAI_API_KEY_ACCOUNT,
-};
+use crate::provider::{ANTHROPIC_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, OPENAI_API_KEY_ACCOUNT};
 
 // Covers: keyring account names stay stable so stored credentials remain
 // readable after upgrades
@@ -15,9 +12,10 @@ fn persisted_keyring_account_names_are_stable() {
     assert_eq!(OPENAI_API_KEY_ACCOUNT, "provider:openai:api-key");
     assert_eq!(ANTHROPIC_API_KEY_ACCOUNT, "provider:anthropic:api-key");
     assert_eq!(CODEX_TOKENS_ACCOUNT, "provider:openai-codex:tokens");
+    let copilot = provider::provider_descriptor("github-copilot").unwrap();
     assert_eq!(
-        GITHUB_COPILOT_TOKENS_ACCOUNT,
-        "provider:github-copilot:tokens"
+        copilot.default_auth().auth_kind.account(),
+        Some("provider:github-copilot:tokens")
     );
     assert_eq!(
         OsCredentialStore::chunk_manifest_account(CODEX_TOKENS_ACCOUNT),

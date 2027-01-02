@@ -122,7 +122,9 @@ async fn a_copilot_sign_in_of_rho_3_lists_the_models_of_its_plan() {
     let server = tokio::spawn(async move {
         let mut requests = Vec::new();
         for body in [
-            format!(r#"{{"token":"traded","expires_at":99999999999,"endpoints":{{"api":"{plan}"}}}}"#),
+            format!(
+                r#"{{"token":"traded","expires_at":99999999999,"endpoints":{{"api":"{plan}"}}}}"#
+            ),
             r#"{"data":[{"id":"gpt-4.1"}]}"#.to_owned(),
         ] {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -157,7 +159,11 @@ async fn a_copilot_sign_in_of_rho_3_lists_the_models_of_its_plan() {
     let requests = server.await.unwrap();
     assert!(requests[0].starts_with("get /token "), "{}", requests[0]);
     assert!(requests[0].contains("authorization: token github\r\n"));
-    assert!(requests[1].starts_with("get /plan/models "), "{}", requests[1]);
+    assert!(
+        requests[1].starts_with("get /plan/models "),
+        "{}",
+        requests[1]
+    );
     assert!(requests[1].contains("authorization: bearer traded\r\n"));
     assert!(requests[1].contains("copilot-integration-id: vscode-chat\r\n"));
     let saved: serde_json::Value =

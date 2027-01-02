@@ -83,8 +83,9 @@ pub(super) fn authorize_get(
 ) -> Result<RequestBuilder, ModelError> {
     Ok(match auth {
         ModelRequestAuth::None => client.get(url),
-        ModelRequestAuth::Bearer(token)
-        | ModelRequestAuth::Account(AccessToken { token, .. }) => client.get(url).bearer_auth(token),
+        ModelRequestAuth::Bearer(token) | ModelRequestAuth::Account(AccessToken { token, .. }) => {
+            client.get(url).bearer_auth(token)
+        }
         ModelRequestAuth::Command(_, issued) => client.get(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
@@ -104,8 +105,9 @@ pub(super) fn authorize_post(
 ) -> Result<RequestBuilder, ModelError> {
     Ok(match auth {
         ModelRequestAuth::None => client.post(url),
-        ModelRequestAuth::Bearer(token)
-        | ModelRequestAuth::Account(AccessToken { token, .. }) => client.post(url).bearer_auth(token),
+        ModelRequestAuth::Bearer(token) | ModelRequestAuth::Account(AccessToken { token, .. }) => {
+            client.post(url).bearer_auth(token)
+        }
         ModelRequestAuth::Command(_, issued) => client.post(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key

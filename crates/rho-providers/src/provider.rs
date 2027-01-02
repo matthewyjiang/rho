@@ -110,11 +110,9 @@ impl ProviderRuntime {
             | Self::SystemOne {
                 default_api_base, ..
             } => Some(default_api_base),
-            Self::OpenAi { .. }
-            | Self::Anthropic
-            | Self::Bedrock
-            | Self::Google
-            | Self::Xai => None,
+            Self::OpenAi { .. } | Self::Anthropic | Self::Bedrock | Self::Google | Self::Xai => {
+                None
+            }
         }
     }
 }
@@ -610,8 +608,8 @@ pub use custom_openai_compatible::{
 pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
 pub(crate) use provider_files::{
-    accepts_gzip, extension_name, fixed_headers, login_method_name, request_headers, session_header, shared_api_key_auths,
-    DeclaredThinking, ThinkingLevels,
+    accepts_gzip, extension_name, fixed_headers, login_method_name, request_headers,
+    session_header, shared_api_key_auths, DeclaredThinking, ThinkingLevels,
 };
 pub use provider_files::{key_page, KeyPage};
 

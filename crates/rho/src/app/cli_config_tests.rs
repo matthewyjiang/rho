@@ -3,9 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use {
     crate::cli::{Cli, Command, TriggersCommand},
-    rho_providers::credentials::{
-        save_github_copilot_tokens, GitHubCopilotTokens, MemoryCredentialStore,
-    },
+    rho_providers::credentials::{CredentialStore as _, MemoryCredentialStore},
     rho_providers::model::{
         provider_models::{
             replace_cached_provider_models_for_tests, set_provider_models_cache_dir_for_tests,
@@ -467,7 +465,7 @@ fn cli_github_copilot_provider_override_requires_cached_default() {
 #[tokio::test]
 async fn cli_github_copilot_provider_override_refreshes_empty_cache() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let models_url = format!("http://{}/models", listener.local_addr().unwrap());
+    let api_base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut buffer = [0; 1024];
@@ -489,21 +487,15 @@ async fn cli_github_copilot_provider_override_refreshes_empty_cache() {
     });
     let cache_dir = unique_cache_dir("github-copilot-refresh");
     let store = MemoryCredentialStore::default();
-    save_github_copilot_tokens(
-        &store,
-        &GitHubCopilotTokens {
-            github_access_token: "github".into(),
-            github_refresh_token: None,
-            github_expires_at_unix: None,
-            copilot_token: Some("copilot-test-token".into()),
-            copilot_expires_at_unix: Some(i64::MAX),
-            copilot_refresh_after_unix: None,
-            copilot_token_endpoint: None,
-            copilot_chat_endpoint: None,
-            copilot_models_endpoint: Some(models_url),
-        },
-    )
-    .unwrap();
+    let saved = serde_json::json!({
+        "identity_token": "github",
+        "api_key": "copilot-test-token",
+        "api_key_expires_at_unix": i64::MAX,
+        "api_base": api_base,
+    });
+    store
+        .set_secret("provider:github-copilot:tokens", &saved.to_string())
+        .unwrap();
     set_provider_models_cache_dir_for_tests(Some(cache_dir.clone()));
     let mut cfg = Config::default();
     let cli = Cli {
