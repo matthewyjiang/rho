@@ -1354,7 +1354,6 @@ fn a_stop_delivers_the_answer_to_a_redeem_under_way() {
                     "laptop",
                 ),
                 protocol: Some(PROTOCOL_VERSION),
-                features: Vec::new(),
             })
             .unwrap()
         },

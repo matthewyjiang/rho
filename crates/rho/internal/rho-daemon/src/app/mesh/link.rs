@@ -34,8 +34,8 @@ use std::fmt;
 use anyhow::Context as _;
 use reqwest::StatusCode;
 use rho_protocol::{
-    BridgeToken, BridgeUrl, CodePairing, DaemonFeature, DaemonId, DaemonIdentity, LinkGrant,
-    PairingIntent, ProtocolVersion, PROTOCOL_VERSION,
+    BridgeToken, BridgeUrl, CodePairing, DaemonId, DaemonIdentity, LinkGrant, PairingIntent,
+    ProtocolVersion, PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,10 +74,6 @@ pub(crate) struct LinkRequest {
     /// The protocol it speaks; none from a rho before 4.0.
     #[serde(default)]
     pub(crate) protocol: Option<ProtocolVersion>,
-    /// What a rho before 4.0 wants named. Without it, that one would say
-    /// this machine needs the update, where it is the older.
-    #[serde(default)]
-    pub(crate) features: Vec<DaemonFeature>,
 }
 
 impl fmt::Debug for LinkRequest {
@@ -252,7 +248,6 @@ pub(crate) async fn redeem(
             code: pairing.code.secret().to_owned(),
             machine: redeeming.this.clone(),
             protocol: Some(PROTOCOL_VERSION),
-            features: vec![DaemonFeature::Mesh],
         },
     )
     .await
