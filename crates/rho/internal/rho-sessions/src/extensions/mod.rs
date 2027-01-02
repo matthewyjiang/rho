@@ -23,7 +23,7 @@ pub use grant::Status;
 pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
 pub use management::{apply, list, permission_list, set_setting};
-use rho_sdk::CommandRestriction;
+use rho_sdk::{CancellationToken, CommandRestriction};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
 };
@@ -32,7 +32,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, Once, Weak},
-    time::Instant,
 };
 
 pub const GUARD_SCOPE: &str = "Reads each shell command Rho is about to run, not other tools. If it breaks or its file changes, those commands are blocked until you review it or turn it off.";
@@ -236,24 +235,22 @@ struct Completion {
     callbacks: Vec<Pinned>,
 }
 
-#[derive(Clone)]
-struct Deadline {
-    until: Instant,
-    cancelled: rho_sdk::CancellationToken,
-}
-
+/// Runs `work` on a thread that may wait, until [`DEADLINE`] or until `parent`
+/// is cancelled. Either cancels the token `work` gets.
 async fn bounded<T: Send + 'static>(
-    work: impl FnOnce(Deadline) -> Result<T> + Send + 'static,
+    parent: &CancellationToken,
+    work: impl FnOnce(CancellationToken) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let guard = rho_script::CancelOnDrop(rho_sdk::CancellationToken::new());
-    let deadline = Deadline {
-        until: Instant::now() + DEADLINE,
-        cancelled: guard.0.clone(),
-    };
-    let job = tokio::task::spawn_blocking(move || work(deadline));
-    match tokio::time::timeout(DEADLINE, job).await {
-        Ok(result) => result?,
-        Err(_) => anyhow::bail!("extension exceeded its {DEADLINE:?} deadline"),
+    let guard = rho_script::CancelOnDrop(CancellationToken::new());
+    let cancelled = guard.0.clone();
+    let job = tokio::task::spawn_blocking(move || work(cancelled));
+    tokio::select! {
+        biased;
+        () = parent.cancelled() => anyhow::bail!("extension cancelled"),
+        done = tokio::time::timeout(DEADLINE, job) => match done {
+            Ok(result) => result?,
+            Err(_) => anyhow::bail!("extension exceeded its {DEADLINE:?} deadline"),
+        },
     }
 }
 
@@ -275,8 +272,8 @@ impl Completion {
             let input = self.input.clone();
             let text = self.text.clone();
             let changed = pin.changed;
-            let reply = match bounded(move |deadline| {
-                script.invoke(input, &text, changed, Stage::Guard, deadline)
+            let reply = match bounded(&self.input.command.cancellation, move |cancelled| {
+                script.invoke(input, &text, changed, Stage::Guard, &cancelled)
             })
             .await
             {
@@ -339,7 +336,8 @@ impl CommandHooks for Extensions {
                 callbacks: Vec::new(),
             };
             let inventory = self.files.clone();
-            let files = match bounded(move |_| inventory.current()).await {
+            let cancellation = completion.input.command.cancellation.clone();
+            let files = match bounded(&cancellation, move |_| inventory.current()).await {
                 Ok(files) => files,
                 Err(error) => {
                     return completion.plan(Some(CommandRestriction::Stop(format!(
@@ -357,7 +355,7 @@ impl CommandHooks for Extensions {
                 let file = source.clone();
                 let input = completion.input.clone();
                 let command = completion.text.clone();
-                let result = bounded(move |deadline| {
+                let result = bounded(&cancellation, move |cancelled| {
                     let Some(script) = file.load(&input)? else {
                         return Ok(None);
                     };
@@ -371,7 +369,7 @@ impl CommandHooks for Extensions {
                                 &command,
                                 /*changed*/ false,
                                 Stage::Before,
-                                deadline,
+                                &cancelled,
                             )?
                             .text
                     };
@@ -413,8 +411,8 @@ impl AfterCommand for Completion {
                 let changed = pin.changed;
                 let text = self.text.clone();
                 let input = self.input.clone();
-                match bounded(move |deadline| {
-                    script.invoke(input, &text, changed, Stage::After(result), deadline)
+                match bounded(&self.input.command.cancellation, move |cancelled| {
+                    script.invoke(input, &text, changed, Stage::After(result), &cancelled)
                 })
                 .await
                 {

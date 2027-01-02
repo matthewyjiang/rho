@@ -1,5 +1,5 @@
 //! What a script's functions can call.
-use std::cell::OnceCell;
+use std::{any::Any, cell::OnceCell, sync::Arc, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
@@ -9,12 +9,18 @@ use starlark::{
     environment::GlobalsBuilder,
     eval::Evaluator,
     starlark_module,
-    values::{dict::DictRef, list::UnpackList, none::NoneType, structs::AllocStruct, Value},
+    values::{
+        dict::DictRef,
+        list::UnpackList,
+        none::{NoneOr, NoneType},
+        structs::AllocStruct,
+        Value,
+    },
 };
 
 use crate::{
     json::{from_json_text, to_json_text},
-    End, EngineLimits, Ran, Runner, Unanswered,
+    End, EngineLimits, Ran, Run, Runner, Unanswered,
 };
 
 /// What an address's part keeps as it is (RFC 3986's unreserved characters).
@@ -27,15 +33,25 @@ const KEPT: &AsciiSet = &NON_ALPHANUMERIC
 #[derive(ProvidesStaticType)]
 pub(crate) struct Call {
     runner: Runner,
+    state: Option<Arc<dyn Any + Send + Sync>>,
+    /// What a program's arguments may hold together.
+    max_argument_bytes: usize,
     pub(crate) cancelled: CancellationToken,
     /// Set once: a script can't go on after it.
     ended: OnceCell<Unanswered>,
 }
 
 impl Call {
-    pub(crate) fn new(runner: Runner, cancelled: CancellationToken) -> Self {
+    pub(crate) fn new(
+        runner: Runner,
+        state: Option<Arc<dyn Any + Send + Sync>>,
+        limits: &EngineLimits,
+        cancelled: CancellationToken,
+    ) -> Self {
         Self {
             runner,
+            state,
+            max_argument_bytes: limits.max_heap_bytes,
             cancelled,
             ended: OnceCell::new(),
         }
@@ -57,12 +73,18 @@ fn call<'a>(eval: &'a Evaluator<'_, '_, '_>) -> Result<&'a Call> {
         .context("only a function Rho calls can use this")
 }
 
+/// The [`Question::state`](crate::Question::state) of the call `eval` is in,
+/// for a function of one kind of script.
+pub fn state<'a, T: Any>(eval: &'a Evaluator<'_, '_, '_>) -> Option<&'a T> {
+    call(eval).ok()?.state.as_ref()?.downcast_ref()
+}
+
 fn ended(eval: &Evaluator<'_, '_, '_>, end: End, message: &str) -> Result<NoneType> {
     call(eval)?.end(Unanswered::Said(end, message.to_owned()))
 }
 
 #[starlark_module]
-pub(crate) fn asked(builder: &mut GlobalsBuilder) {
+pub(crate) fn shared(builder: &mut GlobalsBuilder) {
     /// Read from the file's text ([`crate::declaration`]), so running it does
     /// nothing.
     fn extension<'v>(#[starlark(kwargs)] fields: DictRef<'v>) -> anyhow::Result<NoneType> {
@@ -71,15 +93,35 @@ pub(crate) fn asked(builder: &mut GlobalsBuilder) {
     }
 
     fn run<'v>(
-        #[starlark(require = pos)] argv: UnpackList<String>,
+        argv: UnpackList<&'v str>,
+        #[starlark(default = NoneOr::None)] timeout: NoneOr<i32>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let call = call(eval)?;
+        // A list may name one long text many times.
+        let bytes: usize = argv.items.iter().map(|arg| arg.len() + 1).sum();
+        let limit = call.max_argument_bytes;
+        ensure!(
+            bytes <= limit,
+            "the arguments have {bytes} bytes, over {limit}"
+        );
+        let timeout = timeout.into_option();
+        ensure!(
+            timeout.is_none_or(|timeout| timeout > 0),
+            "timeout must be positive"
+        );
+        let run = Run {
+            argv: argv.items.into_iter().map(str::to_owned).collect(),
+            timeout: timeout.map(|seconds| Duration::from_secs(seconds.unsigned_abs().into())),
+        };
         let ran = tokio::runtime::Handle::current().block_on(async {
+            let program = run.argv.first().cloned().unwrap_or_default();
+            let limit = run.timeout.unwrap_or(Duration::MAX);
             tokio::select! {
                 biased;
                 () = call.cancelled.cancelled() => bail!("the call was cancelled"),
-                ran = (call.runner)(argv.items) => ran,
+                ran = tokio::time::timeout(limit, (call.runner)(run)) => ran
+                    .unwrap_or_else(|_| bail!("{program} timed out after {} s", limit.as_secs())),
             }
         });
         let Ran { code, out, err } = match ran {
@@ -87,13 +129,14 @@ pub(crate) fn asked(builder: &mut GlobalsBuilder) {
             Err(error) => return call.end(Unanswered::Broken(error)),
         };
         let heap = eval.heap();
-        Ok(heap.alloc(AllocStruct([
-            ("code", heap.alloc(code)),
-            ("out", heap.alloc(out)),
-            ("err", heap.alloc(err)),
-        ])))
+        let mut ran = vec![("code", heap.alloc(code)), ("out", heap.alloc(out))];
+        ran.extend(err.map(|err| ("err", heap.alloc(err))));
+        Ok(heap.alloc(AllocStruct(ran)))
     }
+}
 
+#[starlark_module]
+pub(crate) fn asked(builder: &mut GlobalsBuilder) {
     /// `text` as one part of an address.
     fn quote(#[starlark(require = pos)] text: &str) -> anyhow::Result<String> {
         ensure!(

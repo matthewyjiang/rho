@@ -1,45 +1,31 @@
-use super::{log, run, settings, Deadline, Definition, Invocation};
-use anyhow::{ensure, Context, Result};
-use rho_script::{json::to_json_text, EngineLimits, Script};
-use rho_sdk::ProcessEnvironment;
+//! What a command extension's functions are asked, and the functions only
+//! they have.
+use super::{log, run, settings, Definition, Invocation};
+use crate::session_secrets::SecretFilter;
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use futures_util::FutureExt as _;
+use rho_script::{json::to_json_text, Argument, AstModule, Question, Run, Script, Unanswered};
+use rho_sdk::{CancellationToken, ProcessEnvironment};
 use rho_tools::CommandResult;
+use serde_json::{json, Map, Value as Json};
 use starlark::{
-    any::ProvidesStaticType,
-    environment::{Globals, GlobalsBuilder, Module},
+    environment::{Globals, GlobalsBuilder},
     eval::Evaluator,
     starlark_module,
-    syntax::AstModule,
-    values::{
-        dict::{AllocDict, DictRef},
-        list::ListRef,
-        none::NoneType,
-        structs::AllocStruct,
-        tuple::TupleRef,
-        Value,
-    },
+    values::{dict::DictRef, list::ListRef, none::NoneType, Value},
 };
 use std::{
-    cell::OnceCell,
-    sync::{Arc, LazyLock},
-    time::{Duration, Instant},
+    sync::{Arc, LazyLock, OnceLock},
+    time::Duration,
 };
 
 // Same tripwire as the rewrite hook: RTK 1.1 took 29–42 ms per invocation.
 pub(super) const DEADLINE: Duration = Duration::from_secs(2);
-static GLOBALS: LazyLock<Globals> = LazyLock::new(|| GlobalsBuilder::standard().with(api).build());
+static GLOBALS: LazyLock<Globals> = LazyLock::new(|| rho_script::globals(api));
 
 pub(super) struct Loaded {
     pub definition: Definition,
     script: Script,
-}
-
-#[derive(ProvidesStaticType)]
-struct Call {
-    input: Arc<Invocation>,
-    script: Arc<Loaded>,
-    deadline: Deadline,
-    result: Option<CommandResult>,
-    log: OnceCell<Log>,
 }
 
 #[derive(Default)]
@@ -49,51 +35,17 @@ pub(super) struct Reply {
     pub log_error: Option<anyhow::Error>,
 }
 
+/// What `after_command` asked to log. Nothing is written before it returned.
 struct Log {
-    directory: String,
-    records: String,
-}
-
-impl Call {
-    fn check(&self) -> Result<()> {
-        ensure!(
-            !self.input.command.cancellation.is_cancelled()
-                && !self.deadline.cancelled.is_cancelled(),
-            "extension cancelled"
-        );
-        ensure!(
-            Instant::now() < self.deadline.until,
-            "extension exceeded its {DEADLINE:?} deadline"
-        );
-        Ok(())
-    }
-}
-
-fn guest<'a>(eval: &'a Evaluator<'_, '_, '_>) -> Result<&'a Call> {
-    eval.extra
-        .and_then(|v| v.downcast_ref::<Call>())
-        .context("only a callback can use this function")
+    secrets: SecretFilter,
+    asked: OnceLock<(String, String)>,
 }
 
 #[starlark_module]
 fn api(builder: &mut GlobalsBuilder) {
-    fn extension<'v>(
-        #[starlark(kwargs)] fields: DictRef<'v>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
+    /// Read from the file's text, like the `extension()` it belongs in.
+    fn setting<'v>(#[starlark(kwargs)] fields: DictRef<'v>) -> anyhow::Result<NoneType> {
         let _ = fields;
-        ensure!(
-            eval.extra.is_none(),
-            "extension() must come first in the file"
-        );
-        Ok(NoneType)
-    }
-    fn setting<'v>(
-        #[starlark(kwargs)] fields: DictRef<'v>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
-        let _ = fields;
-        ensure!(eval.extra.is_none(), "setting() belongs inside extension()");
         Ok(NoneType)
     }
     fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
@@ -108,81 +60,14 @@ fn api(builder: &mut GlobalsBuilder) {
     fn note<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
         Ok(eval.heap().alloc(("note", text)))
     }
-    fn run<'v>(
-        argv: Value<'v>,
-        timeout: i32,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<Value<'v>> {
-        let call = guest(eval)?;
-        call.check()?;
-        let argv = ListRef::from_value(argv)
-            .context("run needs an argument list")?
-            .iter()
-            .map(|arg| arg.unpack_str().context("expected a string argument"))
-            .collect::<Result<Vec<_>>>()?;
-        let bytes = argv.iter().map(|arg| arg.len() + 1).sum::<usize>();
-        let limit = EngineLimits::default().max_heap_bytes;
-        ensure!(
-            bytes <= limit,
-            "helper arguments exceed {limit} bytes: requested {bytes}"
-        );
-        let program = argv.first().context("missing program name")?;
-        ensure!(
-            call.script
-                .definition
-                .runs
-                .iter()
-                .any(|name| name == program),
-            "{program} is not in runs"
-        );
-        ensure!(
-            timeout > 0 && timeout as u64 <= DEADLINE.as_secs(),
-            "timeout must be positive and at most {} s, got {timeout}",
-            DEADLINE.as_secs()
-        );
-        if let Some(preview) = &call.input.preview {
-            let _ = preview
-                .helper
-                .set(argv.into_iter().map(str::to_owned).collect());
-            anyhow::bail!("sample stopped before running a helper");
-        }
-        let remaining = call
-            .deadline
-            .until
-            .saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "extension deadline exceeded");
-        let input = &call.input.command;
-        let (code, out) = tokio::runtime::Handle::current().block_on(async {
-            tokio::select! {
-                biased;
-                () = call.deadline.cancelled.cancelled() => anyhow::bail!("extension cancelled"),
-                output = run::run(
-                    argv.into_iter().map(str::to_owned).collect(),
-                    &input.cwd,
-                    &input.environment,
-                    remaining.min(Duration::from_secs(timeout as u64)),
-                    &input.cancellation,
-                ) => output,
-            }
-        })?;
-        let heap = eval.heap();
-        Ok(heap.alloc(AllocStruct([
-            ("code", heap.alloc(code)),
-            (
-                "out",
-                heap.alloc(call.input.secrets.filter_str(&out).as_ref()),
-            ),
-        ])))
-    }
     fn append_log<'v>(
         directory: &str,
         records: Value<'v>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
-        let call = guest(eval)?;
-        ensure!(call.result.is_some(), "append_log needs after_command");
+        let log: &Log = rho_script::state(eval).context("append_log needs after_command")?;
         let mut text = String::new();
-        let limit = EngineLimits::default().max_heap_bytes;
+        let limit = rho_script::EngineLimits::default().max_heap_bytes;
         for value in ListRef::from_value(records)
             .context("expected a list of log records")?
             .iter()
@@ -190,39 +75,13 @@ fn api(builder: &mut GlobalsBuilder) {
             text.push_str(&to_json_text(
                 value,
                 limit.saturating_sub(text.len()),
-                Some(&call.input.secrets),
+                Some(&log.secrets),
             )?);
             text.push('\n');
         }
-        ensure!(
-            call.log
-                .set(Log {
-                    directory: directory.to_owned(),
-                    records: text
-                })
-                .is_ok(),
-            "append_log takes all records in one call"
-        );
+        let first = log.asked.set((directory.to_owned(), text)).is_ok();
+        ensure!(first, "append_log takes all records in one call");
         Ok(NoneType)
-    }
-}
-
-impl Log {
-    fn write(&self, call: &Call) -> Result<()> {
-        let root = call
-            .script
-            .definition
-            .log_root(&call.input.command.environment)?;
-        for path in [root.to_string_lossy().as_ref(), &self.directory] {
-            ensure!(
-                matches!(
-                    call.input.secrets.filter_str(path),
-                    std::borrow::Cow::Borrowed(_)
-                ),
-                "log path contains a session secret"
-            );
-        }
-        log::append(&root, &self.directory, &self.records)
     }
 }
 
@@ -238,6 +97,45 @@ impl Loaded {
             script: self,
             settings,
         }))
+    }
+
+    /// Runs a helper the extension may run, or notes it in a preview.
+    async fn run(&self, input: &Invocation, run: Run) -> Result<rho_script::Ran> {
+        let program = run.argv.first().context("missing program name")?;
+        let allowed = self.definition.runs.contains(program);
+        ensure!(allowed, "{program} is not in runs");
+        let timeout = run.timeout.context("run needs a timeout")?;
+        ensure!(
+            timeout <= DEADLINE,
+            "timeout must be at most {} s, got {}",
+            DEADLINE.as_secs(),
+            timeout.as_secs()
+        );
+        if let Some(preview) = &input.preview {
+            let _ = preview.helper.set(run.argv);
+            bail!("sample stopped before running a helper");
+        }
+        let command = &input.command;
+        let (code, out) = run::run(run.argv, &command.cwd, &command.environment).await?;
+        Ok(rho_script::Ran {
+            code,
+            out: input.secrets.filter_str(&out).into_owned(),
+            err: None,
+        })
+    }
+
+    fn write(&self, input: &Invocation, directory: &str, records: &str) -> Result<()> {
+        let root = self.definition.log_root(&input.command.environment)?;
+        for path in [root.to_string_lossy().as_ref(), directory] {
+            ensure!(
+                matches!(
+                    input.secrets.filter_str(path),
+                    std::borrow::Cow::Borrowed(_)
+                ),
+                "log path contains a session secret"
+            );
+        }
+        log::append(&root, directory, records)
     }
 }
 
@@ -267,134 +165,104 @@ impl Configured {
         text: &str,
         changed: bool,
         stage: Stage,
-        deadline: Deadline,
+        cancelled: &CancellationToken,
     ) -> Result<Reply> {
-        let (name, expected, result) = match stage {
-            Stage::After(result) => ("after_command", "note", Some(result)),
-            Stage::Before => ("before_command", "change", None),
-            Stage::Guard => ("guard_command", "ask or stop", None),
+        let (name, expected) = match stage {
+            Stage::After(_) => ("after_command", "note"),
+            Stage::Before => ("before_command", "change"),
+            Stage::Guard => ("guard_command", "ask or stop"),
         };
-        let Some(function) = self.script.script.module().get_option(name)? else {
+        if !self.script.script.has(name) {
             return Ok(Reply::default());
-        };
-        let call = Call {
-            input,
-            script: self.script.clone(),
-            deadline,
-            result,
-            log: OnceCell::new(),
-        };
-        call.check()?;
-        let mut guard = None;
-        let reply = Module::with_temp_heap(|module| -> Result<_> {
-            let mut eval = Evaluator::new(&module);
-            EngineLimits::default().apply(&mut eval)?;
-            eval.extra = Some(&call);
-            eval.set_check_cancelled(Box::new(|| {
-                call.input.command.cancellation.is_cancelled()
-                    || call.deadline.cancelled.is_cancelled()
-                    || Instant::now() >= call.deadline.until
+        }
+        let mut arguments = vec![Argument::Fields(self.command(&input, text, changed)?)];
+        let mut log = None;
+        if let Stage::After(result) = stage {
+            arguments.push(Argument::Fields(Map::from_iter([
+                ("output_bytes".to_owned(), json!(result.output_bytes)),
+                ("failed".to_owned(), json!(result.failed)),
+                ("finished".to_owned(), json!(result.finished)),
+                ("id".to_owned(), json!(uuid::Uuid::new_v4().to_string())),
+            ])));
+            log = Some(Arc::new(Log {
+                secrets: input.secrets.clone(),
+                asked: OnceLock::new(),
             }));
-            let h = module.heap();
-            let env = &call.input.command.environment;
-            let vars = match env {
-                ProcessEnvironment::Explicit { variables } => {
-                    h.alloc(AllocDict(variables.iter().map(|(key, value)| {
-                        (key, h.alloc(call.input.secrets.filter_str(value).as_ref()))
-                    })))
-                }
-                _ => h.alloc(AllocDict(std::env::vars_os().filter_map(|(k, _)| {
-                    let key = k.into_string().ok()?;
-                    let value = rho_tools::process_variable(env, &key)?.into_string().ok()?;
-                    Some((key, value))
-                }))),
-            };
-            use rho_protocol::ExtensionSettingValue as Setting;
-            let settings = h.alloc(AllocDict(self.settings.iter().map(|(name, value)| {
-                let value = match value {
-                    Setting::Bool(b) => h.alloc(*b),
-                    Setting::Int(i) => h.alloc(*i),
-                    Setting::String(s) => h.alloc(s.as_str()),
-                    _ => unreachable!("only locally declared settings reach command callbacks"),
-                };
-                (name.as_str(), value)
-            })));
-            let cmd = h.alloc(AllocStruct([
-                ("settings", settings),
-                ("text", h.alloc(text)),
-                (
-                    "shell",
-                    h.alloc(if cfg!(windows) { "powershell" } else { "bash" }),
-                ),
-                (
-                    "cwd",
-                    h.alloc(call.input.command.cwd.to_string_lossy().as_ref()),
-                ),
-                ("env", vars),
-                ("changed", h.alloc(changed)),
-            ]));
-            let mut args = vec![cmd];
-            if let Some(r) = result {
-                args.push(h.alloc(AllocStruct([
-                    ("output_bytes", h.alloc(r.output_bytes as u64)),
-                    ("failed", h.alloc(r.failed)),
-                    ("finished", h.alloc(r.finished)),
-                    ("id", h.alloc(uuid::Uuid::new_v4().to_string())),
-                ])));
-            }
-            let value = eval
-                .eval_function(h.access_owned_frozen_value(&function), &args, &[])
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-            let limit = EngineLimits::default().max_heap_bytes;
-            let peak = h.peak_allocated_bytes();
-            ensure!(
-                peak <= limit,
-                "extension heap exceeded {limit} bytes: used {peak}"
-            );
-            if value.is_none() {
-                return Ok(None);
-            }
-            let tuple = TupleRef::from_value(value)
-                .with_context(|| format!("{name} must return {expected}(text) or None"))?;
-            let [tag, text] = tuple.content() else {
-                anyhow::bail!("expected {expected}(text)")
-            };
-            let text = text.unpack_str().context("expected text")?;
+        }
+        let (script, asked) = (self.script.clone(), input.clone());
+        let runner = move |run| {
+            let (script, input) = (script.clone(), asked.clone());
+            async move { script.run(&input, run).await }.boxed()
+        };
+        let mut question = Question::new(name, arguments, Arc::new(runner));
+        question.state = log.clone().map(|log| log as _);
+        let answer = self.script.script.answer(question, cancelled.clone());
+        ensure!(!cancelled.is_cancelled(), "extension cancelled");
+        let answer = answer.map_err(|unanswered| match unanswered {
+            Unanswered::Broken(error) => error,
+            Unanswered::Said(..) | Unanswered::TimedOut => anyhow!("{unanswered:?}"),
+        })?;
+        let answer: Option<(String, String)> = serde_json::from_str(&answer)
+            .map_err(|_| anyhow!("{name} must return {expected}(text) or None"))?;
+        let mut reply = Reply::default();
+        if let Some((tag, text)) = answer {
             ensure!(
                 !text.trim().is_empty() && !text.contains('\0'),
                 "invalid {expected} text"
             );
-            match (stage, tag.unpack_str()) {
-                (Stage::Guard, Some("ask")) => guard = Some(Guard::Ask(text.to_owned())),
-                (Stage::Guard, Some("stop")) => guard = Some(Guard::Stop(text.to_owned())),
-                (Stage::Guard, _) => {
-                    anyhow::bail!("guard_command must return None, ask(reason) or stop(reason)")
-                }
-                (_, Some(tag)) if tag == expected => return Ok(Some(text.to_owned())),
-                _ => anyhow::bail!("expected {expected}(text)"),
+            match (name, tag.as_str()) {
+                ("guard_command", "ask") => reply.guard = Some(Guard::Ask(text)),
+                ("guard_command", "stop") => reply.guard = Some(Guard::Stop(text)),
+                (_, tag) if tag == expected => reply.text = Some(text),
+                _ => bail!("{name} must return {expected}(text) or None"),
             }
-            Ok(None)
-        })?;
-        call.check()?;
+        }
         // A valid note describes a command that already ran. A failed log
         // write must not suppress it or turn it into an invocation failure.
-        let log_error = match (call.log.get(), &call.input.preview) {
-            (Some(log), Some(preview)) => {
+        if let Some((directory, records)) = log.as_ref().and_then(|log| log.asked.get()) {
+            if let Some(preview) = &input.preview {
                 ensure!(
-                    !call.script.definition.writes.is_empty(),
+                    !self.script.definition.writes.is_empty(),
                     "append_log needs a declared log directory"
                 );
-                log::validate_directory(&log.directory)?;
-                let _ = preview.log.set(log.directory.clone());
-                None
+                log::validate_directory(directory)?;
+                let _ = preview.log.set(directory.clone());
+            } else {
+                reply.log_error = self.script.write(&input, directory, records).err();
             }
-            (Some(log), None) => log.write(&call).err(),
-            (None, _) => None,
+        }
+        Ok(reply)
+    }
+
+    /// `cmd`, as every callback gets it.
+    fn command(&self, input: &Invocation, text: &str, changed: bool) -> Result<Map<String, Json>> {
+        let environment = &input.command.environment;
+        let env: Map<String, Json> = match environment {
+            ProcessEnvironment::Explicit { variables } => variables
+                .iter()
+                .map(|(key, value)| (key.to_owned(), json!(input.secrets.filter_str(value))))
+                .collect(),
+            _ => std::env::vars_os()
+                .filter_map(|(key, _)| {
+                    let key = key.into_string().ok()?;
+                    let value = rho_tools::process_variable(environment, &key)?;
+                    Some((key, json!(value.into_string().ok()?)))
+                })
+                .collect(),
         };
-        Ok(Reply {
-            text: reply,
-            guard,
-            log_error,
-        })
+        let settings = self
+            .settings
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), serde_json::to_value(value)?)))
+            .collect::<Result<Map<_, _>>>()?;
+        let shell = if cfg!(windows) { "powershell" } else { "bash" };
+        Ok(Map::from_iter([
+            ("settings".to_owned(), Json::Object(settings)),
+            ("text".to_owned(), json!(text)),
+            ("shell".to_owned(), json!(shell)),
+            ("cwd".to_owned(), json!(input.command.cwd.to_string_lossy())),
+            ("env".to_owned(), Json::Object(env)),
+            ("changed".to_owned(), json!(changed)),
+        ]))
     }
 }
