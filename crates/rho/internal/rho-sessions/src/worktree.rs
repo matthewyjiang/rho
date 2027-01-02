@@ -153,8 +153,14 @@ pub fn checks_at_once() -> usize {
     (cores / 2).clamp(2, MOST)
 }
 
-/// The directory under `rho_home` that holds session worktrees.
+/// The directory under `rho_home` that session worktrees are added in.
 pub fn root(rho_home: &Path) -> PathBuf {
+    rho_home.join("work/worktrees")
+}
+
+/// The directory under `rho_home` a Rho before 4.0 added them in. They stay
+/// there until they are removed.
+pub fn old_root(rho_home: &Path) -> PathBuf {
     rho_home.join("worktrees")
 }
 

@@ -136,7 +136,7 @@ pub(super) struct HttpPoster {
 
 impl HttpPoster {
     pub(super) fn new() -> anyhow::Result<Self> {
-        let client = rho_sessions::tls::reqwest_client_builder()
+        let client = rho_providers::reqwest_client_builder()
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("rho/", env!("RHO_APP_VERSION")))

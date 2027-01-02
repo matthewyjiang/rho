@@ -268,7 +268,7 @@ impl PluginStateStore {
             user: PluginStateFile::default(),
             project: PluginStateFile::default(),
             user_path: user_state_path(rho_home).unwrap_or_else(|_| PathBuf::from("plugins.toml")),
-            project_path: project_state_path(cwd),
+            project_path: project_state_path(cwd, rho_home),
             project_scope: true,
             home_disables: BTreeSet::new(),
         }
@@ -517,8 +517,18 @@ pub(crate) fn user_state_path(rho_home: Option<&Path>) -> anyhow::Result<PathBuf
     Ok(rho_other_agents::paths::state_path(&root, "plugins.toml"))
 }
 
-pub(crate) fn project_state_path(cwd: &Path) -> PathBuf {
-    project_root(cwd).join(".rho").join("plugins.toml")
+/// A project whose `.rho` is the Rho home, as a repository at `$HOME`, shares
+/// the user's file.
+fn project_state_path(cwd: &Path, rho_home: Option<&Path>) -> PathBuf {
+    let folder = project_root(cwd).join(".rho");
+    let own = folder.join("plugins.toml");
+    let rho_home = rho_home
+        .map(Path::to_path_buf)
+        .or_else(|| rho_other_agents::paths::rho_dir().ok());
+    match rho_home {
+        Some(home) if same_location(&folder, &home) => user_state_path(Some(&home)).unwrap_or(own),
+        _ => own,
+    }
 }
 
 /// Repository root when inside a git worktree, otherwise `cwd`.

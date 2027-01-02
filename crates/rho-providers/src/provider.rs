@@ -4,7 +4,7 @@
 //! [`ProviderDescriptor`] owns its runtime shape and optional default model so
 //! new providers are table rows rather than parallel match arms.
 
-use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
+use crate::{openai_compatible_dialect::OpenAiCompatibleDialect, system_one::SystemOneLimits};
 
 pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
 pub(crate) const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
@@ -13,17 +13,13 @@ pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
 pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
 pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
-pub(crate) const MOONSHOT_API_KEY_ACCOUNT: &str = "provider:moonshot:api-key";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
-pub(crate) const OPENROUTER_API_KEY_ACCOUNT: &str = "provider:openrouter:api-key";
-pub(crate) const OPENROUTER_OAUTH_KEY_ACCOUNT: &str = "provider:openrouter:oauth-key";
 pub const KIMI_TOKENS_ACCOUNT: &str = "provider:kimi-code:tokens";
 pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
 pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
 pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
 pub(crate) const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
-pub(crate) const TYPESAFE_API_KEY_ACCOUNT: &str = "provider:typesafe:api-key";
 pub(crate) const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
@@ -32,8 +28,6 @@ pub const KEYLESS_AUTH: &str = "none";
 
 pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
-pub(crate) const MOONSHOT_API_BASE: &str = "https://api.moonshot.ai/v1";
-pub(crate) const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 pub(crate) const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
 pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
@@ -44,8 +38,6 @@ pub(crate) const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/
 /// OpenCode Zen pay-as-you-go base (Chat Completions, Responses, Messages,
 /// Gemini `generateContent`, `/models`).
 pub(crate) const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
-/// TypeSafe System One base (`/systemone`), which serves the Jev decision models.
-pub(crate) const TYPESAFE_API_BASE: &str = "https://api.typesafe.ai/v1";
 /// Mistral La Plateforme base (Chat Completions and `/models`).
 pub(crate) const MISTRAL_API_BASE: &str = "https://api.mistral.ai/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
@@ -107,6 +99,7 @@ pub(crate) enum ProviderRuntime {
     /// models, so chat model selection and construction refuse it.
     SystemOne {
         default_api_base: &'static str,
+        limits: SystemOneLimits,
     },
 }
 
@@ -135,7 +128,9 @@ impl ProviderRuntime {
             Self::OpenAiCompatible {
                 default_api_base, ..
             }
-            | Self::SystemOne { default_api_base } => Some(default_api_base),
+            | Self::SystemOne {
+                default_api_base, ..
+            } => Some(default_api_base),
             Self::OpenAi { .. }
             | Self::Anthropic
             | Self::Bedrock
@@ -176,22 +171,14 @@ pub(crate) fn shared_api_key_auths(auth: &str) -> impl Iterator<Item = &'static 
         .filter(move |sibling| *sibling != auth)
 }
 
+/// A sign-in page that hands this computer a lasting API key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BrowserOAuthFlow {
-    OpenRouter,
-}
-
-impl BrowserOAuthFlow {
-    pub const fn provider_label(self) -> &'static str {
-        match self {
-            Self::OpenRouter => "OpenRouter",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BearerCredentialAcquisition {
-    BrowserOAuth(BrowserOAuthFlow),
+pub struct BrowserKeyLogin {
+    pub(crate) provider_label: &'static str,
+    /// The page to open.
+    pub(crate) authorize_url: &'static str,
+    /// Trades the page's code for the key.
+    pub(crate) exchange_url: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +275,8 @@ pub(crate) enum ModelIdCodec {
     /// Wire IDs start with this text; cache and config store the id without it.
     /// User-facing references remain `provider/internal_id`.
     Prefixed(&'static str),
+    /// IDs are `maker/model`, each part as models.dev names it.
+    ByMaker,
 }
 
 /// How a custom OpenAI-compatible host rematches models.dev catalog rows.
@@ -366,7 +355,7 @@ impl ProviderDescriptor {
     /// so legacy wire ids and double-prefixed favorites collapse to one internal id.
     pub fn canonicalize_model_id(&self, model: &str) -> String {
         match self.model_id_codec {
-            ModelIdCodec::Plain => model.to_string(),
+            ModelIdCodec::Plain | ModelIdCodec::ByMaker => model.to_string(),
             ModelIdCodec::Prefixed(prefix) => {
                 let mut model = model;
                 while let Some(rest) = model.strip_prefix(prefix) {
@@ -383,7 +372,7 @@ impl ProviderDescriptor {
     /// Expands an internal model id to the id sent on this provider's HTTP API.
     pub fn wire_model_id(&self, model: &str) -> String {
         match self.model_id_codec {
-            ModelIdCodec::Plain => model.to_string(),
+            ModelIdCodec::Plain | ModelIdCodec::ByMaker => model.to_string(),
             ModelIdCodec::Prefixed(prefix) => {
                 format!("{prefix}{}", self.canonicalize_model_id(model))
             }
@@ -397,23 +386,22 @@ impl ProviderDescriptor {
     pub fn metadata_model<'a>(&self, model: &'a str) -> &'a str {
         match (self.name, model) {
             ("kimi-code", "k3") => "kimi-k3",
-            ("openrouter", model) => model
-                .split_once('/')
-                .map(|(_, upstream_model)| upstream_model)
-                .unwrap_or(model),
-            _ => model,
+            _ => self
+                .maker_and_model(model)
+                .map_or(model, |(_, model)| model),
         }
     }
 
     /// Resolves an aggregator model ID to its models.dev provider.
     pub fn metadata_upstream_for_model<'a>(&self, model: &'a str) -> &'a str {
-        match self.name {
-            "openrouter" => model
-                .split_once('/')
-                .map(|(upstream, _)| upstream)
-                .unwrap_or(self.metadata_upstream),
-            _ => self.metadata_upstream,
-        }
+        self.maker_and_model(model)
+            .map_or(self.metadata_upstream, |(maker, _)| maker)
+    }
+
+    fn maker_and_model<'a>(&self, model: &'a str) -> Option<(&'a str, &'a str)> {
+        (self.model_id_codec == ModelIdCodec::ByMaker)
+            .then(|| model.split_once('/'))
+            .flatten()
     }
 
     /// Returns a safe effective context when account-scoped model metadata is unavailable.
@@ -513,6 +501,14 @@ impl ProviderDescriptor {
     /// False for a decision-model host, which serves no chat models.
     pub fn serves_chat(self) -> bool {
         !matches!(self.runtime, ProviderRuntime::SystemOne { .. })
+    }
+
+    /// What a System One host accepts, for a decision-model host.
+    pub fn system_one_limits(self) -> Option<SystemOneLimits> {
+        match self.runtime {
+            ProviderRuntime::SystemOne { limits, .. } => Some(limits),
+            _ => None,
+        }
     }
 
     /// Config-defined OpenAI-compatible hosts are named providers, not a single built-in.
@@ -645,8 +641,10 @@ pub use custom_openai_compatible::{
     validate_custom_provider_name, CliProxyApi, CliProxyApiKey, CustomHostAuth, CustomProviderSpec,
     CustomProviderThreadScope,
 };
-pub(crate) use provider_files::ThinkingLevels;
 use provider_files::PROVIDERS;
+pub(crate) use provider_files::{
+    accepts_gzip, DeclaredThinking, Effort, EffortField, ThinkingLevels,
+};
 pub use provider_files::{key_page, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.
@@ -736,11 +734,9 @@ pub fn auth_profiles() -> &'static [&'static str] {
 /// The auth mode is fixed so legacy config such as `provider = "xai-oauth"`
 /// keeps its old meaning even when paired with a stale or default `auth` value.
 pub fn legacy_provider_alias(provider: &str) -> Option<(&'static str, &'static str)> {
-    match provider {
-        "openrouter-oauth" => Some(("openrouter", "openrouter-oauth")),
-        "xai-oauth" => Some(("xai", "xai-oauth")),
-        _ => None,
-    }
+    let name = provider.strip_suffix("-oauth")?;
+    let descriptor = PROVIDERS.iter().find(|known| known.name == name)?;
+    Some((descriptor.name, descriptor.auth_mode(provider)?.id))
 }
 
 /// Looks up a canonical provider name.

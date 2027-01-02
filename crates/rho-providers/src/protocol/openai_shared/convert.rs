@@ -228,7 +228,7 @@ pub(crate) fn to_openai_tool(tool: &ToolSpec) -> OpenAiTool<'_> {
         function: OpenAiToolFunction {
             name: &tool.name,
             description: &tool.description,
-            parameters: Cow::Borrowed(&tool.input_schema),
+            parameters: &tool.input_schema,
             strict: false,
         },
     }

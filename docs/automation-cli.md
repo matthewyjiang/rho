@@ -237,14 +237,16 @@ A detached run differs from a foreground run:
 `origin`'s default branch, fetched first, or from `HEAD` when
 [`git.worktree_from_remote`](/configuration#git) is off or the fetch fails, so
 runs in the same repository don't overwrite each other's edits. It
-works with or without `--detach`. The worktree lives under `~/.rho/worktrees/`,
+works with or without `--detach`. The worktree lives under `~/.rho/work/worktrees/`,
 and Rho prints its path and branch on stderr, and without `--detach` what the
 branch started from. Outside a git repository, or in one with no commits
 and no `origin` to start from, `--worktree` fails with exit code `2`.
 
 #### Cleaning up worktrees
 
-The daemon removes a worktree under `~/.rho/worktrees/`, and keeps its
+Everything here also covers the worktrees Rho 3 added in `~/.rho/worktrees/`.
+
+The daemon removes a worktree under `~/.rho/work/worktrees/`, and keeps its
 branch, when all of these are true:
 
 - Nothing uses it. No process has its working directory inside it now. For a
@@ -343,7 +345,7 @@ Delete 1 worktree? [y/N]
   it back too. A worktree no session owns doesn't come back.
 - A worktree that changed after Rho described it stays, and Rho asks again with
   what it holds now.
-- Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can
+- Folders left over in `~/.rho/work/worktrees/` that are no longer git worktrees can
   be deleted too.
 - A folder that holds worktrees of several repositories is deleted whole. Rho
   says what each of them loses, and how many files outside them go. One whose
@@ -586,8 +588,8 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho plugins disable <NAME>` | Disable a plugin without deleting package files. |
 | `rho plugins remove <NAME> [--yes]` | Remove a package from a managed root; keeps plugin data. |
 | `rho daemon [run\|status [--json]\|stop]` | Run the per-user [daemon](/daemon) in the foreground, show its status, or stop it. `status` and `stop` exit with status 1 when no daemon is running. |
-| `rho worktrees prune [--dry-run]` | Remove the worktrees under `~/.rho/worktrees/` that are clean and merged, keep their branches, and say why each other one stays. `--dry-run` changes nothing. See [Cleaning up worktrees](#cleaning-up-worktrees). |
-| `rho worktrees status` | List each worktree under `~/.rho/worktrees/`, and each folder left there that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
+| `rho worktrees prune [--dry-run]` | Remove the worktrees under `~/.rho/work/worktrees/` and, from Rho 3, `~/.rho/worktrees/` that are clean and merged, keep their branches, and say why each other one stays. `--dry-run` changes nothing. See [Cleaning up worktrees](#cleaning-up-worktrees). |
+| `rho worktrees status` | List each worktree under `~/.rho/work/worktrees/` and, from Rho 3, `~/.rho/worktrees/`, and each folder left in either that is no longer one, largest first, with its size and whether a prune removes it, then the total and what a prune frees. Changes nothing. |
 | `rho worktrees delete <WORKTREE>... [--yes]` | Delete the worktrees named, by folder name or path, with their uncommitted changes, after saying what each loses and asking. Their branches stay. See [Deleting worktrees](#deleting-worktrees). |
 | `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
 | `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--once [TIMESTAMP]] [--check COMMAND] [--session ID] [--daily-limit COUNT] [--agent NAME] [--permission-mode MODE]` | Add a trigger, or replace the one of its name. [Run once](/tools-workspace/triggers#run-once) at a timestamp with an offset or on the first result of `--every` with `--check`. Put the prompt before `--once`: a value immediately after it must be a timestamp. Older daemons cannot edit triggers until the last one-time trigger is gone. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. `--agent` and `--permission-mode` say [what each new session opens as](/tools-workspace/triggers#choose-the-agent-and-the-mode). From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |

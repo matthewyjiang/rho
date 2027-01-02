@@ -217,7 +217,7 @@ mod tests {
             ProviderEntry::new(id, id, rho_protocol::ProviderOffer::new(purpose, vec![]))
         };
         let entries = [
-            entry("typesafe", SetupPurpose::Decision),
+            entry("router", SetupPurpose::Decision),
             entry("anthropic", SetupPurpose::Conversation),
         ];
         let values = |purpose| {
@@ -228,7 +228,7 @@ mod tests {
         };
         pretty_assertions::assert_eq!(
             values(LoginPurpose::AnySignIn),
-            ["anthropic", "devin", "kiro", "typesafe"]
+            ["anthropic", "devin", "kiro", "router"]
         );
         pretty_assertions::assert_eq!(values(LoginPurpose::RhoModels), ["anthropic"]);
     }

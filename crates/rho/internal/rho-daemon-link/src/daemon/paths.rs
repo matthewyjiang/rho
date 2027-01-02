@@ -107,6 +107,14 @@ impl DaemonPaths {
         Ok(Self::resolve(&rho_home, |name| std::env::var_os(name))?)
     }
 
+    /// Where a message tells a person to look for the daemon's log.
+    pub fn shown_log() -> String {
+        Self::of_this_process().map_or_else(
+            |_| "the daemon's log".to_owned(),
+            |paths| paths.log_file.display().to_string(),
+        )
+    }
+
     /// `<state dir>/bin`: the copies of rho a daemon runs instead of the
     /// installed file, as it does for a Scoop install
     /// (`super::RunFrom::Copy`).

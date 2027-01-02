@@ -209,7 +209,7 @@ impl UsageEndpoint {
     #[cfg(test)]
     fn with_url(url: String) -> Self {
         Self {
-            client: rho_sessions::tls::reqwest_client(),
+            client: rho_providers::reqwest_client(),
             url,
         }
     }

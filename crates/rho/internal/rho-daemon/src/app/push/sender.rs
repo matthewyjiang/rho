@@ -105,7 +105,7 @@ impl ApnsSender {
         topic: String,
         endpoints: Endpoints,
     ) -> anyhow::Result<Self> {
-        let client = rho_sessions::tls::reqwest_client_builder()
+        let client = rho_providers::reqwest_client_builder()
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .http2_prior_knowledge()

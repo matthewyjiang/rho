@@ -4,7 +4,7 @@ use crate::{
         ReasoningRequestSource,
     },
     protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning, OpenAiThinking},
-    provider::{ThinkingLevels, UnknownEffortPolicy},
+    provider::{DeclaredThinking, Effort, EffortField, ThinkingLevels, UnknownEffortPolicy},
     reasoning::ReasoningLevel,
 };
 
@@ -48,8 +48,13 @@ pub(super) enum DialectReasoning {
     Standard(EffortProfile),
     /// The level picks the request fields a provider file lists for it.
     Declared(&'static ThinkingLevels),
-    OpenRouter(EffortProfile),
-    Moonshot(MoonshotReasoningProfile),
+    /// Catalog-driven effort inside a `reasoning` object.
+    Object(EffortProfile),
+    /// `reasoning_effort`, as a provider file describes it.
+    Effort {
+        profile: EffortProfile,
+        config: &'static Effort,
+    },
     KimiCode(KimiReasoningProfile),
 }
 
@@ -62,20 +67,31 @@ impl DialectReasoning {
         let metadata = || crate::model::models_dev::current_model_metadata(provider, model);
         match dialect {
             OpenAiCompatibleDialect::Declared {
-                thinking: Some(levels),
+                thinking: Some(DeclaredThinking::Levels(levels)),
                 ..
             } => Self::Declared(levels),
+            OpenAiCompatibleDialect::Declared {
+                thinking: Some(DeclaredThinking::Effort(effort)),
+                ..
+            } => {
+                let profile = if effort.sends_unknown(model) {
+                    EffortProfile::send_when_unknown(metadata())
+                } else {
+                    EffortProfile::omit_when_unknown(metadata())
+                };
+                match effort.field {
+                    EffortField::ReasoningEffort => Self::Effort {
+                        profile,
+                        config: effort,
+                    },
+                    EffortField::ReasoningObject => Self::Object(profile),
+                }
+            }
             OpenAiCompatibleDialect::Standard
             | OpenAiCompatibleDialect::Custom
             | OpenAiCompatibleDialect::Declared { .. }
             | OpenAiCompatibleDialect::Mistral => {
                 Self::Standard(standard_effort_profile(provider, metadata()))
-            }
-            OpenAiCompatibleDialect::OpenRouter => {
-                Self::OpenRouter(EffortProfile::send_when_unknown(metadata()))
-            }
-            OpenAiCompatibleDialect::Moonshot => {
-                Self::Moonshot(MoonshotReasoningProfile::from_metadata(model, metadata()))
             }
             OpenAiCompatibleDialect::KimiCode => Self::KimiCode(KimiReasoningProfile::new(
                 crate::model::models_dev::current_reasoning_capabilities(provider, model),
@@ -104,7 +120,7 @@ impl DialectReasoning {
                     ..Default::default()
                 }
             }
-            Self::OpenRouter(profile) => {
+            Self::Object(profile) => {
                 let resolved = profile.resolve(reasoning);
                 ReasoningDecision {
                     reasoning: match resolved {
@@ -120,15 +136,15 @@ impl DialectReasoning {
                     ..Default::default()
                 }
             }
-            Self::Moonshot(profile) => {
-                let effort = profile.effort(reasoning);
+            Self::Effort { profile, config } => {
+                let level = profile
+                    .effective(reasoning)
+                    .filter(|level| *level != ReasoningLevel::Off || config.off_as_none);
                 ReasoningDecision {
-                    reasoning_effort: effort.map(str::to_string),
-                    // Moonshot's profile only returns enabled effort levels.
-                    hidden_reasoning_risk: if effort.is_some() {
-                        HiddenReasoningRisk::Possible
-                    } else {
-                        HiddenReasoningRisk::Unlikely
+                    reasoning_effort: level.map(|level| effort_or_none(level).to_string()),
+                    hidden_reasoning_risk: match level {
+                        None | Some(ReasoningLevel::Off) => HiddenReasoningRisk::Unlikely,
+                        Some(_) => HiddenReasoningRisk::Possible,
                     },
                     ..Default::default()
                 }
@@ -272,51 +288,6 @@ impl EffortProfile {
                 .capabilities
                 .resolve(requested, ReasoningRequestSource::PersistedOrDefault)
                 .effective(),
-        }
-    }
-}
-
-/// Immutable Moonshot reasoning controls resolved from exact catalog metadata.
-#[derive(Clone, Debug)]
-pub(super) struct MoonshotReasoningProfile {
-    capabilities: ReasoningCapabilities,
-    is_k3_wire_model: bool,
-}
-
-impl MoonshotReasoningProfile {
-    pub(super) fn from_metadata(model: &str, metadata: Option<ModelMetadata>) -> Self {
-        Self {
-            capabilities: metadata
-                .map(|metadata| metadata.reasoning_capabilities())
-                .unwrap_or_default(),
-            is_k3_wire_model: model == "kimi-k3",
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn exact(levels: impl IntoIterator<Item = ReasoningLevel>) -> Self {
-        use crate::model::ReasoningLevelSet;
-
-        Self {
-            capabilities: ReasoningCapabilities::Levels(ReasoningLevelSet::new(
-                levels
-                    .into_iter()
-                    .filter(|level| *level != ReasoningLevel::Off)
-                    .collect(),
-            )),
-            is_k3_wire_model: true,
-        }
-    }
-
-    pub(super) fn effort(&self, requested: ReasoningLevel) -> Option<&'static str> {
-        match &self.capabilities {
-            ReasoningCapabilities::Unknown if self.is_k3_wire_model => requested.effort(),
-            ReasoningCapabilities::Levels(_) => self
-                .capabilities
-                .resolve(requested, ReasoningRequestSource::PersistedOrDefault)
-                .effective()
-                .and_then(ReasoningLevel::effort),
-            ReasoningCapabilities::Unknown | ReasoningCapabilities::NotConfigurable => None,
         }
     }
 }

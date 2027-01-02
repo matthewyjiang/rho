@@ -78,7 +78,7 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let base = format!("http://{address}/team/v1");
     let proxy = Arc::new(Mutex::new(Proxy::default()));
     let root = monitor::serve(proxy.clone()).await?;
-    let activation = home.rho_home().join("cliproxyapi-monitor");
+    let activation = home.rho_home().join("state/cliproxyapi-monitor");
     for confirm in [false, true] {
         // Esc goes back to the list with its search.
         if !confirm {

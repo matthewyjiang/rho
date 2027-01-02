@@ -522,7 +522,7 @@ async fn local_server_e2e_start_poll_access_no_duplicate_and_stop() {
     let url = format!("http://127.0.0.1:{port}/Cargo.toml");
     let body = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if let Ok(response) = crate::reqwest_client().get(&url).send().await {
+            if let Ok(response) = rho_providers::reqwest_client().get(&url).send().await {
                 break response.text().await.unwrap();
             }
             // timing-ok: poll interval inside the tripwire timeout

@@ -1,21 +1,17 @@
 use std::sync::Arc;
 
-use super::{
-    provider_has_credentials, save_openrouter_oauth_key, CredentialStore, MemoryCredentialStore,
-};
+use super::{provider_has_credentials, CredentialStore, MemoryCredentialStore};
 use crate::{
     auth::provider_credentials::{ApplicationCredentialSource, ProviderCredentialSource},
     model::registry::missing_credentials_error,
-    provider::OPENROUTER_OAUTH_KEY_ACCOUNT,
 };
 
 #[test]
-fn blank_openrouter_oauth_keys_are_rejected() {
+fn a_blank_openrouter_oauth_key_is_no_credential() {
     let store = MemoryCredentialStore::default();
 
-    assert!(save_openrouter_oauth_key(&store, " \t").is_err());
     store
-        .set_secret(OPENROUTER_OAUTH_KEY_ACCOUNT, " \t")
+        .set_secret("provider:openrouter:oauth-key", " \t")
         .unwrap();
 
     assert!(!provider_has_credentials(&store, "openrouter-oauth").unwrap());

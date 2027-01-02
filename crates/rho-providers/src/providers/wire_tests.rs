@@ -11,7 +11,7 @@ use crate::{
     },
     provider::{builtin_providers, AuthMode, ProviderAuthKind},
     providers::{build_sdk_provider_with_source, ProviderBuildOptions},
-    system_one::{SystemOneLimits, SystemOneModel},
+    system_one::SystemOneModel,
 };
 use rho_sdk::{
     decision::{DecisionModel, DecisionRequest, Question},
@@ -158,7 +158,7 @@ fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
     let token = format!("<{}>", auth.id);
     use ProviderAuthKind as Kind;
     let saved = match auth.auth_kind {
-        Kind::ApiKey { .. } | Kind::BearerCredential { .. } => Some(token),
+        Kind::ApiKey { .. } | Kind::BrowserKey { .. } => Some(token),
         Kind::CodexOAuth { .. } => Some(json!({"access_token": token, "account_id": "account"}).to_string()),
         Kind::GithubCopilotDevice { .. } => Some(json!({
             "github_access_token": "<github>", "copilot_token": token,
@@ -318,13 +318,14 @@ async fn turn(
 ) -> Option<String> {
     if name == "typesafe" {
         let key = load_api_key_for_mode(auth.auth_kind, store.as_ref()).unwrap();
+        let host = crate::provider::provider_descriptor(name).unwrap();
         let model = SystemOneModel::new(
-            &crate::provider::TYPESAFE_API_BASE.parse().unwrap(),
+            &host.default_api_base().unwrap().parse().unwrap(),
             model,
             Some(SecretString::new(key)),
         )
         .unwrap()
-        .with_limits(SystemOneLimits::TYPESAFE);
+        .with_limits(host.system_one_limits().unwrap());
         let questions = [Question::noul("done", "Done?", /*criteria*/ None)];
         let result = model
             .decide(

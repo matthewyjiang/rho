@@ -152,26 +152,25 @@ impl Sessions {
         let failed = |error: io::Error| {
             RpcError::new(
                 ErrorCode::InternalError,
-                format!("could not read {}: {error}", self.worktrees.root.display()),
+                format!("could not read the worktrees: {error}"),
             )
         };
-        let Some(root) = self.worktree_root().map_err(failed)? else {
-            return Ok(Vec::new());
-        };
-        let mut names = Vec::new();
-        for entry in std::fs::read_dir(&root).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            if wanted(&entry.file_name())
-                && entry.file_type().map_err(failed)?.is_dir()
-                && !Aside::is(&entry.path())
-            {
-                names.push(entry.file_name());
+        let mut found = Vec::new();
+        for root in self.worktree_roots().map_err(failed)? {
+            for entry in std::fs::read_dir(&root).map_err(failed)? {
+                let entry = entry.map_err(failed)?;
+                if wanted(&entry.file_name())
+                    && entry.file_type().map_err(failed)?.is_dir()
+                    && !Aside::is(&entry.path())
+                {
+                    found.push((entry.file_name(), entry.path()));
+                }
             }
         }
-        names.sort();
+        found.sort();
         let cwds = Cwds::new();
-        let checks = join_all(names.into_iter().map(|name| {
-            let (path, cwds) = (root.join(&name), &cwds);
+        let checks = join_all(found.into_iter().map(|(name, path)| {
+            let cwds = &cwds;
             async move {
                 let checking = self.worktrees.checks.acquire().await;
                 let mut folder = match name.into_string() {
@@ -234,7 +233,7 @@ impl Sessions {
         if !is_plain(&asked.name) {
             return refused(WorktreeRefusal::NotOurs);
         }
-        let root = match self.worktree_root() {
+        let root = match self.worktree_root_with(&asked.name) {
             Ok(Some(root)) => root,
             Ok(None) => return WorktreeDeleteOutcome::Gone,
             Err(error) => return failed(error.to_string()),
@@ -433,24 +432,25 @@ impl Sessions {
     /// before a session can open: until then a session's job may name a
     /// worktree that is not in its place.
     pub(in crate::app::daemon_host) async fn recover_worktree_deletes(&self) {
-        let root = match self.worktree_root() {
-            Ok(Some(root)) => root,
-            Ok(None) => return,
+        let roots = match self.worktree_roots() {
+            Ok(roots) => roots,
             Err(error) => {
                 tracing::error!(target: "rho_coding_agent::app::daemon_host::sessions::worktree_delete", %error, "could not look for worktrees left midway through a delete");
                 return;
             }
         };
-        let mut aside = set_aside(&root);
+        let mut aside: Vec<_> = roots.iter().flat_map(|root| set_aside(root)).collect();
         // Those to put back first: files left of an earlier delete of the
         // same worktree must not pass for it.
         aside.sort_by_key(|(aside, _)| !matches!(aside, Aside::Checking { .. }));
         for (aside, at) in aside {
             let recovered = match &aside {
                 Aside::Checking { name } => {
-                    put_back(&at, &root.join(name)).map_err(|error| error.to_string())
+                    put_back(&at, &at.with_file_name(name)).map_err(|error| error.to_string())
                 }
-                Aside::Deleted { name } => self.recover_deleted(&root.join(name), &at).await,
+                Aside::Deleted { name } => {
+                    self.recover_deleted(&at.with_file_name(name), &at).await
+                }
                 Aside::Forgotten => {
                     self.sweep_later(at.clone());
                     Ok(())
@@ -554,23 +554,37 @@ impl Sessions {
         }
     }
 
-    /// The worktree directory, canonical as the paths of the worktrees added
-    /// there are; `None` before the first one is.
-    fn worktree_root(&self) -> io::Result<Option<PathBuf>> {
-        match rho_other_agents::paths::canonicalize(&self.worktrees.root) {
-            Ok(root) => Ok(Some(root)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+    /// The worktree directories there are, canonical as the paths of the
+    /// worktrees added there are.
+    fn worktree_roots(&self) -> io::Result<Vec<PathBuf>> {
+        let missing = |error: &io::Error| {
+            use io::ErrorKind::{NotADirectory, NotFound};
+            matches!(error.kind(), NotFound | NotADirectory)
+        };
+        [&self.worktrees.root, &self.worktrees.old_root]
+            .into_iter()
+            .map(|root| rho_other_agents::paths::canonicalize(root))
+            .filter(|root| !root.as_ref().is_err_and(missing))
+            .collect()
+    }
+
+    /// The worktree directory that holds an entry `name`.
+    fn worktree_root_with(&self, name: &str) -> io::Result<Option<PathBuf>> {
+        for root in self.worktree_roots()? {
+            if kind_of(&root, name)?.is_some() {
+                return Ok(Some(root));
+            }
         }
+        Ok(None)
     }
 
     /// The worktree directory and the name `path` has in it. A folder
     /// elsewhere can't be taken: only there does a later daemon look for one
     /// set aside.
     pub(super) fn place_of<'a>(&self, path: &'a Path) -> Result<(PathBuf, &'a str), String> {
-        let root = self.worktree_root().map_err(|error| error.to_string())?;
-        root.filter(|root| path.parent() == Some(root))
-            .zip(path.file_name().and_then(|name| name.to_str()))
+        let roots = self.worktree_roots().map_err(|error| error.to_string())?;
+        let root = roots.into_iter().find(|root| path.parent() == Some(root));
+        root.zip(path.file_name().and_then(|name| name.to_str()))
             .ok_or_else(|| {
                 let root = self.worktrees.root.display();
                 format!("it is not a folder rho can name in {root}")

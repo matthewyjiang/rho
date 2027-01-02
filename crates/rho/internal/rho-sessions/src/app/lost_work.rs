@@ -68,19 +68,6 @@ impl LostWork {
     }
 }
 
-/// How the agent got the end of a piece of its work, which then nothing else
-/// tells it while the session stays loaded. Only ever raised: an end it has as a
-/// notice it still has once a call answers with it again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Got {
-    NotYet,
-    /// A call answered with it. A turn that is cut off may be saved without
-    /// that answer, as one a script got.
-    AsAnswer,
-    /// A notice the conversation took.
-    AsNotice,
-}
-
 /// A session's lost work until a turn takes it. Cheap to clone;
 /// clones, and every load of the session, share them.
 #[derive(Clone)]
@@ -222,7 +209,13 @@ impl ReadEnds {
         #[cfg(unix)]
         if let Some(processes) = &self.processes {
             let mut turn = turn;
-            let ids = processes.pending_helper_results(turn.interrupted());
+            use super::result_delivery::SavedResults;
+            let saved = if turn.interrupted() {
+                SavedResults::Notices
+            } else {
+                SavedResults::All
+            };
+            let ids = processes.pending_helper_results(saved);
             turn.consumed_processes = ids.clone();
             save(turn)?;
             processes.helper_results_saved(&ids);

@@ -32,7 +32,7 @@ async fn revalidates_with_etag_and_falls_back_to_the_cache() {
     let url = Url::parse(&server.url("/spec.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let cache = SpecCache::new(dir.path().join("openapi"));
-    let client = crate::reqwest_client();
+    let client = rho_providers::reqwest_client();
     let fetch = |cache| SpecFetch {
         client: &client,
         cache,

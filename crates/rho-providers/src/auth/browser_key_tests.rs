@@ -45,17 +45,27 @@ async fn capture_json_request(
     (endpoint, handle)
 }
 
+fn login(exchange_url: &str) -> &'static BrowserKeyLogin {
+    Box::leak(Box::new(BrowserKeyLogin {
+        provider_label: "Example",
+        authorize_url: "https://example.com/auth",
+        exchange_url: exchange_url.to_owned().leak(),
+    }))
+}
+
 #[test]
 fn authorization_url_uses_callback_and_s256_challenge() {
     let callback_url = "http://localhost:51423/callback";
-    let request = build_oauth_request(callback_url, "verifier".into());
-    let url = Url::parse(&request.authorize_url).unwrap();
+    let url = Url::parse(&authorize_url(login(""), callback_url, "verifier")).unwrap();
     let query = url
         .query_pairs()
         .into_owned()
         .collect::<std::collections::HashMap<_, _>>();
 
-    assert_eq!(url.as_str().split('?').next().unwrap(), AUTHORIZE_URL);
+    assert_eq!(
+        url.as_str().split('?').next().unwrap(),
+        "https://example.com/auth"
+    );
     assert_eq!(query.len(), 3);
     assert_eq!(query.get("callback_url").unwrap(), callback_url);
     assert_eq!(
@@ -135,14 +145,6 @@ fn callback_parser_reports_denial_without_exposing_it_in_debug() {
 
 #[test]
 fn secret_values_are_redacted_from_debug_output() {
-    let request = build_oauth_request(
-        "http://localhost:51423/callback",
-        "pkce-verifier-secret".into(),
-    );
-    let request_debug = format!("{request:?}");
-    assert!(!request_debug.contains("pkce-verifier-secret"));
-    assert!(!request_debug.contains("code_challenge"));
-
     let callback = CallbackParse::Code("authorization-code-secret".into());
     assert!(!format!("{callback:?}").contains("authorization-code-secret"));
 }
@@ -151,8 +153,9 @@ fn secret_values_are_redacted_from_debug_output() {
 async fn callback_waiter_skips_probes_and_sends_plain_text_success() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let waiter =
-        tokio::spawn(async move { wait_for_callback(&listener, "/callback/expected-nonce").await });
+    let waiter = tokio::spawn(async move {
+        wait_for_callback(&listener, "/callback/expected-nonce", "Example").await
+    });
 
     let mut probe = tokio::net::TcpStream::connect(address).await.unwrap();
     probe
@@ -184,7 +187,10 @@ async fn callback_waiter_skips_probes_and_sends_plain_text_success() {
 async fn callback_waiter_returns_browser_denial_after_failure_response() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let waiter = tokio::spawn(async move { wait_for_callback(&listener, "/callback/nonce").await });
+    let waiter =
+        tokio::spawn(
+            async move { wait_for_callback(&listener, "/callback/nonce", "Example").await },
+        );
 
     let mut callback = tokio::net::TcpStream::connect(address).await.unwrap();
     callback
@@ -196,21 +202,19 @@ async fn callback_waiter_returns_browser_denial_after_failure_response() {
     let mut response = [0_u8; 256];
     let len = callback.read(&mut response).await.unwrap();
     assert!(String::from_utf8_lossy(&response[..len]).contains("400 Bad Request"));
-    assert!(matches!(
-        waiter.await.unwrap(),
-        Err(OpenRouterOAuthError::OAuthDenied(message)) if message == "user cancelled"
-    ));
+    let error = waiter.await.unwrap().unwrap_err().to_string();
+    assert!(error.contains("user cancelled"), "{error}");
 }
 
 #[tokio::test]
 async fn key_exchange_posts_expected_json_and_returns_key() {
     let (endpoint, captured) = capture_json_request("200 OK", r#"{"key":"openrouter-key"}"#).await;
 
-    let key = exchange_code_with_endpoint(
+    let key = exchange_code(
         &crate::reqwest_client(),
         "authorization-code",
         "pkce-verifier",
-        &endpoint,
+        login(&endpoint),
     )
     .await
     .unwrap();
@@ -237,21 +241,18 @@ async fn key_exchange_reports_status_without_exposing_secrets() {
     let (endpoint, captured) =
         capture_json_request("403 Forbidden", r#"{"error":"invalid secret-code"}"#).await;
 
-    let error = exchange_code_with_endpoint(
+    let error = exchange_code(
         &crate::reqwest_client(),
         "secret-code",
         "secret-verifier",
-        &endpoint,
+        login(&endpoint),
     )
     .await
     .unwrap_err();
     captured.await.unwrap();
 
-    assert!(matches!(
-        error,
-        OpenRouterOAuthError::ExchangeStatus(reqwest::StatusCode::FORBIDDEN)
-    ));
     let error_output = format!("{error:?} {error}");
+    assert!(error_output.contains("403"), "{error_output}");
     assert!(!error_output.contains("secret-code"));
     assert!(!error_output.contains("secret-verifier"));
 }
@@ -261,17 +262,15 @@ async fn key_exchange_rejects_missing_or_blank_key() {
     for body in [r#"{"other":"value"}"#, r#"{"key":"  "}"#] {
         let (endpoint, captured) = capture_json_request("200 OK", body).await;
 
-        let error = exchange_code_with_endpoint(
+        exchange_code(
             &crate::reqwest_client(),
             "authorization-code",
             "pkce-verifier",
-            &endpoint,
+            login(&endpoint),
         )
         .await
         .unwrap_err();
         captured.await.unwrap();
-
-        assert!(matches!(error, OpenRouterOAuthError::MissingKey));
     }
 }
 
@@ -279,17 +278,16 @@ async fn key_exchange_rejects_missing_or_blank_key() {
 async fn key_exchange_rejects_invalid_json_without_exposing_body() {
     let (endpoint, captured) = capture_json_request("200 OK", "response-secret").await;
 
-    let error = exchange_code_with_endpoint(
+    let error = exchange_code(
         &crate::reqwest_client(),
         "authorization-code",
         "pkce-verifier",
-        &endpoint,
+        login(&endpoint),
     )
     .await
     .unwrap_err();
     captured.await.unwrap();
 
-    assert!(matches!(error, OpenRouterOAuthError::InvalidResponse(_)));
     let error_output = format!("{error:?} {error}");
     assert!(!error_output.contains("response-secret"));
 }

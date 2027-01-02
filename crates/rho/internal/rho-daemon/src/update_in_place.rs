@@ -57,7 +57,7 @@ pub(super) async fn update(
 async fn fetch(tag: &str, report: &mut impl Report) -> anyhow::Result<Vec<u8>> {
     let url = format!("{RELEASE_DOWNLOAD_URL}/{tag}/{WINDOWS_ARCHIVE}");
     report.say(&format!("downloading {url}"));
-    let client = rho_sessions::tls::reqwest_client_builder()
+    let client = rho_providers::reqwest_client_builder()
         .user_agent("rho-coding-agent")
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)

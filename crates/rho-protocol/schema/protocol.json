@@ -5755,6 +5755,23 @@
           "type": "object"
         },
         {
+          "description": "An image a [`super::HistoryFilter::Messages`] page left out.",
+          "properties": {
+            "mime_type": {
+              "type": "string"
+            },
+            "type": {
+              "const": "deferred_image",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mime_type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A text resource embedded whole, such as a file the user attached.",
           "properties": {
             "text": {
@@ -11082,6 +11099,17 @@
             "null"
           ]
         },
+        "entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The saved entry that shows the event, on a page of\n[`HistoryFilter::Messages`] alone: a page of one byte `through` it\nhas the message whole."
+        },
         "event": {
           "$ref": "#/$defs/SessionEvent"
         },
@@ -11112,6 +11140,16 @@
         "event"
       ],
       "type": "object"
+    },
+    "HistoryFilter": {
+      "description": "Which events a [`SESSION_HISTORY`] page sends.",
+      "oneOf": [
+        {
+          "const": "messages",
+          "description": "What was said: [`SessionEvent::UserMessage`],\n[`SessionEvent::AgentMessageChunk`], and the calls of a bot's\n`message_channel` tool that sent their message. Each carries its\n[`HistoryEvent::entry`] in place of an `after_entry`, and has its\nimages as [`super::ContentBlock::DeferredImage`].",
+          "type": "string"
+        }
+      ]
     },
     "HolderRemoteSession": {
       "description": "A session of a linked machine that an outside agent of this daemon's,\nholding no session here, started through session control, as\n[`super::SessionListDetailedResponse::remote_by_holder`] lists it: what\nthis daemon last heard of it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): list these beside RemoteSessionSummary under a starter that is a session or a holder, and remove HolderRemoteSession and SessionListDetailedResponse::remote_by_holder.\n\n[`super::RemoteSessionSummary::parent`] names a session and is required,\nso a session no session here started cannot be listed there in a minor.",
@@ -19930,7 +19968,7 @@
           "$ref": "#/$defs/PluginSource"
         },
         "state_path": {
-          "description": "The `plugins.toml` that saves whether it is enabled and how it was\ninstalled: the daemon's `~/.rho/plugins.toml` (or `$RHO_HOME`'s) for\na user plugin, the project's `.rho/plugins.toml` for a project one.\nIt may not exist yet.",
+          "description": "The `plugins.toml` that saves whether it is enabled and how it was\ninstalled: the daemon's `~/.rho/state/plugins.toml` (or `$RHO_HOME`'s) for\na user plugin, the project's `.rho/plugins.toml` for a project one.\nIt may not exist yet.",
           "type": "string"
         },
         "status": {
@@ -26843,6 +26881,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "only": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HistoryFilter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which of the page's events to send; all of them when absent.\n`max_bytes` still counts every event, so it bounds what the daemon\nreads, and a page may come back empty with an\n[`SessionHistoryResponse::earlier`] to go on from."
         },
         "session": {
           "$ref": "#/$defs/SessionId"

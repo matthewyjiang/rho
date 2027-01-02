@@ -5,7 +5,7 @@ use super::{
     types::{terminal, KeepWarm, ProcessLimits},
     ProcessRole, Snapshot, State, Stream,
 };
-use crate::app::lost_work::Got;
+use crate::app::result_delivery::{oldest_first, SavedResults};
 use rho_other_agents::cli_runtime::child_termination::{prepare_child_command, ProcessTree};
 use rho_sdk::{ProcessExecution, ProcessInvocation, ProcessOutputLimits};
 use std::{
@@ -324,14 +324,14 @@ impl ProcessManager {
     /// The conversation was saved with every answer the agent got so far:
     /// it is told of the ends among them, whatever becomes of the daemon.
     pub(crate) fn conversation_saved(&self) {
-        self.settle(|record| !record.is_helper_backed() && record.got != Got::NotYet);
+        self.settle(SavedResults::All, |record| !record.is_helper_backed());
     }
 
     /// The conversation was saved with the notices it took, but maybe not
     /// with every answer its calls got: a turn that is cut off loses those of
     /// a script.
     pub(crate) fn notices_saved(&self) {
-        self.settle(|record| !record.is_helper_backed() && record.got == Got::AsNotice);
+        self.settle(SavedResults::Notices, |record| !record.is_helper_backed());
     }
 
     /// Only the helper claims included in the successful append, never
@@ -339,11 +339,13 @@ impl ProcessManager {
     #[cfg(unix)]
     pub(crate) fn helper_results_saved(&self, ids: &[String]) {
         if !ids.is_empty() {
-            self.settle(|record| record.is_helper_backed() && ids.contains(&record.id));
+            self.settle(SavedResults::All, |record| {
+                record.is_helper_backed() && ids.contains(&record.id)
+            });
         }
     }
 
-    fn settle(&self, saved: impl Fn(&Record) -> bool) {
+    fn settle(&self, saved: SavedResults, of: impl Fn(&Record) -> bool) {
         let records: Vec<_> = self
             .inner
             .lock()
@@ -355,8 +357,7 @@ impl ProcessManager {
         let mut any = false;
         for record in records {
             let mut record = record.lock().unwrap();
-            if saved(&record) && !record.told {
-                record.told = true;
+            if of(&record) && record.delivery.save(saved) {
                 record.notify.notify_waiters();
                 any = true;
             }
@@ -371,9 +372,7 @@ impl ProcessManager {
     pub(crate) fn delivered(&self, notifications: &[super::ProcessNotification]) {
         for notification in notifications.iter().filter(|news| terminal(news.state)) {
             if let Ok(record) = self.get(&notification.process_id) {
-                let mut record = record.lock().unwrap();
-                record.mark_answered();
-                record.got = Got::AsNotice;
+                record.lock().unwrap().delivery.notice();
             }
         }
     }
@@ -436,7 +435,7 @@ impl ProcessManager {
     /// oldest first.
     pub fn take_notifications(&self) -> Vec<super::ProcessNotification> {
         let inner = self.inner.lock().unwrap();
-        let mut notifications = inner
+        let taken = inner
             .records
             .values()
             .filter_map(|record| {
@@ -455,7 +454,7 @@ impl ProcessManager {
                 if !record.result_pending() {
                     return None;
                 }
-                record.observed = true;
+                record.delivery.take();
                 Some((
                     record.started,
                     super::ProcessNotification {
@@ -485,15 +484,7 @@ impl ProcessManager {
                 ))
             })
             .collect::<Vec<_>>();
-        notifications.sort_by(|(a_started, a), (b_started, b)| {
-            a_started
-                .cmp(b_started)
-                .then_with(|| a.process_id.cmp(&b.process_id))
-        });
-        notifications
-            .into_iter()
-            .map(|(_, notification)| notification)
-            .collect()
+        oldest_first(taken, |notification| &notification.process_id)
     }
 
     pub fn restore_notifications(&self, notifications: &[super::ProcessNotification]) {
@@ -509,8 +500,8 @@ impl ProcessManager {
             if notification.is_of_silence() {
                 // An end since then is told in its place.
                 record.silence = SilenceNotice::Due;
-            } else if record.observed && record.got == Got::NotYet {
-                record.observed = false;
+            } else {
+                record.delivery.put_back();
             }
         }
     }
@@ -582,7 +573,7 @@ impl ProcessManager {
                     title: record.title.clone(),
                     started: record.started,
                     role: record.role,
-                    told: record.told && !record.needs_helper_release(),
+                    told: record.delivery.is_saved() && !record.needs_helper_release(),
                     helper: record.is_helper_backed(),
                     stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {
@@ -818,7 +809,7 @@ fn acknowledge(rec: &SharedRecord, snapshot: &Snapshot) {
         record.read_to = record.read_to.max(snapshot.next_cursor);
     }
     if terminal(snapshot.state) {
-        record.mark_answered();
+        record.delivery.answer();
     }
 }
 

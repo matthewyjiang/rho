@@ -288,7 +288,7 @@ impl Repository {
 }
 
 fn client(redirects: redirect::Policy) -> reqwest::Result<Client> {
-    rho_sessions::tls::reqwest_client_builder()
+    rho_providers::reqwest_client_builder()
         .user_agent(CRATE_NAME)
         .redirect(redirects)
         .timeout(REQUEST_TIMEOUT)

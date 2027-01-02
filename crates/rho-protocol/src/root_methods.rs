@@ -265,6 +265,7 @@ pub use crate::methods::HelloParams;
 pub use crate::methods::HelloQuery;
 pub use crate::methods::HelloResponse;
 pub use crate::methods::HistoryEvent;
+pub use crate::methods::HistoryFilter;
 pub use crate::methods::HolderRemoteSession;
 pub use crate::methods::HookActivityRecord;
 pub use crate::methods::HookConfigChange;

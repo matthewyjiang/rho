@@ -749,6 +749,10 @@ impl Replay {
                 .historical(&call.call, ok, &result.content, output);
             let post = call.call.name == crate::tools::message_channel::TOOL_NAME;
             let update = WireEvent::tool_call(ToolCallUpdate {
+                // A page of history may begin after the call's open, and a
+                // page of messages leaves that out.
+                title: post.then(|| call.call.name.clone()),
+                kind: post.then_some(rho_protocol::ToolKind::Other),
                 content: Some(call.content()),
                 display: (!post).then_some(shown.presentation),
                 raw_input: (post && ok).then(|| call.call.arguments.clone()),

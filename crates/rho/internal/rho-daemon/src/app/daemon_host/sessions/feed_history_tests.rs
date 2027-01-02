@@ -4,8 +4,9 @@ use rho_protocol::{self as wire, EntryId, ErrorCode, HistoryEvent};
 use super::fit_message;
 use crate::app::daemon_host::sessions::feed::{
     replay::surfaces_tests::{self, feed_of, CREATE},
-    tests::{idle_feed, notice, saved, saved_ended, shown},
+    tests::{asked, idle_feed, notice, saved, saved_ended, saved_messages, shown},
 };
+use rho_sdk::model::{self, AssistantMessage, Message, ToolCall, ToolResult};
 use rho_sessions::app::session_events::{Boundary, SavedTranscript};
 use rho_sessions::session::settled_turn::TurnEnd;
 
@@ -105,12 +106,12 @@ fn history_pages_back_through_the_saved_entries() {
         ),
     ] {
         let response = feed
-            .history(&id(through), max_bytes, /*deferral*/ None)
+            .history(&asked(&id(through), max_bytes))
             .unwrap()
             .render();
         assert_eq!(page(response), expected, "{name}");
     }
-    let Err(moved) = feed.history(&id("gone/0"), u64::MAX, /*deferral*/ None) else {
+    let Err(moved) = feed.history(&asked(&id("gone/0"), u64::MAX)) else {
         panic!("a page through an entry the conversation does not hold");
     };
     assert_eq!(moved.error_code(), Some(ErrorCode::ConversationMoved));
@@ -128,11 +129,7 @@ fn paging_back_shows_each_turns_end_once() {
     let mut through = Some(id("three/0"));
     let mut pages = Vec::new();
     while let Some(entry) = through {
-        let (events, earlier) = page(
-            feed.history(&entry, /*max_bytes*/ 1, /*deferral*/ None)
-                .unwrap()
-                .render(),
-        );
+        let (events, earlier) = page(feed.history(&asked(&entry, 1)).unwrap().render());
         pages.push(
             events
                 .into_iter()
@@ -153,6 +150,111 @@ fn paging_back_shows_each_turns_end_once() {
             vec![shown("two"), ended(wire::PastEnd::Stopped)],
             vec![shown("one")],
         ]
+    );
+}
+
+// Covers: a page of messages has what was said and nothing of the work
+// between, each under the entry a page of one byte then shows whole, a
+// picture without its bytes, and a bot's post also when the page begins
+// between its call and its result. A client would otherwise miss what was
+// sent, or load every tool result and picture to find it.
+// Owner: daemon session feed history
+#[test]
+fn a_page_of_messages_has_only_what_was_said() {
+    let call = |id: &str, name: &str| {
+        let arguments = serde_json::json!({"text": "posted", "command": "ls"});
+        model::ContentBlock::ToolCall(ToolCall::new(id.into(), name.into(), arguments))
+    };
+    let result = |id: &str| Message::ToolResult(ToolResult::succeeded(id, "done").into());
+    let picture = model::ContentBlock::Image(model::ImageContent {
+        data: "YWJj".into(),
+        mime_type: "image/png".into(),
+    });
+    let feed = idle_feed();
+    feed.end_turn(saved_messages(&[
+        Message::User(vec![model::ContentBlock::Text("look".into()), picture].into()),
+        Message::assistant(AssistantMessage {
+            reasoning_summary: Some("why".into()),
+            ..AssistantMessage::from_content(vec![
+                model::ContentBlock::Text("reply".into()),
+                call("a", "bash"),
+            ])
+        }),
+        result("a"),
+        Message::Assistant(vec![call("b", "bash")].into()),
+        result("b"),
+        // The text after the call lets a page begin before its result.
+        Message::Assistant(
+            vec![
+                call("c", "message_channel"),
+                model::ContentBlock::Text("aside".into()),
+            ]
+            .into(),
+        ),
+        result("c"),
+    ]));
+    let read = |through: &str, max_bytes, only: Option<wire::HistoryFilter>| {
+        let mut params = asked(&id(through), max_bytes);
+        params.only = only;
+        feed.history(&params).unwrap().render()
+    };
+    let said = |through: &str, max_bytes| {
+        let page = read(through, max_bytes, Some(wire::HistoryFilter::Messages));
+        let events: Vec<_> = page
+            .events
+            .into_iter()
+            .map(|sent| {
+                let what = match sent.event {
+                    wire::SessionEvent::UserMessage { content, .. } => match content.as_slice() {
+                        [wire::ContentBlock::Text { text }, wire::ContentBlock::DeferredImage { mime_type }] => {
+                            format!("{text} {mime_type}")
+                        }
+                        other => panic!("{other:?}"),
+                    },
+                    wire::SessionEvent::AgentMessageChunk { text, .. } => text,
+                    wire::SessionEvent::ToolCall(call) => {
+                        call.raw_input.unwrap()["text"].as_str().unwrap().into()
+                    }
+                    other => panic!("{other:?}"),
+                };
+                (what, sent.entry.unwrap().to_string(), sent.after_entry)
+            })
+            .collect();
+        (events, page.earlier)
+    };
+    let row = |what: &str, entry: &str| (what.to_owned(), entry.to_owned(), None);
+    assert_eq!(
+        said("row/6", u64::MAX),
+        (
+            vec![
+                row("look image/png", "row/0"),
+                // Its call waits for its result, so the two are one entry.
+                row("reply", "row/2"),
+                row("aside", "row/5"),
+                row("posted", "row/6"),
+            ],
+            None
+        ),
+        "all"
+    );
+    assert_eq!(
+        said("row/6", 1),
+        (vec![row("posted", "row/6")], Some(id("row/5"))),
+        "a post's result alone"
+    );
+    assert_eq!(
+        said("row/4", 1),
+        (Vec::new(), Some(id("row/2"))),
+        "nothing said"
+    );
+    let whole = read("row/0", 1, /*only*/ None);
+    assert!(
+        matches!(
+            &whole.events[0].event,
+            wire::SessionEvent::UserMessage { content, .. }
+                if matches!(&content[1], wire::ContentBlock::Image { data, .. } if data == "YWJj")
+        ),
+        "the picture's entry shows it whole: {whole:?}"
     );
 }
 

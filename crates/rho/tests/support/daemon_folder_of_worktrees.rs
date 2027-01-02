@@ -190,7 +190,7 @@ async fn a_failed_open_leaves_none_of_its_worktrees() {
 
     let failed = open(&sandbox, &client, Some("nobody"), trusting(&sandbox)).await;
 
-    let made = std::fs::read_dir(sandbox.isolated.rho_home().join("worktrees"));
+    let made = std::fs::read_dir(sandbox.isolated.rho_home().join("work/worktrees"));
     let left = REPOSITORIES.map(|name| {
         let repository = sandbox.workspace.join(name);
         let branches = git(&repository, &["branch", "--format=%(refname:short)"]);

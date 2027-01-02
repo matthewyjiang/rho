@@ -146,7 +146,8 @@ impl ServedTools {
     ) -> anyhow::Result<()> {
         #[cfg(unix)]
         if let Some(processes) = self.set().processes() {
-            let heard = processes.pending_helper_results(/*notices_only*/ false);
+            let heard =
+                processes.pending_helper_results(crate::app::result_delivery::SavedResults::All);
             save(heard.clone())?;
             processes.helper_results_saved(&heard);
             return Ok(());

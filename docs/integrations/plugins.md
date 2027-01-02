@@ -345,7 +345,7 @@ Enable and disable state is Rho policy, not part of the Agent Plugins package
 format. State files live outside package directories:
 
 ```text
-$RHO_HOME/plugins.toml          user scope (default `~/.rho/plugins.toml`)
+$RHO_HOME/state/plugins.toml    user scope (default `~/.rho/state/plugins.toml`)
 <repository>/.rho/plugins.toml  project scope
 ```
 
