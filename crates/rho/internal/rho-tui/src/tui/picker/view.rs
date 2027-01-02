@@ -233,12 +233,20 @@ pub(super) fn draw(
         (list, Some(detail))
     } else {
         let mut pane = labelled(frame, pane, detail_label, /*strong*/ true);
-        // Too low for both and a rule between them.
-        let detail = (pane.body.height > 2).then(|| {
-            let usable = pane.body.height - 1;
-            let detail = pane.above(frame, (usable * 3 / 5).max(1));
-            pane.at(detail)
-        });
+        let detail = match pane.body.height {
+            // Too low for both.
+            0 | 1 => None,
+            // Too low for a rule between them.
+            2 => {
+                let [detail, list] = Layout::vertical([Constraint::Length(1); 2]).areas(pane.body);
+                pane.body = list;
+                Some(pane.at(detail))
+            }
+            rows => {
+                let detail = pane.above(frame, ((rows - 1) * 3 / 5).max(1));
+                Some(pane.at(detail))
+            }
+        };
         (pane, detail)
     };
     draw_list(frame, &list, shown, view, pointer);
@@ -312,7 +320,10 @@ fn draw_list(
     for at in 0..items.len() {
         list.measure(usize::from(heading(at).is_some()), /*rows*/ 1);
     }
-    let bar = area.width >= MIN_SCROLLBAR_WIDTH && list.height() > usize::from(area.height);
+    // A single row has no room for a bar to move in.
+    let bar = area.width >= MIN_SCROLLBAR_WIDTH
+        && area.height > 1
+        && list.height() > usize::from(area.height);
     let [rows, _] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(bar.into())]).areas(area);
     let aligned = shown.badges == PickerBadgePlacement::Column

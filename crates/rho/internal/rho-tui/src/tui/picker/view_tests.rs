@@ -1,4 +1,6 @@
+use crossterm::event::{MouseButton, MouseEventKind};
 use pretty_assertions::assert_eq;
+use ratatui::layout::Position;
 
 use super::{
     super::{
@@ -100,6 +102,21 @@ fn any_size_draws() {
             }
         }
     }
+}
+
+// Covers: with two rows for both, the detail and the list get one each, and the
+// list's takes clicks up to its right edge, where no scrollbar fits.
+// Owner: picker box
+#[test]
+fn two_rows_show_the_detail_and_a_row() {
+    let mut picker = agents("finds things");
+    picker.select_next();
+    let rows = screen(&mut picker, 50, 11);
+    let (detail, row) = (find(&rows, "does work"), find(&rows, "→ worker"));
+    assert_eq!(row.y, detail.y + 1, "{rows:#?}");
+    let edge = rows[usize::from(row.y)].trim_end().chars().count() as u16 - 2;
+    let press = MouseEventKind::Down(MouseButton::Left);
+    assert_eq!(picker.point(press, Position::new(edge, row.y)), Some(1));
 }
 
 // Covers: a document gets the full height and wider rows, whatever their
