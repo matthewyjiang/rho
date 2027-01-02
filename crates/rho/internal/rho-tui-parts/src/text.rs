@@ -35,10 +35,13 @@ impl Text {
         wrap: impl FnOnce(usize) -> Vec<Line<'static>>,
     ) {
         if self.wrapped != Some((width, look)) {
-            self.lines = wrap(width);
+            let lines = wrap(width);
             self.wrapped = Some((width, look));
-            // Its rows are other ones now.
-            self.selection.clear();
+            // A text that is read again is often the same one.
+            if lines != self.lines {
+                self.lines = lines;
+                self.selection.clear();
+            }
         }
     }
 
@@ -89,3 +92,7 @@ impl Text {
         act(&mut self.selection, body)
     }
 }
+
+#[cfg(test)]
+#[path = "text_tests.rs"]
+mod tests;

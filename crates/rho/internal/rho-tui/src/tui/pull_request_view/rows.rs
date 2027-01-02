@@ -94,7 +94,7 @@ pub(super) struct Listing {
 
 /// What a row is, and what stays selected as the list changes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Key {
+pub(in crate::tui) enum Key {
     PullRequest(PullRequestId),
     /// The drafts that don't press.
     Drafts,

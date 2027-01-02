@@ -12,9 +12,10 @@ use super::{
     composer_vim::{TextChange, VimMode, VimOutcome},
     conversation::Focus,
     daemon_gate::{command_route, CommandRoute},
+    host_view::View,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
-    PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
+    PasteBurstEnter, PasteBurstKey, PasteSegment,
 };
 
 impl App {
@@ -79,7 +80,7 @@ impl App {
     }
 
     fn insert_paste_burst_newline(&mut self) {
-        if self.window.panel().is_some() {
+        if matches!(self.window.focused(), View::Dock(_)) {
             return self.insert_paste("\n");
         }
         match self.input_ui.composer_mut() {
@@ -116,8 +117,10 @@ impl App {
     }
 
     fn composer_accepts_paste_burst_char(&self, ch: char) -> bool {
-        if let Some(panel) = self.window.panel() {
-            return matches!(panel, PanelOverlay::PullRequest(view) if view.is_typing());
+        match self.window.focused() {
+            View::Dock(dock) => return dock.takes_lines(),
+            View::Panel(_) => return false,
+            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => {}
         }
         match self.input_ui.composer() {
             ComposerMode::Input => {
@@ -140,8 +143,10 @@ impl App {
     }
 
     fn composer_accepts_paste_burst_enter(&self) -> bool {
-        if let Some(panel) = self.window.panel() {
-            return matches!(panel, PanelOverlay::PullRequest(view) if view.is_typing());
+        match self.window.focused() {
+            View::Dock(dock) => return dock.takes_lines(),
+            View::Panel(_) => return false,
+            View::Session | View::Setup(_) | View::Attach { .. } | View::Peek { .. } => {}
         }
         match self.input_ui.composer() {
             ComposerMode::Input => self.message_focused() && !self.surfaces.has_keyboard(),
@@ -540,22 +545,11 @@ impl App {
     }
 
     pub(super) fn insert_paste(&mut self, text: &str) {
-        if let super::host_view::View::Dock(dock) = self.window.focused_mut() {
+        if let View::Dock(dock) = self.window.focused_mut() {
             dock.paste(text);
             return;
         }
-        if let Some(panel) = self.window.panel_mut() {
-            match panel {
-                PanelOverlay::PullRequest(view) => view.paste(text),
-                PanelOverlay::Limits(_)
-                | PanelOverlay::Doctor(_)
-                | PanelOverlay::Hooks(_)
-                | PanelOverlay::TextView(_)
-                | PanelOverlay::Info(_)
-                | PanelOverlay::Context(_)
-                | PanelOverlay::Spend(_)
-                | PanelOverlay::Triggers(_) => {}
-            }
+        if self.window.panel().is_some() {
             return;
         }
         if self.insert_side_paste(text) {

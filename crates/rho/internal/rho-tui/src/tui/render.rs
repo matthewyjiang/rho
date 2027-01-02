@@ -155,6 +155,20 @@ pub(super) fn truncate_one_line(text: &str, width: usize) -> String {
     format!("{}…", truncate_to_display_width(&normalized, width - 1))
 }
 
+/// `title` on one row of `width`, or on two with the rest cut off.
+pub(super) fn title_rows(title: &str, width: usize) -> Vec<String> {
+    let title = title.replace('\n', " ");
+    let ranges = wrap_line_at_whitespace_ranges(&title, width);
+    let Some(second) = ranges.get(1) else {
+        return vec![title];
+    };
+    let (first, rest) = title.split_at(second.start);
+    vec![
+        first.trim_end().to_owned(),
+        truncate_one_line(rest.trim_start(), width),
+    ]
+}
+
 /// Truncate from the front, keeping the end of `text` with a leading ellipsis.
 pub(super) fn truncate_keep_end(text: &str, width: usize) -> String {
     if width == 0 {

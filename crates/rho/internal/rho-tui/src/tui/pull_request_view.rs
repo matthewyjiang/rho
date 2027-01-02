@@ -10,30 +10,25 @@
 //! other, and the question closes when a new commit shows up under it.
 
 use std::{
-    borrow::Cow,
     cell::Cell,
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{
-    style::Style,
-    text::{Line, Span},
-};
+use ratatui::{style::Style, text::Line};
 use rho_protocol::{
     ForgePullRequestAction, PullRequestActionKind, PullRequestDetail, PullRequestId,
     PullRequestMergeable, PullRequestRead, PullRequestState, PullRequestTarget, SessionId,
     SessionPullRequests,
 };
+use rho_tui_parts::Text;
 
 use super::{
-    composer_buffer::{ComposerBuffer, ComposerEditKey, EditOutcome},
-    overlay_panel::{PanelBody, PanelKeyOutcome, PanelState},
+    composer_buffer::ComposerBuffer,
     panel_text::indented_wrapped_lines,
     pull_request_set::still_looking,
-    pull_requests::{is_current, same_heads, tone, SHOW_EVERY},
+    pull_requests::{is_current, same_heads, tone, Subject, SHOW_EVERY},
     request_focus::KeyHold,
     Theme,
 };
@@ -41,7 +36,7 @@ use super::{
 mod act;
 mod app;
 mod body;
-mod hints;
+mod keys;
 mod list;
 mod list_app;
 mod listed;
@@ -52,10 +47,11 @@ mod tree;
 use act::Act;
 pub(super) use act::Ended;
 pub(super) use app::Shown;
-use list::{List, ListKey};
+pub(super) use keys::KIND;
+use list::List;
 pub(super) use list_app::ListRead;
 use listed::{listed, only, Checkout, Listed};
-use prompt::{Asked, Confirm, Enter, Linker, Mode};
+use prompt::{Asked, Confirm, Linker, Mode};
 use tree::Tree;
 
 /// The comments not sent, by pull request: one left with `Esc`, or by an
@@ -101,14 +97,14 @@ struct Family {
 }
 
 /// The most pull requests a session is shown one at a time with; more are
-/// listed. As many as the row of numbers has room for at 80 columns, whatever
-/// the repository's name: 69 columns of text, at least 35 of them for the
-/// numbers, and 10 for one of five digits.
+/// listed. As many as the row of numbers has room for in the panel, whatever the
+/// repository's name.
 const AT_A_GLANCE: usize = 3;
 
-/// The `/pr` overlay.
-#[derive(Debug)]
+/// The `/pr` panel.
 pub(super) struct PullRequestView {
+    /// Whose it is. It starts over when the terminal follows another.
+    of: Option<Subject>,
     set: SessionPullRequests,
     scope: Scope,
     /// One just linked, to open once the list is there.
@@ -135,8 +131,9 @@ pub(super) struct PullRequestView {
     asked: Option<(Option<PullRequestId>, Instant)>,
     /// A show to send whatever [`Self::asked`] says, and how it reads.
     owed: Option<PullRequestRead>,
-    panel: PanelState,
-    /// The panel's text width as last painted, which `Up` and `Down` in a
+    /// What the one on screen says.
+    text: Text,
+    /// The width a comment was last painted at, which `Up` and `Down` in a
     /// comment go by.
     painted_width: Cell<Option<usize>>,
 }
@@ -151,6 +148,7 @@ impl PullRequestView {
         under_way: Option<String>,
     ) -> Self {
         let mut view = Self {
+            of: None,
             set,
             scope: Scope::Own,
             linked: None,
@@ -165,7 +163,7 @@ impl PullRequestView {
             drafts,
             asked: None,
             owed: None,
-            panel: PanelState::default(),
+            text: Text::default(),
             painted_width: Cell::new(None),
         };
         view.settle(/*at*/ 0);
@@ -391,6 +389,7 @@ impl PullRequestView {
     fn show_set(&mut self, set: SessionPullRequests) {
         let (_, at) = self.listed();
         self.set = set;
+        self.text.changed();
         self.settle(at);
     }
 
@@ -403,6 +402,7 @@ impl PullRequestView {
             .is_none_or(|held| held.read_at <= detail.read_at);
         if newer {
             self.details.insert(id, detail);
+            self.text.changed();
             self.close_outdated_question();
         }
     }
@@ -426,7 +426,7 @@ impl PullRequestView {
             self.shown = shown;
             self.unread = None;
             self.mode = Mode::Browse;
-            self.panel = PanelState::default();
+            self.text = Text::default();
         }
     }
 
@@ -549,21 +549,9 @@ impl PullRequestView {
         }
     }
 
-    /// Whether plain keys are text, so a burst of them is a paste.
-    pub(super) fn is_typing(&self) -> bool {
-        matches!(self.mode, Mode::Comment { .. })
-    }
-
-    /// Pasted text goes into the comment being typed, and else nowhere.
-    pub(super) fn paste(&mut self, pasted: &str) {
-        if let Some(list) = self.list_mut() {
-            list.paste(pasted);
-            return;
-        }
-        if let Mode::Comment { text, .. } = &mut self.mode {
-            text.insert_text(pasted);
-        }
-        self.keep_draft();
+    fn say_unread(&mut self, unread: Option<String>) {
+        self.unread = unread;
+        self.text.changed();
     }
 
     /// Keeps the comment as typed so far, whatever closes the view.
@@ -586,46 +574,6 @@ impl PullRequestView {
             let next = all[next].id.clone();
             self.go_to(Some(next));
         }
-    }
-
-    fn browse_key(&mut self, key: KeyEvent, now: Instant) -> PanelKeyOutcome {
-        match (key.modifiers, key.code) {
-            (_, KeyCode::Tab) => self.step(1),
-            (_, KeyCode::BackTab) => self.step(-1),
-            (_, KeyCode::Esc) if self.opened().is_some() => {
-                let shown = self.shown.clone();
-                if let Some(family) = self.family_mut() {
-                    family.opened = None;
-                    // Its row may be elsewhere by now, as after a merge.
-                    if let Some(id) = shown {
-                        family.list.select(&id);
-                    }
-                }
-            }
-            // Closes other panels; here it may be the second of an `Enter`
-            // that just confirmed something.
-            (_, KeyCode::Enter) => {}
-            (KeyModifiers::NONE, KeyCode::Char('o')) => self.open_in_browser(),
-            (KeyModifiers::NONE, KeyCode::Char('m' | 'c' | 'r' | 'u'))
-                if self.under_way.is_some() => {}
-            (KeyModifiers::NONE, KeyCode::Char('m')) => self.ask_to_merge(now),
-            (KeyModifiers::NONE, KeyCode::Char('c')) => self.begin_comment(),
-            (KeyModifiers::NONE, KeyCode::Char('r')) => {
-                if self.allows(PullRequestActionKind::Ready).is_some() {
-                    self.want_forge(ForgePullRequestAction::Ready, /*seen*/ None);
-                } else if self.allows(PullRequestActionKind::Draft).is_some() {
-                    self.want_forge(ForgePullRequestAction::Draft, /*seen*/ None);
-                }
-            }
-            (KeyModifiers::NONE, KeyCode::Char('u')) => {
-                let linkers = self.linkers();
-                if let (Some(id), false) = (self.shown.clone(), linkers.is_empty()) {
-                    self.mode = Mode::Confirm(Confirm::new(id, Asked::Unlink(linkers), now));
-                }
-            }
-            _ => return PanelKeyOutcome::Unhandled,
-        }
-        PanelKeyOutcome::Handled
     }
 
     fn ask_to_merge(&mut self, now: Instant) {
@@ -681,65 +629,6 @@ impl PullRequestView {
         });
     }
 
-    fn comment_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
-        let Mode::Comment { text, .. } = &mut self.mode else {
-            return PanelKeyOutcome::Unhandled;
-        };
-        match (key.modifiers, key.code) {
-            (_, KeyCode::PageUp | KeyCode::PageDown) => return PanelKeyOutcome::Unhandled,
-            (KeyModifiers::CONTROL, KeyCode::Char('c')) => return PanelKeyOutcome::Unhandled,
-            (_, KeyCode::Esc) => self.mode = Mode::Browse,
-            (KeyModifiers::NONE, KeyCode::Enter) => {
-                let body = text.text().trim().to_owned();
-                if body.is_empty() {
-                    self.mode = Mode::Browse;
-                } else {
-                    self.want_forge(ForgePullRequestAction::Comment { body }, /*seen*/ None);
-                }
-            }
-            _ => {
-                if let Some(width) = self.painted_width.get() {
-                    text.retain_paint(/*view_start*/ 0, prompt::comment_width(width));
-                }
-                if let Some(edit) = ComposerEditKey::from_key(key) {
-                    if let EditOutcome::VerticalEdge(direction) = text.apply_edit(edit) {
-                        text.move_vertically(direction);
-                    }
-                }
-                self.keep_draft();
-            }
-        }
-        PanelKeyOutcome::Handled
-    }
-
-    fn confirm_key(&mut self, key: KeyEvent, now: Instant) -> PanelKeyOutcome {
-        let Mode::Confirm(confirm) = &mut self.mode else {
-            return PanelKeyOutcome::Unhandled;
-        };
-        match (key.modifiers, key.code) {
-            // Scrolls, to look once more before answering.
-            (
-                _,
-                KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::PageUp
-                | KeyCode::PageDown
-                | KeyCode::Home
-                | KeyCode::End,
-            )
-            | (KeyModifiers::CONTROL, KeyCode::Char('c')) => return PanelKeyOutcome::Unhandled,
-            (_, KeyCode::Tab) => confirm.step(1),
-            (_, KeyCode::BackTab) => confirm.step(-1),
-            (KeyModifiers::NONE, KeyCode::Enter) => match confirm.enter(now) {
-                Enter::TooEarly => {}
-                Enter::Confirms => self.confirmed(),
-            },
-            // Anything else was not meant as an answer.
-            _ => self.mode = Mode::Browse,
-        }
-        PanelKeyOutcome::Handled
-    }
-
     fn confirmed(&mut self) {
         let Mode::Confirm(confirm) = std::mem::take(&mut self.mode) else {
             return;
@@ -773,91 +662,26 @@ impl PullRequestView {
         }
     }
 
-    fn key(&mut self, key: KeyEvent, now: Instant) -> PanelKeyOutcome {
-        if matches!(self.scope, Scope::Deciding(_)) && key.code != KeyCode::Esc {
-            return PanelKeyOutcome::Handled;
-        }
-        if self.hold.holds(now) {
-            self.hold.key_ignored(now);
-            return PanelKeyOutcome::Handled;
-        }
-        self.notice = None;
-        if let Some(list) = self.list_mut() {
-            return match list.key(key) {
-                ListKey::Handled => PanelKeyOutcome::Handled,
-                ListKey::Open(id, session) => {
-                    self.open(id, session);
-                    PanelKeyOutcome::Handled
-                }
-                ListKey::Unhandled => PanelKeyOutcome::Unhandled,
-            };
-        }
-        match self.mode {
-            Mode::Browse => self.browse_key(key, now),
-            Mode::Comment { .. } => self.comment_key(key),
-            Mode::Confirm(_) => self.confirm_key(key, now),
-        }
-    }
-
     /// Why the one on screen could not be read.
     fn unread(&self, shown: &Listed<'_>, now: i64) -> Option<String> {
         self.unread
             .clone()
             .or_else(|| Some(listed::trouble_text(shown.trouble?, now)))
     }
-}
 
-impl PanelBody for PullRequestView {
-    fn state(&self) -> &PanelState {
-        self.list().map_or(&self.panel, |list| &list.panel)
+    /// The numbers to go through, over what the one on screen says.
+    fn strip(&self, width: usize) -> Line<'static> {
+        let (all, at) = self.listed();
+        let style = |one: &Listed<'_>| {
+            let detail = self.details.get(one.id).map(Box::as_ref);
+            one.summary
+                .map_or(Theme::dim(), |summary| tone(summary, detail).style())
+        };
+        let numbers: Vec<_> = all.iter().map(|one| (one.id, style(one))).collect();
+        body::strip_line(&numbers, at, width)
     }
 
-    fn state_mut(&mut self) -> &mut PanelState {
-        if self.list().is_some() {
-            if let Scope::Family(family) = &mut self.scope {
-                return &mut family.list.panel;
-            }
-        }
-        &mut self.panel
-    }
-
-    fn title(&self) -> &str {
-        if self.list().is_some() {
-            "Pull requests"
-        } else {
-            "Pull request"
-        }
-    }
-
-    fn footer(&self, width: usize) -> Cow<'_, str> {
-        // Hints show once their keys work.
-        if self.hold != KeyHold::Released {
-            return "".into();
-        }
-        match (&self.scope, self.list()) {
-            (Scope::Deciding(_), _) => "Esc close".into(),
-            (_, Some(list)) => list.footer().into(),
-            (_, None) => hints::of(self, width).into(),
-        }
-    }
-
-    fn cursor_rows(&self, width: usize) -> Option<std::ops::Range<usize>> {
-        self.list().map(|list| list.cursor_rows(width))
-    }
-
-    fn body_lines(&self, width: usize, _now: Instant) -> Vec<Line<'static>> {
-        if let Scope::Deciding(tree) = &self.scope {
-            return match tree {
-                Some(Err(why)) => {
-                    let text = format!("could not list the sessions: {why}");
-                    indented_wrapped_lines(&text, 1, width, Theme::warning())
-                }
-                Some(Ok(_)) | None => vec![Line::from(Span::styled(" Loading", Theme::dim()))],
-            };
-        }
-        if let Some(list) = self.list() {
-            return list.body_lines(width);
-        }
+    fn body_lines(&self, width: usize) -> Vec<Line<'static>> {
         let now = chrono::Utc::now().timestamp();
         let (all, at) = self.listed();
         let Some(shown) = all.get(at) else {
@@ -870,23 +694,12 @@ impl PanelBody for PullRequestView {
             };
             return indented_wrapped_lines(&text, 1, width, style);
         };
-        let numbers: Vec<_> = all
-            .iter()
-            .map(|one| {
-                let detail = self.details.get(one.id).map(Box::as_ref);
-                let style = one
-                    .summary
-                    .map_or(Theme::dim(), |summary| tone(summary, detail).style());
-                (one.id, style)
-            })
-            .collect();
-        let mut lines = vec![body::strip_line(&numbers, at, width), Line::default()];
-        let unread = self.unread(shown, now);
         let linkers = match self.scope {
             Scope::Family(_) => self.linkers(),
             Scope::Deciding(_) | Scope::Own => Vec::new(),
         };
-        lines.extend(body::linked_by(&linkers, width));
+        let unread = self.unread(shown, now);
+        let mut lines = body::linked_by(&linkers, width);
         lines.extend(body::body_lines(
             shown,
             self.detail(),
@@ -896,31 +709,24 @@ impl PanelBody for PullRequestView {
         lines
     }
 
-    fn pinned_lines(&self, width: usize) -> Vec<Line<'static>> {
-        if let Some(list) = self.list() {
-            return list.pinned_lines(width, self.said());
-        }
-        self.painted_width.set(Some(width));
-        // The scrollbar's column is free down here.
-        let rule = || Line::from(Span::styled("─".repeat(width + 1), Theme::dim()));
-        let asked = match &self.mode {
-            Mode::Browse => Vec::new(),
-            Mode::Comment { text, .. } => prompt::comment_lines(text, width),
+    /// The question or the comment being typed, or else how the last act
+    /// went.
+    fn prompt_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let lines = match &self.mode {
+            Mode::Comment { text, .. } => {
+                self.painted_width.set(Some(width));
+                prompt::comment_lines(text, width)
+            }
             Mode::Confirm(confirm) => confirm.lines(self.detail(), width),
+            Mode::Browse => self.said().map_or_else(Vec::new, |(text, style)| {
+                indented_wrapped_lines(&text, 1, width, style)
+            }),
         };
-        if !asked.is_empty() {
-            return std::iter::once(rule()).chain(asked).collect();
+        if lines.is_empty() {
+            return vec![Line::default()];
         }
-        let Some((text, style)) = self.said() else {
-            return Vec::new();
-        };
-        std::iter::once(rule())
-            .chain(indented_wrapped_lines(&text, 1, width, style))
-            .collect()
-    }
-
-    fn handle_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
-        self.key(key, Instant::now())
+        let rule = Line::styled("─".repeat(width), Theme::dim());
+        std::iter::once(rule).chain(lines).collect()
     }
 }
 

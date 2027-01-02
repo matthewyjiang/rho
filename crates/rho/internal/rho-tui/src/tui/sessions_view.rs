@@ -116,6 +116,8 @@ pub(super) struct SessionsView {
     nodes: Vec<Node>,
     rows: Vec<Row>,
     list: rho_tui_parts::List,
+    /// The width `list` was measured at; none after its rows changed.
+    list_width: Option<usize>,
     /// The selected entry's key, and its row when it was last listed.
     selected: Option<String>,
     selected_at: usize,
@@ -190,6 +192,7 @@ impl SessionsView {
             nodes: Vec::new(),
             rows: Vec::new(),
             list: Default::default(),
+            list_width: None,
             selected: None,
             selected_at: 0,
             settled: false,
@@ -385,16 +388,7 @@ impl SessionsView {
         let acts = self.letters == Letters::Act || self.dialog.is_some();
         let kept = self.selected.as_deref().filter(|_| acts);
         self.rows = rows::rows(&self.nodes, &self.unfolded, &self.filter, kept);
-        self.list = rho_tui_parts::List::default();
-        for (at, row) in self.rows.iter().enumerate() {
-            let above = if row.heading.is_some() {
-                1 + usize::from(at != 0)
-            } else {
-                0
-            };
-            self.list
-                .measure(above, 1 + usize::from(self.nodes[row.node].talk.is_none()));
-        }
+        self.list_width = None;
         match self.selected_row().filter(|_| self.settled) {
             Some(at) => self.selected_at = at,
             // The one that was selected is gone: the row in its place, on

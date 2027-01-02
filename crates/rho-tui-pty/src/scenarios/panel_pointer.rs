@@ -318,7 +318,7 @@ fn drag_panel_thumb_to_bottom(harness: &mut PtyHarness) -> Result<()> {
 
 /// Presses on the first cell of `needle`, drags to its last cell, releases,
 /// and waits for the OSC 52 write of exactly that text.
-fn drag_copy(harness: &mut PtyHarness, needle: &str, osc52: &[u8]) -> Result<()> {
+pub(super) fn drag_copy(harness: &mut PtyHarness, needle: &str, osc52: &[u8]) -> Result<()> {
     let (row, column) = screen_cell(harness, needle)?;
     let last = column + needle.chars().count() as u16 - 1;
     let before = harness.raw_sequence_occurrences(osc52);

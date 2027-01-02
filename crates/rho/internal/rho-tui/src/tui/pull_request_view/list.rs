@@ -4,53 +4,38 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    ops::Range,
     path::Path,
     time::Instant,
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     style::Style,
     text::{Line, Span},
+    Frame,
 };
 use rho_protocol::{PullRequestId, SessionId, SessionPullRequests};
+
+use rho_tui_parts::{Item, Pane, Scroll};
 
 use rho_sessions::presentation::label::plural;
 
 use super::{
     super::{
         listed_pull_requests::{Answered, ListedPullRequests},
-        overlay_panel::PanelState,
         panel_text::indented_wrapped_lines,
+        panels::{Click, Paint},
         pull_request_set::{branches, is_looking, take_summary},
         pull_requests::LIST_EVERY,
-        render::{display_width, truncate_keep_end, truncate_one_line},
+        render::{display_width, title_rows, truncate_keep_end, truncate_one_line},
         Theme,
     },
+    keys::Do,
     listed::{listed, none_text},
     prompt::Linker,
     rows::{fold_of, gather, rows, Key, Listing, Naming, Rank, Row},
     tree::{Member, Tree},
+    PullRequestView,
 };
-
-/// From this body width on, a row has its workstream too. Below it the title
-/// needs the room, and the selected row is spelled out under the list. 120
-/// columns leave 109, 80 leave 69.
-const ROOMY: usize = 100;
-
-/// The longest word of [`state`] and a space.
-const STATE_COLUMNS: usize = 10;
-
-/// What a key did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum ListKey {
-    Handled,
-    /// Show this one, of that session.
-    Open(PullRequestId, SessionId),
-    /// Not the list's key.
-    Unhandled,
-}
 
 #[derive(Debug)]
 pub(super) struct List {
@@ -65,9 +50,9 @@ pub(super) struct List {
     /// What was folded away and is not now.
     open: HashSet<Key>,
     filter: String,
-    /// [`Self::take_moved`].
-    moved: bool,
-    pub(super) panel: PanelState,
+    pub(super) scroll: Scroll,
+    /// How many rows the last frame showed.
+    page: usize,
 }
 
 impl List {
@@ -87,8 +72,8 @@ impl List {
             selected: None,
             open: HashSet::new(),
             filter: String::new(),
-            moved: false,
-            panel: PanelState::default(),
+            scroll: Scroll::default(),
+            page: 1,
         }
     }
 
@@ -146,13 +131,11 @@ impl List {
         let at = self.at(&self.rows());
         change(self);
         self.select_near(at);
-        self.moved |= self.at(&self.rows()) != at;
-    }
-
-    /// Whether the selected row went elsewhere with no key pressed since the
-    /// last call, so it may be out of sight.
-    pub(super) fn take_moved(&mut self) -> bool {
-        std::mem::take(&mut self.moved)
+        // In sight again where it moved, so `Enter` opens what one sees. One
+        // who scrolled away stays there otherwise.
+        if self.at(&self.rows()) != at {
+            self.scroll.follow();
+        }
     }
 
     /// Shows every row again.
@@ -170,6 +153,27 @@ impl List {
             .and_then(|listing| fold_of(&self.tree, listing));
         self.open.extend(fold.filter(|_| self.filter.is_empty()));
         self.selected = Some(Key::PullRequest(id.clone()));
+        self.scroll.follow();
+    }
+
+    /// Selects the row a click is on, unless it is gone.
+    pub(super) fn select_row(&mut self, key: Key) -> bool {
+        let is_there = self.rows().iter().any(|row| row.key() == key);
+        if is_there {
+            self.selected = Some(key);
+        }
+        is_there
+    }
+
+    pub(super) fn is_filtered(&self) -> bool {
+        !self.filter.is_empty()
+    }
+
+    /// Whether the selected row folds others away; none without rows.
+    pub(super) fn on_fold(&self) -> Option<bool> {
+        let rows = self.rows();
+        let row = rows.get(self.at(&rows))?;
+        Some(!matches!(row, Row::PullRequest(_)))
     }
 
     /// The pull requests of `session`, as last read.
@@ -324,160 +328,138 @@ impl List {
             self.filter.clear();
         }
         self.selected = None;
-        self.panel = PanelState::default();
+        self.scroll = Scroll::default();
     }
 
-    /// Pasted text is typed into the filter.
-    pub(super) fn paste(&mut self, pasted: &str) {
+    /// Filters by `text` too.
+    pub(super) fn type_text(&mut self, text: &str) {
         self.filter
-            .extend(pasted.chars().filter(|char| !char.is_control()));
+            .extend(text.chars().filter(|char| !char.is_control()));
         self.filter_changed();
     }
 
-    pub(super) fn key(&mut self, key: KeyEvent) -> ListKey {
-        const PAGE: isize = 10;
-        match (key.modifiers, key.code) {
-            (_, KeyCode::Up) => self.step(-1),
-            (_, KeyCode::Down) => self.step(1),
-            (_, KeyCode::PageUp) => self.step(-PAGE),
-            (_, KeyCode::PageDown) => self.step(PAGE),
-            (_, KeyCode::Home) => self.step(isize::MIN / 2),
-            (_, KeyCode::End) => self.step(isize::MAX / 2),
-            (_, KeyCode::Enter) => return self.enter(),
-            (_, KeyCode::Esc) if !self.filter.is_empty() => {
-                self.clear_filter();
-            }
-            (_, KeyCode::Backspace) if !self.filter.is_empty() => {
-                self.filter.pop();
-                self.filter_changed();
-            }
-            (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(char)) => {
-                self.filter.push(char);
-                self.filter_changed();
-            }
-            _ => return ListKey::Unhandled,
+    pub(super) fn untype(&mut self) {
+        if self.filter.pop().is_some() {
+            self.filter_changed();
         }
-        ListKey::Handled
     }
 
-    fn step(&mut self, by: isize) {
+    pub(super) fn page(&mut self, pages: isize) {
+        self.step(pages * self.page.max(1) as isize);
+    }
+
+    pub(super) fn step(&mut self, by: isize) {
         let rows = self.rows();
         let last = rows.len().saturating_sub(1);
         let at = self.at(&rows).saturating_add_signed(by).min(last);
         self.selected = rows.get(at).map(Row::key);
+        self.scroll.follow();
     }
 
-    fn enter(&mut self) -> ListKey {
+    /// Folds or unfolds what the selected row does, or else says which one to
+    /// open, of which session.
+    pub(super) fn enter(&mut self) -> Option<(PullRequestId, SessionId)> {
         let rows = self.rows();
         let row = rows.get(self.at(&rows));
         self.selected = row.map(Row::key);
-        match row {
-            Some(Row::PullRequest(listing)) => ListKey::Open(
-                listing.id.clone(),
-                self.tree.members[listing.owner].session.clone(),
-            ),
-            Some(fold) => {
+        match row? {
+            Row::PullRequest(listing) => {
+                let owner = &self.tree.members[listing.owner];
+                Some((listing.id.clone(), owner.session.clone()))
+            }
+            fold => {
                 let key = fold.key();
                 if !self.open.remove(&key) {
                     self.open.insert(key);
                 }
-                ListKey::Handled
+                None
             }
-            None => ListKey::Handled,
         }
     }
 
-    pub(super) fn footer(&self) -> String {
-        let rows = self.rows();
-        let enter = match rows.get(self.at(&rows)) {
-            Some(Row::PullRequest(_)) => "Enter open · ",
-            Some(Row::Drafts { open, .. } | Row::Ended { open, .. }) if *open => "Enter fold · ",
-            Some(_) => "Enter unfold · ",
-            None => "",
-        };
-        let esc = if self.filter.is_empty() {
-            "Type to search · Esc close"
-        } else {
-            "Esc clear search"
-        };
-        format!("{enter}{esc}")
-    }
-
-    pub(super) fn cursor_rows(&self, width: usize) -> Range<usize> {
-        let (_, at) = self.lines(width);
-        at..at + 1
-    }
-
-    pub(super) fn body_lines(&self, width: usize) -> Vec<Line<'static>> {
-        self.lines(width).0
-    }
-
-    /// The list's lines, and which of them is the selected row's.
-    fn lines(&self, width: usize) -> (Vec<Line<'static>>, usize) {
-        let rows = self.rows();
-        let at = self.at(&rows);
-        let shown: Vec<&Listing> = rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::PullRequest(listing) => Some(listing),
-                Row::Drafts { .. } | Row::Ended { .. } => None,
-            })
-            .collect();
-        let naming = Naming::of(&self.listings());
-        let number_columns = shown
-            .iter()
-            .map(|listing| display_width(&naming.name(&listing.id)))
-            .max()
-            .unwrap_or(0);
-        let mut lines = Vec::new();
-        let mut selected_line = 0;
-        let mut ended = false;
-        for (index, row) in rows.iter().enumerate() {
-            if matches!(row, Row::Ended { .. }) && !ended {
-                ended = true;
-                if index > 0 {
-                    lines.push(Line::default());
-                }
-            }
-            if index == at {
-                selected_line = lines.len();
-            }
-            lines.push(self.row_line(row, index == at, naming, number_columns, width));
+    /// The filter as typed, its end where not all fits, and its caret.
+    fn filter_line(&self, width: usize) -> (Line<'static>, Option<usize>) {
+        if self.filter.is_empty() {
+            return (Line::styled(" / Filter", Theme::dim()), None);
         }
+        let shown = truncate_keep_end(&self.filter, width.saturating_sub(4));
+        let caret = 3 + display_width(&shown);
+        let spans = vec![
+            Span::styled(" / ", Theme::dim()),
+            Span::styled(shown, Theme::text_strong()),
+        ];
+        (Line::from(spans), Some(caret))
+    }
+
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        pane: &mut Pane,
+        paint: Paint<'_, PullRequestView>,
+    ) {
+        let width = usize::from(pane.body.width);
+        let (filter, caret) = self.filter_line(width);
+        let caret = caret.filter(|_| paint.focused);
+        pane.field::<Click<PullRequestView>>(frame, filter, caret, /*target*/ None);
+        if let (true, Some(text)) = (self.filter.is_empty(), self.not_listed()) {
+            let mut lines = vec![Line::default()];
+            lines.extend(indented_wrapped_lines(&text, 1, width, Theme::dim()));
+            pane.footer(frame, lines);
+        }
+        let rows = self.rows();
         if rows.is_empty() {
             let text = self.no_rows_text(chrono::Utc::now().timestamp());
-            lines.extend(indented_wrapped_lines(&text, 1, width, Theme::dim()));
+            let lines = indented_wrapped_lines(&text, 1, width, Theme::dim());
+            return pane.lines(frame, &lines);
         }
-        if let (true, Some(text)) = (self.filter.is_empty(), self.not_listed()) {
-            lines.push(Line::default());
-            lines.extend(indented_wrapped_lines(&text, 1, width, Theme::dim()));
+        let naming = Naming::of(&self.listings());
+        let items: Vec<_> = rows
+            .iter()
+            .map(|row| self.row_lines(row, naming, width))
+            .collect();
+        let mut list = rho_tui_parts::List::default();
+        for (at, lines) in items.iter().enumerate() {
+            let ended = |row: &Row| matches!(row, Row::Ended { .. });
+            let first_ended = ended(&rows[at]) && !rows[..at].iter().any(ended);
+            let gap = usize::from(first_ended && at > 0);
+            list.measure(gap, lines.len());
         }
-        (lines, selected_line)
+        let selected = self.at(&rows);
+        let viewport = list.viewport(
+            pane.body,
+            &mut self.scroll,
+            Some(selected),
+            /*extra*/ 0,
+        );
+        pane.bar(frame, pane.body, &mut self.scroll);
+        self.page = viewport.items.len();
+        for (at, lines) in items.into_iter().enumerate() {
+            if !viewport.items.contains(&at) {
+                continue;
+            }
+            let item = Item {
+                heading: None,
+                lines,
+                selected: (paint.focused && at == selected).then(Theme::list_selection),
+                hover: paint.pointer.map(|at| (at, Theme::list_hover())),
+            };
+            let action = match rows[at] {
+                Row::PullRequest(_) => Do::Open,
+                Row::Drafts { .. } | Row::Ended { .. } => Do::Fold,
+            };
+            let row = Some(rows[at].key());
+            let target = Some((&mut *paint.clicks, Click { row, action }));
+            viewport.item(frame, list.start(at), item, target);
+        }
     }
 
-    fn row_line(
-        &self,
-        row: &Row,
-        selected: bool,
-        naming: Naming,
-        number_columns: usize,
-        width: usize,
-    ) -> Line<'static> {
-        let title_style = if selected {
-            Theme::text_strong()
-        } else {
-            Theme::text()
-        };
-        let mut spans = vec![Span::styled(
-            if selected { "→ " } else { "  " },
-            Theme::accent(),
-        )];
+    /// A pull request's title over how it stands, or what a row folds away.
+    fn row_lines(&self, row: &Row, naming: Naming, width: usize) -> Vec<Line<'static>> {
         let listing = match row {
             Row::PullRequest(listing) => listing,
             Row::Drafts { count, open } => {
-                let text = format!("{} {}", fold_mark(*open), plural(*count, "draft"));
-                spans.push(Span::styled(text, title_style));
-                return Line::from(spans);
+                let text = format!(" {} {}", fold_mark(*open), plural(*count, "draft"));
+                return vec![Line::styled(text, Theme::text())];
             }
             Row::Ended {
                 stream,
@@ -494,8 +476,8 @@ impl List {
                 let counts = counts.join(" · ");
                 let mark = fold_mark(*open);
                 let Some(stream) = stream else {
-                    spans.push(Span::styled(format!("{mark} {counts}"), title_style));
-                    return Line::from(spans);
+                    let text = format!(" {mark} {counts}");
+                    return vec![Line::styled(text, Theme::text())];
                 };
                 let member = &self.tree.members[*stream];
                 let name = if member.depth == 0 {
@@ -503,84 +485,41 @@ impl List {
                 } else {
                     &member.title
                 };
-                let room = width.saturating_sub(6 + counts.len());
+                let room = width.saturating_sub(6 + display_width(&counts));
                 let name = truncate_one_line(name, room);
                 let gap = " ".repeat(room - display_width(&name) + 2);
-                spans.push(Span::styled(format!("{mark} {name}{gap}"), title_style));
-                spans.push(Span::styled(counts, Theme::dim()));
-                return Line::from(spans);
+                return vec![Line::from(vec![
+                    Span::styled(format!(" {mark} {name}{gap}"), Theme::text()),
+                    Span::styled(counts, Theme::dim()),
+                ])];
             }
         };
         let (word, style) = state(listing.rank);
         let number = naming.name(&listing.id);
-        spans.push(Span::styled(format!("{word:<STATE_COLUMNS$}"), style));
-        spans.push(Span::styled(
-            format!("{number:<number_columns$}  "),
-            Theme::dim(),
-        ));
-        let room = width.saturating_sub(2 + STATE_COLUMNS + number_columns + 2);
-        // Titles say the most: a workstream takes a third of the room.
-        let has_stream = width >= ROOMY && self.tree.members.len() > 1;
-        let stream_columns = if has_stream { room / 3 } else { 0 };
-        let mut title_columns = room - stream_columns;
+        let title = match listing.title.as_str() {
+            "" => &number,
+            title => title,
+        };
+        let title = title_rows(title, width.saturating_sub(2));
+        let mut about = vec![
+            Span::styled(format!(" {number} · "), Theme::dim()),
+            Span::styled(word, style),
+        ];
         if listing.rank == Rank::FailingDraft {
-            spans.push(Span::styled("draft ", Theme::dim()));
-            title_columns = title_columns.saturating_sub(6);
+            about.push(Span::styled(" draft", Theme::dim()));
         }
-        let title = truncate_one_line(&listing.title, title_columns);
-        let gap = title_columns - display_width(&title);
-        spans.push(Span::styled(title, title_style));
-        if stream_columns > 2 {
-            let stream = truncate_one_line(self.stream_title(listing), stream_columns - 2);
-            spans.push(Span::raw(" ".repeat(gap + 2)));
-            spans.push(Span::styled(stream, Theme::dim()));
+        let stream = self.stream_title(listing);
+        let used: usize = about.iter().map(Span::width).sum();
+        let room = width.saturating_sub(used + 4);
+        if !stream.is_empty() && room > 0 {
+            let stream = truncate_one_line(stream, room);
+            about.push(Span::styled(format!(" · {stream}"), Theme::dim()));
         }
-        Line::from(spans)
-    }
-
-    /// What was `said` of the last act; the filter being typed; and where
-    /// rows are cut short, the selected one in full.
-    pub(super) fn pinned_lines(
-        &self,
-        width: usize,
-        said: Option<(String, Style)>,
-    ) -> Vec<Line<'static>> {
-        let mut lines: Vec<_> = said
-            .into_iter()
-            .flat_map(|(text, style)| indented_wrapped_lines(&text, 1, width, style))
-            .collect();
-        let rows = self.rows();
-        if let (true, Some(Row::PullRequest(listing))) = (width < ROOMY, rows.get(self.at(&rows))) {
-            let stream = self.stream_title(listing);
-            lines.push(Line::from(Span::styled(
-                format!(
-                    " {}",
-                    truncate_one_line(&listing.title, width.saturating_sub(1))
-                ),
-                Theme::text(),
-            )));
-            if !stream.is_empty() {
-                lines.push(Line::from(Span::styled(
-                    format!(" {}", truncate_one_line(stream, width.saturating_sub(1))),
-                    Theme::dim(),
-                )));
-            }
-        }
-        if !self.filter.is_empty() {
-            let label = " Search  > ";
-            // The caret takes a column past the last character.
-            let room = width.saturating_sub(display_width(label) + 1);
-            lines.push(Line::from(vec![
-                Span::styled(label, Theme::dim()),
-                Span::styled(truncate_keep_end(&self.filter, room), Theme::text()),
-                Span::styled("▏", Theme::accent()),
-            ]));
-        }
-        if !lines.is_empty() {
-            let rule = "─".repeat(width + 1);
-            lines.insert(0, Line::from(Span::styled(rule, Theme::dim())));
-        }
-        lines
+        let title = title.iter();
+        title
+            .map(|row| Line::styled(format!(" {row}"), Theme::text()))
+            .chain([Line::from(about)])
+            .collect()
     }
 
     /// How many repositories of the sessions' folders the daemon leaves out.

@@ -59,6 +59,10 @@ impl Docked {
         }
     }
 
+    pub(super) fn takes_lines(&self) -> bool {
+        self.panel.view().takes_lines()
+    }
+
     pub(super) fn paste(&mut self, text: &str) {
         self.panel.view_mut().paste(text);
     }

@@ -254,9 +254,9 @@ Short confirmations and some credential prompts use an inline list instead of a 
 
 ## Side panels {#side-panels}
 
-The left panel holds [**Sessions**](#all-sessions), the right one **Diff**, [**Background**](/interactive-tui/activity#background-work), and **Todo** as tabs. Both work while a turn runs and while you have a draft in the message box. On wide terminals a panel docks beside the chat; on narrower ones only the focused pane shows.
+The left panel holds [**Sessions**](#all-sessions), the right one **Diff**, [**PR**](#pull-requests), [**Background**](/interactive-tui/activity#background-work), and **Todo** as tabs. Both work while a turn runs and while you have a draft in the message box. On wide terminals a panel docks beside the chat; on narrower ones only the focused pane shows.
 
-- `Ctrl+T` toggles the left panel and `Alt+J` the right one. A closed panel opens on the tab you used last. An open one gets the keyboard, or closes if it already has it. `/sessions`, `/diff`, `/background`, and `/todo` go straight to their tab.
+- `Ctrl+T` toggles the left panel and `Alt+J` the right one. A closed panel opens on the tab you used last. An open one gets the keyboard, or closes if it already has it. `/sessions`, `/diff`, `/pr`, `/background`, and `/todo` go straight to their tab.
 - `?` in a panel shows that panel's keys in its place; `Esc` or `?` goes back. Only in a text field, such as a new session's prompt, does `?` type itself. To filter Sessions by a question mark, paste it.
 - `←` and `→` switch tabs on the right, as does a click on a tab.
 - **Diff** shows the patch of the selected file under the list. `Enter` gives the patch the whole panel and `Esc` goes back to the files; with the mouse, click a selected file and then its name above the patch. It reads the files again after each tool and shell command, and when the terminal gets the focus.
@@ -287,7 +287,7 @@ Everything clickable reacts when you hover over it. In pickers, prompts, and pal
 - **Pickers:** click a row to select it and double-click to choose it. The wheel scrolls the list.
 - **Questionnaires, approvals, and confirmation prompts:** click a choice to focus it and double-click to confirm it. Clicks are ignored until the prompt has been drawn, so a stray click cannot move an approval off **Deny** before you see it.
 - **`/`, `$`, and `@` palettes:** click a row to select it, and scroll over the palette to move the selection. Double-click completes the row like `tab`; it never runs a command.
-- **Side panels, popups and side chat** (`/diff`, `/todo`, `/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
+- **Side panels, popups and side chat** (`/diff`, `/pr`, `/todo`, `/limits`, `/doctor`, `/hooks`, `/info`, `/spend`, `/side`, and similar): drag across text to copy it, drag the scrollbar to scroll, and click a copy target to copy it.
 - **Status line:** click the model or provider to open `/model`; reasoning to cycle its level; context, cost, or the cache-warming counter to open `/info`; permission mode to open its picker; and a sign-in warning to open `/login`.
 - **Attachments:** click the `✕` after a queued attachment's label to remove it. Clicking the preview or label does nothing, and a double click removes only one attachment.
 
@@ -313,7 +313,7 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 
 ## Pull requests
 
-`/pr` shows the pull request of the branch and those linked to the session, one at a time, or a list of them when there are more than three, or when the folder holds more repositories than the daemon follows. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
+`/pr` opens the **PR** tab of the right [side panel](#side-panels), which stays open beside the chat. It shows the pull request of the branch and those linked to the session, one at a time, or a list of them when there are more than three, or when the folder holds more repositories than the daemon follows. It opens on the one the status line shows. Checks that failed come first. In a folder that is no repository itself, it also shows the pull requests of the branches that the repositories inside it have checked out. After a `git push`, a new one shows at once in the repository used last, and within 5 minutes in another. When the [daemon](/daemon#pull-requests) can't read a pull request, `/pr` says why: you are signed out, for example, or its GitHub API budget is nearly used up.
 
 | Key | Action |
 | --- | --- |
@@ -323,7 +323,9 @@ While [advisor mode](/configuration/advisor-mode) is on, the top composer divide
 | `r` | Mark a draft ready, or turn a ready one into a draft |
 | `o` | Open in the browser |
 | `u` | Unlink from the session |
-| `Esc` | Close |
+| `↑↓`, `PgUp`, `PgDn`, `Home`, `End` | Scroll |
+
+A comment or a question closes when you go back to the chat, and `c` brings the comment back.
 
 `/pr` offers what the forge lets Rho do, so on a forge whose [adapter](/integrations/forge-adapters) lists no actions, only the keys that need none show.
 
@@ -333,9 +335,9 @@ A session that started others always opens on the list, with the pull requests o
 
 | Key | Action |
 | --- | --- |
-| Type | Search numbers, titles, repositories, states and sessions, folded rows included |
+| Type | Filter by numbers, titles, repositories, states and sessions, folded rows included |
 | `Enter` | Open the pull request, with the keys above except `Tab`, or unfold the row |
-| `Esc` | Clear the search, or close the list; from a pull request, go back to the list |
+| `Esc` | Clear the filter; from a pull request, go back to the list |
 
 A pull request opened from the list says which sessions link it. `u` names the session it unlinks from, and `Tab` picks another where several link it.
 
