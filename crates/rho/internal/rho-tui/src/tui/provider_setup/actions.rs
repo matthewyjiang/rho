@@ -1,7 +1,11 @@
 use super::form::Form;
 use crate::tui::{
-    daemon_failure::ask_on, daemon_login::LoginModelLists, line_editor::LineEditor,
-    login::StoreChoiceNext, App, DefaultTerminal, InlineChoice, InlineChoicePending,
+    background_tasks::{SessionOutput, TaskId},
+    daemon_failure::ask_on,
+    daemon_login::LoginModelLists,
+    line_editor::LineEditor,
+    login::StoreChoiceNext,
+    App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoicePending,
 };
 use rho_protocol::{
     methods::ProviderSetup, ModelListKind, ModelListRefresh, ModelRefreshOutcome,
@@ -146,93 +150,28 @@ impl App {
                 };
                 return self.start_setup_login(target, params, terminal).await;
             }
-            self.set_status("Connecting…");
-            self.paint(terminal)?;
-            let link = self.info.session.daemon.connected_link().await?;
-            match ask_on::<ProviderSetup>(&link, &params).await {
-                Ok(ProviderSetupResponse::Invalid { field, message }) => {
-                    form.error = Some((field, message));
-                    self.open_provider_form(form);
-                    return Ok(());
-                }
-                Ok(ProviderSetupResponse::Manual { .. }) => {
-                    form.error = None;
-                    form.manual = Some(LineEditor::new(""));
-                    self.open_provider_form(form);
-                    return Ok(());
-                }
-                Ok(ProviderSetupResponse::Connected { provider, models }) => {
-                    let config = self.info.services.config_repository.load()?;
-                    config.providers.activate()?;
-                    let mut target = LoginTarget {
-                        label: form.title.clone(),
-                        provider: provider.clone(),
-                        auth: form
-                            .method
-                            .auth
-                            .clone()
-                            .or_else(|| {
-                                catalog::login_target_for_provider(&provider)
-                                    .map(|target| target.auth)
-                            })
-                            .unwrap_or_else(|| KEYLESS_AUTH.into()),
-                    };
-                    if rho_providers::provider::provider_descriptor(&provider)
-                        .is_some_and(|d| d.has_none_auth())
-                        && (params.key.as_deref() == Some("")
-                            || (params.key.is_none() && form.method.target.key == SetupKey::None))
-                    {
-                        target.auth = KEYLESS_AUTH.into();
-                    }
-                    let lists = LoginModelLists::Selected(vec![ModelListRefresh {
-                        provider: provider.clone(),
-                        list: ModelListKind::Chat,
-                        outcome: ModelRefreshOutcome::Refreshed {
-                            models: models.len().try_into().unwrap_or(u32::MAX),
-                        },
-                    }]);
-                    if self.is_proxy_profile(&provider) {
-                        return self
-                            .finish_proxy_login(
-                                target,
-                                lists,
-                                params.values["address"].clone(),
-                                terminal,
-                            )
-                            .await;
-                    }
-                    return self.finish_daemon_login(target, lists, terminal).await;
-                }
-                Ok(ProviderSetupResponse::Unchecked { model }) => {
-                    self.info
-                        .services
-                        .config_repository
-                        .load()?
-                        .providers
-                        .activate()?;
-                    let target = LoginTarget {
-                        provider: model.provider.clone(),
-                        auth: form
-                            .method
-                            .auth
-                            .clone()
-                            .or_else(|| {
-                                catalog::login_target_for_provider(&model.provider)
-                                    .map(|target| target.auth)
-                            })
-                            .unwrap_or_else(|| KEYLESS_AUTH.into()),
-                        label: form.title.clone(),
-                    };
-                    self.finish_daemon_login(target, LoginModelLists::Unchecked(vec![]), terminal)
-                        .await?;
-                    if self.setup_step().is_some() {
-                        self.submit_setup_name(model.model);
-                    }
-                    return Ok(());
-                }
-                Err(error) => form.error = Some((None, error.brief())),
-                _ => form.error = Some((None, "Update Rho to use this sign-in method.".into())),
-            }
+            self.show_login_choice(
+                InlineChoice::notice("Connecting…", ""),
+                InlineChoicePending::ConnectingProvider(form),
+            );
+            self.tasks.abort(|id| *id == TaskId::ConnectProvider);
+            let link = self.info.session.daemon.connected_link();
+            self.tasks.spawn(
+                TaskId::ConnectProvider,
+                async move {
+                    let link = link.await.map_err(|error| error.to_string())?;
+                    ask_on::<ProviderSetup>(&link, &params)
+                        .await
+                        .map_err(|error| error.brief())
+                },
+                |result| {
+                    SessionOutput::ConnectedProvider(
+                        result.unwrap_or_else(|error| Err(error.to_string())),
+                    )
+                    .into()
+                },
+            );
+            return Ok(());
         } else if let Some(index) = choice
             .options
             .iter()
@@ -241,6 +180,105 @@ impl App {
             choice.focus_option(index + 1);
         }
         self.show_login_choice(choice, InlineChoicePending::ProviderForm(form));
+        Ok(())
+    }
+
+    pub(in crate::tui) async fn provider_connected(
+        &mut self,
+        result: Result<ProviderSetupResponse, String>,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<()> {
+        if !matches!(self.input_ui.composer(),ComposerMode::InlineChoice(modal) if matches!(modal.pending,InlineChoicePending::ConnectingProvider(_)))
+        {
+            return Ok(());
+        }
+        let ComposerMode::InlineChoice(modal) = self.input_ui.take_composer() else {
+            unreachable!()
+        };
+        let InlineChoicePending::ConnectingProvider(mut form) = modal.pending else {
+            unreachable!()
+        };
+        match result {
+            Ok(ProviderSetupResponse::Invalid { field, message }) => {
+                form.error = Some((field, message));
+            }
+            Ok(ProviderSetupResponse::Manual { .. }) => {
+                form.error = None;
+                form.manual = Some(LineEditor::new(""));
+            }
+            Ok(ProviderSetupResponse::Connected { provider, models }) => {
+                let config = self.info.services.config_repository.load()?;
+                config.providers.activate()?;
+                let mut target = LoginTarget {
+                    label: form.title.clone(),
+                    provider: provider.clone(),
+                    auth: form
+                        .method
+                        .auth
+                        .clone()
+                        .or_else(|| {
+                            catalog::login_target_for_provider(&provider).map(|target| target.auth)
+                        })
+                        .unwrap_or_else(|| KEYLESS_AUTH.into()),
+                };
+                if rho_providers::provider::provider_descriptor(&provider)
+                    .is_some_and(|d| d.has_none_auth())
+                    && form.secret.value.is_empty()
+                    && (form.clear || form.moved() || form.method.target.key == SetupKey::None)
+                {
+                    target.auth = KEYLESS_AUTH.into();
+                }
+                let lists = LoginModelLists::Selected(vec![ModelListRefresh {
+                    provider: provider.clone(),
+                    list: ModelListKind::Chat,
+                    outcome: ModelRefreshOutcome::Refreshed {
+                        models: models.len().try_into().unwrap_or(u32::MAX),
+                    },
+                }]);
+                if self.is_proxy_profile(&provider) {
+                    return self
+                        .finish_proxy_login(
+                            target,
+                            lists,
+                            form.editors["address"].value.trim().to_owned(),
+                            terminal,
+                        )
+                        .await;
+                }
+                return self.finish_daemon_login(target, lists, terminal).await;
+            }
+            Ok(ProviderSetupResponse::Unchecked { model }) => {
+                self.info
+                    .services
+                    .config_repository
+                    .load()?
+                    .providers
+                    .activate()?;
+                let target = LoginTarget {
+                    provider: model.provider.clone(),
+                    auth: form
+                        .method
+                        .auth
+                        .clone()
+                        .or_else(|| {
+                            catalog::login_target_for_provider(&model.provider)
+                                .map(|target| target.auth)
+                        })
+                        .unwrap_or_else(|| KEYLESS_AUTH.into()),
+                    label: form.title.clone(),
+                };
+                self.finish_daemon_login(target, LoginModelLists::Unchecked(vec![]), terminal)
+                    .await?;
+                if self.setup_step().is_some() {
+                    self.submit_setup_name(model.model);
+                }
+                return Ok(());
+            }
+            Err(message) => form.error = Some((None, message)),
+            _ => form.error = Some((None, "Update Rho to use this sign-in method.".into())),
+        }
+
+        self.open_provider_form(form);
         Ok(())
     }
 }

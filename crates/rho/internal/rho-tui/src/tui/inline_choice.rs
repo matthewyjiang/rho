@@ -114,6 +114,7 @@ pub(super) struct InlineChoiceModal {
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
     Providers,
+    ConnectingProvider(Box<super::provider_setup::Form>),
     RetryProviders {
         purpose: super::provider_picker::LoginPurpose,
         requested: Option<String>,
@@ -187,6 +188,7 @@ impl InlineChoicePending {
             | Self::SyncStop(_)
             | Self::TrustHooks { .. } => true,
             Self::Providers
+            | Self::ConnectingProvider(_)
             | Self::RetryProviders { .. }
             | Self::ProviderForm(_)
             | Self::SetupModel

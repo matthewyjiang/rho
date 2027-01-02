@@ -133,8 +133,9 @@ impl Form {
             })
             .collect::<Vec<_>>();
         let compact = width <= 44
-            && self.method.fields.len() >= 3
-            && !self.method.target.saved.contains_key("api");
+            && (self.error.is_some()
+                || (self.method.fields.len() >= 3
+                    && !self.method.target.saved.contains_key("api")));
         let mut lines = vec![Line::styled(choice.title.clone(), Theme::text_strong())];
         let mut hits = Hits::default();
         let mut list = List::default();

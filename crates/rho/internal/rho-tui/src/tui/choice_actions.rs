@@ -40,6 +40,11 @@ impl App {
                             .abort(|id| *id == super::background_tasks::TaskId::Providers);
                         self.dismiss_setup_screen();
                     }
+                    InlineChoicePending::ConnectingProvider(_) => {
+                        self.tasks
+                            .abort(|id| *id == super::background_tasks::TaskId::ConnectProvider);
+                        self.restore_after_cancelled_login();
+                    }
                     InlineChoicePending::ProviderForm(_) => self.restore_after_cancelled_login(),
                     InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),
                     InlineChoicePending::ProxyApi(_)
@@ -162,7 +167,9 @@ impl App {
             unreachable!("inline choice checked above");
         };
         match modal.pending {
-            InlineChoicePending::Providers => unreachable!("loading notice has no actions"),
+            InlineChoicePending::Providers | InlineChoicePending::ConnectingProvider(_) => {
+                unreachable!("loading notice has no actions")
+            }
             InlineChoicePending::RetryProviders { purpose, requested } => {
                 self.load_providers(purpose, requested)
             }
