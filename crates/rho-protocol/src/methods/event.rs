@@ -533,7 +533,8 @@ pub enum SessionEvent {
     /// [`super::SESSION_HISTORY`] page hold it. Take a saved turn's end from
     /// it alone: once a replay held one, ignore each [`Self::TurnEnded`] of
     /// that replay whose turn no [`Self::State`] of the replay started,
-    /// which is there for clients that do not know this event. A turn cut
+    /// which repeats the last turn's end with its id and whole outcome, for
+    /// a client that reports that turn alone, as `rho attach` does. A turn cut
     /// off before it saved its end, as one the daemon died in, is
     /// [`super::PastEnd::Stopped`]. One an older rho left without an end has
     /// none, and of the turns another runtime ran, only the last has one.
