@@ -1,6 +1,5 @@
 //! The background work a session waits on, whose results the daemon (see
-//! `idle_wake`) or the session's host (see `t3_wake`) starts a turn for once
-//! they finish while the session is idle.
+//! `idle_wake`) starts a turn for once they finish while the session is idle.
 //!
 //! Tasks count; services never do: a background process started as a
 //! service neither wakes the session nor keeps it from settling (see
@@ -28,9 +27,9 @@ use rho_sessions::{
         triggers::TriggerInbox,
     },
     tools::{
-        process::{LiveProcessSummary, ProcessManager, ProcessRole},
+        process::{ProcessManager, ProcessRole},
         ui::SurfaceHost,
-        workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
+        workflow_tracker::WorkflowRunTracker,
     },
 };
 
@@ -92,16 +91,10 @@ impl AwaitedWork {
             peers,
             answers,
         } = sources;
-        let lost_work = lost_work.filter(|_| wait == BackgroundWait::HostTurns);
-        let (subagents, surfaces, pull_requests, triggers, peers, answers) = match wait {
+        match wait {
             BackgroundWait::HoldPrompt => return None,
-            // The host runs the session's children as its own threads and
-            // reports them itself, and its client draws no surfaces.
-            BackgroundWait::HostWakes => (None, None, None, None, None, None),
-            BackgroundWait::HostTurns => {
-                (subagents, surfaces, pull_requests, triggers, peers, answers)
-            }
-        };
+            BackgroundWait::HostTurns => {}
+        }
         Some(Self {
             session_id,
             processes,
@@ -223,21 +216,6 @@ impl AwaitedWork {
             wire::BackgroundItem::Subagent { .. } => Some(self.subagents.is_some()),
             _ => None,
         }
-    }
-
-    /// The session's tasks still running or holding a result not yet
-    /// delivered, oldest first; never its services.
-    pub(super) fn tasks(&self) -> Vec<LiveProcessSummary> {
-        self.processes
-            .iter()
-            .flat_map(ProcessManager::task_summaries)
-            .collect()
-    }
-
-    /// The session's workflow runs still running or holding a result not
-    /// yet delivered, oldest first.
-    pub(super) fn workflows(&self) -> Vec<WorkflowRailSummary> {
-        self.workflows.rail_summaries(&self.session_id)
     }
 
     /// Whether a finished result is waiting for the model.

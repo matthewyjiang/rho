@@ -20,7 +20,6 @@ mod permission;
 mod prompt;
 mod requests;
 mod sessions;
-mod t3_prompt;
 mod transport;
 mod updates;
 mod v2;
@@ -52,7 +51,7 @@ use rho_protocol::{
 
 use auth::LoginFlight;
 use host_features::{NegotiatedFeatures, Turns};
-pub use requests::{Launch, LaunchHost};
+pub use requests::Launch;
 use rho_daemon_link::daemon_client::Daemon;
 use rho_herdr::{HerdrReporter, HerdrSource};
 use rho_sessions::app::shutdown_signal::{ShutdownSignals, TerminalClosed};

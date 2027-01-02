@@ -191,16 +191,15 @@ fn a_saved_opening_holds_no_secret_and_is_read_whole_or_not_at_all() {
 
 // Covers: the daemon opens by itself a session that takes the turns it
 // starts, as its client asked or as one that reports to its starter, and
-// none whose client did not ask, whose host runs its children, or that has
-// nothing saved. A miss starts turns in a session whose client never takes
+// none whose client did not ask, or that has nothing saved. A miss starts
+// turns in a session whose client never takes
 // them, or leaves a worker's news unread.
 // Owner: daemon opening of a session with no client.
 #[test]
 fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
-    let opening = |idle_wake, child_threads| {
+    let opening = |idle_wake| {
         let setup = SessionSetup {
             idle_wake,
-            child_threads,
             ..SessionSetup::default()
         };
         Some(SavedOpening::of_setup(
@@ -209,23 +208,18 @@ fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
             PermissionMode::Supervised,
         ))
     };
-    let asked = || opening(IdleWake::Turn, ChildThreads::Daemon);
+    let asked = || opening(IdleWake::Turn);
     let reporting = |opening| JobRecord {
         reports_to: Some(Addressed::Here(SessionId::new())),
         ..session_job(opening)
     };
-    let quiet = || opening(IdleWake::Never, ChildThreads::Daemon);
+    let quiet = || opening(IdleWake::Never);
     let cases = [
         ("asked", session_job(asked()), Ok(())),
         ("reports", reporting(quiet()), Ok(())),
         (
             "did not ask",
             session_job(quiet()),
-            Err(NotUnattended::TakesNoTurns),
-        ),
-        (
-            "its host runs its children",
-            session_job(opening(IdleWake::Turn, ChildThreads::Host)),
             Err(NotUnattended::TakesNoTurns),
         ),
         (
@@ -538,19 +532,23 @@ async fn a_reopen_waits_until_what_it_opened_with_is_saved() {
 // Owner: daemon opening of a session with no client.
 #[tokio::test]
 async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
-    let on_its_host = SessionSetup {
-        child_threads: ChildThreads::Host,
-        ..SessionSetup::default()
-    };
-    let opening = SavedOpening::of_setup(&on_its_host, TRUSTED, PermissionMode::Supervised);
-    let trusting = SavedOpening::of_setup(&setup(), TRUSTED, PermissionMode::Supervised);
+    const LOADS: &str = "";
+    const BROKEN: &str = "[behavior]\npermission_mode = \"plan\"\nedit_tool = \"sed\"\n";
+    let opening = |trusts| SavedOpening::of_setup(&setup(), trusts, PermissionMode::Supervised);
+    let untrusting = opening(ProjectTrusts::UNTRUSTED);
+    // Each with the home's `config.toml`, and why it stays quiet, if it does.
     let cases = [
-        (None, NotUnattended::NothingSaved),
-        (Some(opening), NotUnattended::TakesNoTurns),
-        (Some(trusting), NotUnattended::HooksUndecided),
+        (None, LOADS, Some(NotUnattended::NothingSaved)),
+        (Some(untrusting), BROKEN, None),
+        (
+            Some(opening(TRUSTED)),
+            LOADS,
+            Some(NotUnattended::HooksUndecided),
+        ),
     ];
-    for (opening, why) in cases {
+    for (opening, config, quiet) in cases {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        std::fs::write(home.path().join("config.toml"), config).unwrap();
         let forge = ScriptedForge::new();
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
@@ -599,25 +597,29 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
         for _ in 0..2 {
             let opened = sessions
                 .session_unattended(&session, OpenedFor::DaemonTurn)
-                .await;
-            answers.push(opened.map(|_| ()).map_err(|error| error.message));
+                .await
+                .map(drop);
+            answers.push(opened.map_err(|error| error.message));
             hear();
         }
 
-        let error = why.to_string();
+        let error = match quiet {
+            Some(why) => why.to_string(),
+            None => answers[0].clone().unwrap_err(),
+        };
         let restarted = PeerEvent::Restarted {
             pull_requests: vec!["https://github.com/acme/widgets/pull/12".into()],
         };
-        let (events, state) = match why {
-            NotUnattended::NothingSaved | NotUnattended::HooksUndecided => {
-                (vec![restarted], JobState::Ended(TurnEnd::Completed))
-            }
-            NotUnattended::TakesNoTurns => {
+        let (events, state) = match quiet {
+            Some(_) => (vec![restarted], JobState::Ended(TurnEnd::Completed)),
+            None => {
+                assert!(error.contains("edit_tool"), "{error}");
                 let failed = PeerTurnEnd::Failed {
                     error: error.clone(),
                 };
                 (
-                    vec![restarted, PeerEvent::TurnEnded(failed)],
+                    // No restart notice: the daemon was to open it itself.
+                    vec![PeerEvent::TurnEnded(failed)],
                     JobState::Ended(TurnEnd::Failed(error.clone())),
                 )
             }
@@ -625,7 +627,7 @@ async fn only_a_session_with_an_opening_shows_that_it_could_not_be_opened() {
         assert_eq!(
             (heard, sessions.jobs.get(&id).unwrap().state, answers),
             (events, state, vec![Err(error.clone()), Err(error)]),
-            "{why:?}"
+            "{quiet:?}"
         );
     }
 }
@@ -693,8 +695,7 @@ async fn prompt_closed(
 // Covers: a session closed since a client opened it, prompted through session
 // control, reopens with the setup it had, in the prompt's environment and
 // trust with nothing of the first client's; a client's own prompt, which
-// says nothing of a setup, reopens it with none, and so does any whose
-// children only its client's host could run. A miss costs the session its
+// says nothing of a setup, reopens it with none. A miss costs the session its
 // tools and its provider's prompt cache, or hands one session's variables,
 // or its trust in a project, to another.
 // Owner: daemon session reopening.
@@ -707,18 +708,13 @@ async fn a_prompt_from_session_control_reopens_a_session_with_the_setup_it_had()
         mcp_servers: Vec::new(),
         ..setup()
     };
-    let on_its_host = SessionSetup {
-        child_threads: ChildThreads::Host,
-        ..had.clone()
-    };
     let agent = CallerContext {
         depth: 1,
         ..CallerContext::ROOT
     };
     let cases = [
-        (had.clone(), agent.clone(), had.clone()),
+        (had.clone(), agent, had.clone()),
         (had, CallerContext::ROOT, SessionSetup::default()),
-        (on_its_host, agent, SessionSetup::default()),
     ];
     for (opened_with, prompter, expected) in cases {
         let workspace = TempDir::new().unwrap();
@@ -738,9 +734,7 @@ async fn a_prompt_from_session_control_reopens_a_session_with_the_setup_it_had()
 
         let session = sessions.loaded().get(&id).cloned().expect("it reopened");
         let ambient = session.environment.current();
-        if opened_with.child_threads == ChildThreads::Daemon {
-            assert_eq!(sessions.last_setup(&id), opened_with);
-        }
+        assert_eq!(sessions.last_setup(&id), opened_with);
         assert_eq!(
             (
                 &session.setup,

@@ -64,7 +64,7 @@ impl IdleWatch {
     /// woken.
     pub(super) fn for_wait(wait: BackgroundWait) -> Option<Self> {
         match wait {
-            BackgroundWait::HoldPrompt | BackgroundWait::HostWakes => None,
+            BackgroundWait::HoldPrompt => None,
             BackgroundWait::HostTurns => Some(Self {
                 turns_ended: watch::Sender::new(0),
                 dropped: CancellationToken::new(),

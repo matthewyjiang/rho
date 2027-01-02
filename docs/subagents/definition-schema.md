@@ -186,7 +186,7 @@ Notes:
 - `questionnaire` is offered on delegated Rho runs when a parent session can answer
 - a workflow node gets what a delegated run gets, without `questionnaire`
 - `ui` is offered only to a daemon session whose client draws [surfaces](/tools-workspace#surfaces), never to a delegated run
-- `pull_requests` is offered only to a session the daemon runs, except one a T3 Code thread opened, and never to a delegated run
+- `pull_requests` is offered only to a session the daemon runs, and never to a delegated run
 - `browser` is offered only to a session the daemon runs, in a build with the default `browser` feature, and never to a delegated or workflow run
 
 **`runtime: claude-cli`**

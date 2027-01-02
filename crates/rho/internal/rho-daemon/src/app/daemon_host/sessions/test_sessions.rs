@@ -379,7 +379,6 @@ pub(super) fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) 
         Arc::clone(&sessions.jobs),
         opened,
         /*auths*/ &[],
-        &sessions.wakes,
         &sessions.settings,
     );
     session.queue = sessions.queues.of(&session.id, session.persistence);

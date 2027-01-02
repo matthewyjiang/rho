@@ -1,17 +1,14 @@
-//! Whether a loaded session is settled: no turn is under way, and neither
-//! the daemon nor the session's host will start one for work the session
-//! waits on. Its clients follow it as [`rho_protocol::SessionEvent::Activity`]
+//! Whether a loaded session is settled: no turn is under way, and the
+//! daemon will start none for work the session waits on. Its clients follow it as [`rho_protocol::SessionEvent::Activity`]
 //! (see `feed`), which `wait` of `rho mcp serve` returns on.
 //!
 //! Settled is not "nothing runs": a session whose prompts hold until their
 //! work finishes (`BackgroundWait::HoldPrompt`) is never woken, so it
 //! settles once its turn ends, even a cancelled one that left a subagent
-//! running. A session the daemon or its host wakes is active while work it
+//! running. A session the daemon wakes is active while work it
 //! waits on (see `awaited`) runs or holds a result no turn took, unless the
 //! waker gave up: a delivery turn that ended without taking its result,
-//! with nothing left running, is not started again (see `idle_wake`), and a
-//! host whose wake watcher could not be armed never wakes the session (see
-//! `t3_wake`). A turn starting clears that.
+//! with nothing left running, is not started again (see `idle_wake`). A turn starting clears that.
 //!
 //! The level is reported as the session is added, as each turn starts (by
 //! the feed, ahead of the turn's state) and ends, as its background work
@@ -82,8 +79,7 @@ impl LoadedSession {
     }
 
     /// As [`Self::give_up_waking`], for a caller whose turn's end reports
-    /// the session's activity next, as a T3 watcher that could not be
-    /// armed does (see `turn_wake`). Call before that end is reported.
+    /// the session's activity next. Call before that end is reported.
     pub(super) fn mark_wake_given_up(&self) {
         self.wake_gave_up.store(true, Ordering::Relaxed);
     }
@@ -139,7 +135,7 @@ impl LoadedSession {
         }
     }
 
-    /// Whether the daemon or the session's host gave up waking the session
+    /// Whether the daemon gave up waking the session
     /// for the result its work holds (see [`Self::give_up_waking`]), until
     /// a turn starts.
     pub(super) fn wake_given_up(&self) -> bool {
@@ -157,8 +153,8 @@ impl LoadedSession {
         self.background.set_held(false);
     }
 
-    /// Whether the daemon or the session's host will start a turn for work
-    /// the session waits on, or the daemon one for a queued message.
+    /// Whether the daemon will start a turn for work the session waits on, or
+    /// for a queued message.
     fn wake_due(&self) -> bool {
         self.queue.runs_on()
             || (!self.wake_given_up()

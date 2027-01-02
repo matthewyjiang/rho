@@ -12,9 +12,7 @@ pub(super) struct TurnSlot {
     pub(super) active: Option<rho_protocol::TurnId>,
     /// The cancel of the session's current or last turn. A prompt replaces
     /// it as its turn starts, and a cancel trips it and the session's
-    /// handle, so a cancel never reaches a turn it did not see start. A
-    /// turn that arms a T3 wake watcher replaces it once more as its run
-    /// ends, so a later cancel still reaches its host calls.
+    /// handle, so a cancel never reaches a turn it did not see start.
     pub(super) cancel: CancellationToken,
     /// Whether a client stopped the session's current or last turn, which
     /// held the queue as it was then (see [`super::queue`]).
@@ -26,9 +24,6 @@ pub(super) struct TurnSlot {
     /// retry, which goes on where the switch leaves the session (see
     /// [`super::make_way`]).
     pub(super) makes_way: Option<rho_protocol::TurnId>,
-    /// What the session's current or last turn runs, which decides what a
-    /// prompt sent while it runs does. A prompt sets it as its turn starts.
-    pub(super) kind: TurnKind,
     /// The turns prompts naming a key started, which a prompt sent again
     /// with the key answers as (see [`super::prompt_keys`]).
     pub(super) keys: PromptKeys,
@@ -63,7 +58,6 @@ impl TurnSlot {
             stopped: false,
             rejected: false,
             makes_way: None,
-            kind: TurnKind::Prompt,
             keys,
             residency: Residency::InUse,
             kept: kept_loaded::KeptLoaded::default(),
@@ -73,15 +67,4 @@ impl TurnSlot {
             compacted_prompt: None,
         }
     }
-}
-
-/// What a session's turn runs, as far as a prompt sent meanwhile goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TurnKind {
-    /// A prompt: one sent meanwhile is refused as busy.
-    Prompt,
-    /// A T3 wake watcher's wait (see [`super::t3_wake`]), which the watch sets: one
-    /// sent meanwhile, as T3 Code sends once restarted after its `rho acp`
-    /// was killed, cancels the wait and runs once it ended, resuming it.
-    WakeWait,
 }

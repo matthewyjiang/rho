@@ -311,12 +311,12 @@ enum Work {
 // once with display rows the host can claim; a process service started during
 // the prompt does not hold it, nor does a process or workflow left from an
 // earlier prompt, such as a `/workflow:<name>` start, nor one under a host that
-// wakes the idle session (T3 Code).
+// starts turns on the idle session.
 // The SDK channel tests do not own this wait.
 // Owner: shared CLI/daemon background delivery lifecycle.
 #[tokio::test]
 async fn background_work_holds_or_releases_natural_completion() {
-    use BackgroundWait::{HoldPrompt, HostWakes};
+    use BackgroundWait::{HoldPrompt, HostTurns};
     let held = ("result incorporated", 1, (0, 0, 0));
     let cases = [
         ("child", Work::Child, HoldPrompt, held),
@@ -346,9 +346,9 @@ async fn background_work_holds_or_releases_natural_completion() {
             ("initial answer", 0, (0, 1, 0)),
         ),
         (
-            "process started during the prompt when the host wakes the idle session",
+            "process started during the prompt when the host starts idle turns",
             Work::ProcessDuringPrompt(TASK),
-            HostWakes,
+            HostTurns,
             ("initial answer", 0, (0, 0, 1)),
         ),
     ];

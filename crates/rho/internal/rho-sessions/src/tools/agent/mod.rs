@@ -1,15 +1,6 @@
-//! Delegated agent tools backed by native SDK runtimes or the session's
-//! host.
+//! Delegated agent tools backed by native SDK runtimes.
 
-mod host_orchestrator;
-mod host_target;
-mod host_tools;
 pub(crate) mod message_receipt;
-
-// Only the daemon's T3 wake watchers use the contract outside the
-// host-backed `agent` tools.
-pub use host_orchestrator::HostContract;
-pub(crate) use host_tools::install_host_delegation;
 
 use std::{
     future::Future,
@@ -224,14 +215,6 @@ struct AgentArgs {
     worktree: bool,
 }
 
-/// Whether a backend offers the `worktree` argument: only one that runs the
-/// child itself can add a worktree for it.
-#[derive(Clone, Copy)]
-enum WorktreeArgument {
-    Offered,
-    Absent,
-}
-
 impl Tool for AgentTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let session_runtime = self.manager.session_runtime();
@@ -252,11 +235,7 @@ impl Tool for AgentTool {
             ToolCaller::RhoLoop => format!(" Results arrive on their own and wake you: continue other work or end your turn, and never sleep or poll.{runs}{runs_on}"),
             ToolCaller::ExternalAgent(idle) => format!(" {} Continue other work so a result can land during this turn, or check on the run with `agents`. Never sleep.{runs}{runs_on}", idle.clause()),
         };
-        agent_spec(
-            &self.advertised,
-            &background_guidance,
-            WorktreeArgument::Offered,
-        )
+        agent_spec(&self.advertised, &background_guidance)
     }
 
     fn output_schema(&self) -> Option<serde_json::Value> {
@@ -273,7 +252,7 @@ impl Tool for AgentTool {
         _context: ToolPreparationContext,
     ) -> ToolPrepareFuture<'a> {
         let call = invocation.id().clone();
-        let args = parse_agent_args(invocation.into_arguments(), WorktreeArgument::Offered);
+        let args = parse_agent_args(invocation.into_arguments());
         Box::pin(async move {
             let args = args?;
             // Registry ops are mutex-protected and short. Shared access lets
@@ -493,11 +472,11 @@ impl Tool for AgentsTool {
     }
 }
 
-/// Shared launch contract; each backend supplies its completion guidance.
+/// What the model is told of the `agent` tool, with the caller's guidance on
+/// waiting for a run.
 fn agent_spec(
     advertised: &AdvertisedAgents,
     background_guidance: &str,
-    worktree: WorktreeArgument,
 ) -> rho_sdk::model::ToolSpec {
     let names: Vec<&str> = advertised.iter().map(|(name, _)| name).collect();
     // Deliberately model-free: policy is reloaded at launch, while the spec
@@ -507,7 +486,7 @@ fn agent_spec(
         .map(|(name, description)| format!("{name}: {description}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let mut input_schema = json!({
+    let input_schema = json!({
         "type": "object",
         "properties": {
             "agent_id": {
@@ -522,20 +501,15 @@ fn agent_spec(
             "model": {
                 "type": "string",
                 "description": "Optional per-call Rho model reference (provider/model, catalog model ID, or @alias). Replaces the definition's model/provider/auth pins for this call only; omitted preserves its policy. Unsupported for external runtimes. Unavailable models or credentials fail without fallback."
+            },
+            "worktree": {
+                "type": "boolean",
+                "description": "Run the agent in a new git worktree on a new branch, so its edits cannot collide with yours. The branch starts from the repository's default branch (or HEAD, as configured), without your uncommitted changes. The receipt names the worktree and branch; ask the agent to commit, then merge from that branch. Defaults to false."
             }
         },
         "required": ["agent_id", "prompt"],
         "additionalProperties": false
     });
-    match worktree {
-        WorktreeArgument::Offered => {
-            input_schema["properties"]["worktree"] = json!({
-                "type": "boolean",
-                "description": "Run the agent in a new git worktree on a new branch, so its edits cannot collide with yours. The branch starts from the repository's default branch (or HEAD, as configured), without your uncommitted changes. The receipt names the worktree and branch; ask the agent to commit, then merge from that branch. Defaults to false."
-            });
-        }
-        WorktreeArgument::Absent => {}
-    }
     rho_sdk::model::ToolSpec {
         name: AGENT_TOOL.into(),
         description: format!(
@@ -545,20 +519,9 @@ fn agent_spec(
     }
 }
 
-/// Parses an `agent` call for a backend that offers `worktree` as its spec
-/// says.
-fn parse_agent_args(arguments: Value, worktree: WorktreeArgument) -> Result<AgentArgs, ToolError> {
+fn parse_agent_args(arguments: Value) -> Result<AgentArgs, ToolError> {
     let args: AgentArgs = serde_json::from_value(arguments)
         .map_err(|error| ToolError::new(ToolErrorKind::InvalidArguments, error.to_string()))?;
-    match (worktree, args.worktree) {
-        (WorktreeArgument::Absent, true) => {
-            return Err(ToolError::new(
-                ToolErrorKind::InvalidArguments,
-                "worktree is not available here: the host decides where its agents work",
-            ))
-        }
-        (WorktreeArgument::Offered, _) | (WorktreeArgument::Absent, false) => {}
-    }
     if args
         .model
         .as_deref()
