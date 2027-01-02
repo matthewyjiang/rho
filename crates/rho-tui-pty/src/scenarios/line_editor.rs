@@ -86,6 +86,15 @@ const STEPS: &[Step] = &[
     // Cancel without saving the deliberately invalid address.
     Step::Key(Key::Esc),
     Step::Resize { rows: 24, cols: 40 },
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Type a message",
+        timeout: SETTLE,
+    },
     Step::Phase("masked_caret"),
     Step::Custom(check_masked_editor),
     Step::ExitCommand,

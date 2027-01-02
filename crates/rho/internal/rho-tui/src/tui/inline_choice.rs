@@ -113,6 +113,14 @@ pub(super) struct InlineChoiceModal {
     pub(super) parent_picker: Option<Box<super::UiPicker>>,
 }
 
+impl InlineChoiceModal {
+    /// Whether the focused row is a text field, which shows the caret.
+    pub(super) fn edits_text(&self) -> bool {
+        matches!(&self.pending, InlineChoicePending::ProviderForm(form)
+            if form.edits_text(self.choice.selected_value()))
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
     Providers,

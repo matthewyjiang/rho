@@ -80,7 +80,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let root = monitor::serve(proxy.clone()).await?;
     let activation = home.rho_home().join("cliproxyapi-monitor");
     for confirm in [false, true] {
-        tui.type_into_field("cliproxyapi")?;
+        // Esc goes back to the list with its search.
+        if !confirm {
+            tui.type_into_field("cliproxyapi")?;
+        }
         tui.wait_for_text("CLIProxyAPI", settle)?;
         tui.inject_key(&Key::Enter)?;
         let default = "http://127.0.0.1:8317/v1";

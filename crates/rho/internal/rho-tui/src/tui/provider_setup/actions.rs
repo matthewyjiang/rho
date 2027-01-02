@@ -126,8 +126,23 @@ impl App {
         Ok(())
     }
 
-    pub(in crate::tui) fn open_provider_form(&mut self, form: Box<Form>) {
+    pub(in crate::tui) fn open_provider_form(&mut self, mut form: Box<Form>) {
+        match self.input_ui.take_composer() {
+            ComposerMode::Picker(picker) => form.parent = Some(Box::new(picker)),
+            composer => self.input_ui.set_composer(composer),
+        }
         self.show_login_choice(form.choice(), InlineChoicePending::ProviderForm(form));
+    }
+
+    /// Esc on the form: back to the picker it was opened from, if any.
+    pub(in crate::tui) fn leave_provider_form(&mut self, mut form: Box<Form>) {
+        match form.parent.take() {
+            Some(picker) => {
+                self.set_status_quiet(picker.title.clone());
+                self.input_ui.set_composer(ComposerMode::Picker(*picker));
+            }
+            None => self.restore_after_cancelled_login(),
+        }
     }
 
     pub(in crate::tui) async fn provider_action(

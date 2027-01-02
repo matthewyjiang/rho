@@ -128,6 +128,15 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Select Anthropic login method",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
     Step::ExitCommand,
 ];
 

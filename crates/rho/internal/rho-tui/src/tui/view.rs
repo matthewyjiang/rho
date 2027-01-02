@@ -9,6 +9,8 @@ use ratatui::{
 };
 
 use super::conversation::LiveHistory;
+#[cfg(test)]
+use super::ActiveFrame;
 use super::{
     composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
@@ -29,8 +31,6 @@ use super::{
     history_cache::{HistoryLineSlice, HistoryRenderSettings},
     App, ComposerMode, LineFill, Theme,
 };
-#[cfg(test)]
-use super::{ActiveFrame, DEFAULT_TUI_HEIGHT};
 
 fn paint_rail_highlight(
     frame: &mut Frame<'_>,
@@ -578,7 +578,7 @@ impl App {
         } else {
             match self.input_ui.composer() {
                 // The choice cursor tracks scrolling focus, not a text insertion point.
-                ComposerMode::InlineChoice(_) => Some(None),
+                ComposerMode::InlineChoice(modal) if !modal.edits_text() => Some(None),
                 ComposerMode::Input if self.chat.focus.on_cards() => Some(None),
                 ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
                     // Clear punches host defaults; fixed themes must repaint their surface
@@ -618,11 +618,6 @@ impl App {
             None => caret.place(frame),
         }
         map
-    }
-
-    #[cfg(test)]
-    pub(super) fn active_lines(&mut self, width: usize) -> Vec<Line<'static>> {
-        self.active_lines_at_for_height(width, DEFAULT_TUI_HEIGHT as usize, Instant::now())
     }
 
     #[cfg(test)]

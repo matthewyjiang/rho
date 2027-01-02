@@ -339,7 +339,6 @@ use inline_choice::{
 };
 #[cfg(test)]
 use inline_shell::InlineShellMode;
-#[cfg(test)]
 use paste_burst::PasteBurstEnter;
 use picker::{
     sort_items_by_ascii_label, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerCursor,

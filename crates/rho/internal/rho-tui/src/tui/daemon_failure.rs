@@ -53,12 +53,6 @@ impl DaemonFailure {
         matches!(self.request(), Some(ClientError::Rpc { .. }))
     }
 
-    /// Whether no readable answer came to a request the daemon may have
-    /// got: it may still do what was asked.
-    pub(super) fn was_unanswered(&self) -> bool {
-        self.request().is_some() && !self.was_refused()
-    }
-
     /// Whether the daemon refused the request and goes on running, so it did
     /// not do what was asked. One that stops may have done it first.
     pub(super) fn refused_for_good(&self) -> bool {

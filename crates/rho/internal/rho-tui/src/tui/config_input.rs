@@ -71,17 +71,13 @@ impl App {
 
     /// Keys for the line editor of a setting or agent field.
     /// Runs the same whether or not a turn is under way.
-    pub(super) async fn handle_text_input_key(
-        &mut self,
-        key: KeyEvent,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
+    pub(super) fn handle_text_input_key(&mut self, key: KeyEvent) -> anyhow::Result<bool> {
         if !matches!(self.input_ui.composer(), ComposerMode::TextInput(_)) {
             return Ok(false);
         }
 
         match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Enter) => self.commit_text_input(terminal).await,
+            (KeyModifiers::NONE, KeyCode::Enter) => self.commit_text_input(),
             (KeyModifiers::NONE, KeyCode::Backspace) => {
                 self.with_text_input_mut(|input| input.editor.backspace());
                 Ok(true)
@@ -115,7 +111,7 @@ impl App {
         }
     }
 
-    async fn commit_text_input(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<bool> {
+    fn commit_text_input(&mut self) -> anyhow::Result<bool> {
         let ComposerMode::TextInput(input) = self.input_ui.composer() else {
             return Ok(true);
         };

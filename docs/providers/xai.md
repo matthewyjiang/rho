@@ -15,7 +15,7 @@ Both modes use `https://api.x.ai/v1` and the static model allowlist maintained b
 
 ## Sign in
 
-Run `/login`, select **SpaceXSI**, then choose **API Key** or **OAuth**. `/login xai` opens the same method picker. You can also target either method directly:
+Run `/login`, select **SpaceXSI**, then choose **API key** or **Account**. `/login xai` opens the same method picker. You can also target either method directly:
 
 ```text
 /login xai-api-key

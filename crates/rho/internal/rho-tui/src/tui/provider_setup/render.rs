@@ -62,6 +62,7 @@ impl Form {
         let label_width = self.layout.label_width;
         let column = (2 + label_width).min(width.saturating_sub(1));
         let mut caret = Position::default();
+        let mut window = None;
         let fields = choice
             .options
             .iter()
@@ -116,6 +117,7 @@ impl Form {
                 );
                 if active {
                     caret.x = (column + view.cursor_column) as u16;
+                    window = Some(view.window);
                 }
                 Field::Text(TextField {
                     target,
@@ -155,6 +157,7 @@ impl Form {
                     .viewport(EditorPresentation::Masked, slot.area.width as usize);
                 if active {
                     caret.x = slot.area.x + view.cursor_column as u16;
+                    window = Some(view.window);
                 }
                 let value = if !view.value.is_empty() {
                     Span::styled(view.value, Theme::text())
@@ -210,11 +213,16 @@ impl Form {
             lines.truncate(room.saturating_sub(1));
         }
         lines.push(Line::styled(
-            "  ↑↓ move · Enter choose · Esc back",
+            if self.parent.is_some() {
+                "  ↑↓ move · Enter choose · Esc back"
+            } else {
+                "  ↑↓ move · Enter choose · Esc cancel"
+            },
             Theme::dim(),
         ));
         ComposerFrame {
             choice_hits: targets,
+            editor_window: window,
             ..ComposerFrame::new(lines, caret)
         }
     }

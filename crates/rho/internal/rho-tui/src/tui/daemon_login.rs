@@ -29,7 +29,7 @@
 //! where Esc cancels it. An approval that takes the composer meanwhile
 //! keeps it, and `/mcp login` shows the login again.
 
-use rho_protocol::{ErrorCode, LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
+use rho_protocol::{LoginId, LoginOutcome, ModelListRefresh, ModelRefreshTarget};
 use rho_providers::{
     auth::{
         browser::{self, BrowserAvailability},
@@ -41,7 +41,6 @@ use rho_providers::{
 
 use super::{
     daemon_events::LoginUpdate,
-    daemon_failure::DaemonFailure,
     login::RemovedLogin,
     login_presentation,
     model_switch::{SwitchOutcome, SwitchRequest, SwitchTrigger},

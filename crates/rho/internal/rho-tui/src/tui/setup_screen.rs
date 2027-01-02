@@ -463,6 +463,7 @@ impl App {
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_) => Some(body.cursor),
+            ComposerMode::InlineChoice(modal) if modal.edits_text() => Some(body.cursor),
             ComposerMode::Input
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_)

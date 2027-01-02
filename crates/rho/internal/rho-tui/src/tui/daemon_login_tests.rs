@@ -1,4 +1,3 @@
-use pretty_assertions::assert_eq;
 use rho_protocol::LoginId;
 
 use super::{DaemonLogin, LoginSubject, PromptSource};

@@ -137,6 +137,13 @@ auth = "api-key"
         )
         .unwrap();
 
+    for shown in ["Select provider to login", "Type a message"] {
+        harness.inject_key(&Key::Esc).unwrap();
+        harness
+            .wait_for_text(shown, WaitTimeout::secs(10, "back out"))
+            .unwrap();
+    }
+
     // Direct provider args still prompt for the store before secrets.
     harness.submit_text("/login openai").unwrap();
     harness

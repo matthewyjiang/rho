@@ -1,6 +1,6 @@
 use super::{
-    daemon_login::LoginModelLists, setup_screen::NoticeTone, InlineChoice, InlineChoiceModal,
-    InlineChoiceOption, InlineChoicePending, *,
+    setup_screen::NoticeTone, InlineChoice, InlineChoiceModal, InlineChoiceOption,
+    InlineChoicePending, *,
 };
 use {
     rho_providers::auth::login_dispatch::{
@@ -251,7 +251,6 @@ impl App {
         &mut self,
         choice: InlineChoice,
         next: StoreChoiceNext,
-        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if let StoreChoiceNext::Form(form) = &next {
             if choice.selected_value() == "retry" {
@@ -305,7 +304,7 @@ impl App {
         if let host_view::View::Setup(screen) = self.window.focused_mut() {
             screen.store_needs_read = true;
         }
-        self.continue_provider_login(next, terminal).await
+        self.continue_provider_login(next).await
     }
 
     pub(super) fn retry_provider_read(
@@ -327,7 +326,6 @@ impl App {
     pub(super) async fn continue_provider_login(
         &mut self,
         next: StoreChoiceNext,
-        terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
         if let Err(error) = self.refresh_setup_settings().await {
             tracing::warn!(%error, "could not refresh settings after choosing a credential store");

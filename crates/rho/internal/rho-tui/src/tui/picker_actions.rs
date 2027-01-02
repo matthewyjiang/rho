@@ -4,7 +4,6 @@
 //! layer that matches [`PickerAction`] and calls owning features.
 
 use crate::tui::DefaultTerminal;
-use rho_providers::model::catalog;
 
 use super::{
     config_row::ConfigRow,
@@ -12,7 +11,7 @@ use super::{
     model_picker,
     model_switch::{SwitchOutcome, SwitchTrigger},
     picker::{ConfigParentRow, DuringTurnSelect, PickerAction, PickerTurn},
-    provider_picker, App, ComposerMode, Entry, UiPicker,
+    App, ComposerMode, Entry, UiPicker,
 };
 
 enum PickerCommit<'a> {

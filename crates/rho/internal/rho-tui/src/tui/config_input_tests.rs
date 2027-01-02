@@ -8,7 +8,7 @@ use crate::tui::{
     host_view::View,
     setup_screen::{SetupScreen, SetupStep},
     tests::test_app,
-    ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
+    ComposerMode, InlineChoicePending, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
 };
 
 fn pending() -> PendingLoginComposer {
@@ -58,6 +58,8 @@ enum CancelOccupant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CancelComposer {
     Input,
+    /// The provider list, while the daemon is asked for it.
+    Providers,
     Picker,
 }
 
@@ -82,6 +84,11 @@ fn cancel_composer(app: &crate::tui::App) -> CancelComposer {
     match app.input_ui.composer() {
         ComposerMode::Input => CancelComposer::Input,
         ComposerMode::Picker(_) => CancelComposer::Picker,
+        ComposerMode::InlineChoice(modal)
+            if matches!(modal.pending, InlineChoicePending::Providers) =>
+        {
+            CancelComposer::Providers
+        }
         other => panic!("unexpected composer after login cancel: {other:?}"),
     }
 }
@@ -118,12 +125,17 @@ fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
     // that have already refreshed models. An empty cache matches CI and the
     // no-models fallback. xAI still works: it is a static catalog.
     let cache = tempfile::tempdir().unwrap();
+    // Never driven, so no daemon is asked for the providers.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let _runtime = runtime.enter();
     with_provider_models_cache_dir_for_tests(cache.path().to_path_buf(), || {
         let occupants = [
             (
                 CancelOccupant::SignIn,
                 CancelOccupant::SignIn,
-                CancelComposer::Picker,
+                CancelComposer::Providers,
                 false,
             ),
             (
@@ -141,7 +153,7 @@ fn cancelling_login_overlay_restores_setup_picker_or_session_input() {
             (
                 CancelOccupant::ChooseModel,
                 CancelOccupant::SignIn,
-                CancelComposer::Picker,
+                CancelComposer::Providers,
                 false,
             ),
         ];

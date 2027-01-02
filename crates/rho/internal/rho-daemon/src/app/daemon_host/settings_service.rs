@@ -37,7 +37,8 @@ impl SettingsService for DaemonHost {
         &self,
         params: ProviderSetupParams,
     ) -> Result<(ProviderSetupResponse, Option<LoginStream>), RpcError> {
-        providers::setup(self, params).await
+        // Boxed: a debug build would keep two whole configs on the stack.
+        Box::pin(providers::setup(self, params)).await
     }
 
     async fn inherit_started_sessions(

@@ -137,20 +137,25 @@ impl SetupField {
 #[non_exhaustive]
 pub enum SetupInput {
     Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<String>,
     },
     Address {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<String>,
     },
     Region {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<String>,
     },
     Choice {
         options: Vec<SetupChoice>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<String>,
     },
     Key {
         obtain: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
     #[serde(other)]
@@ -219,6 +224,7 @@ pub enum ProviderSetupResponse {
         login: LoginId,
     },
     Invalid {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         field: Option<String>,
         message: String,
     },

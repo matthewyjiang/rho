@@ -128,7 +128,11 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     },
     Step::AssertText("Sign in to a provider"),
     Step::AssertText("Choose a model"),
-    Step::AssertText("Esc skip setup"),
+    // The daemon lists the providers once setup is on the screen.
+    Step::WaitText {
+        text: "Esc skip setup",
+        timeout: SETTLE,
+    },
     Step::Custom(assert_session_chrome_hidden),
     // The provider menu is the step's whole point, so it must list providers
     // to choose between rather than the one this scenario happens to filter to.
@@ -207,10 +211,22 @@ pub(super) const FIRST_RUN_SETUP_STEPS: &[Step] = &[
     },
     Step::Key(Key::Esc),
     Step::WaitText {
+        text: "Select OpenAI login method",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
         text: "Select provider to login",
         timeout: SETTLE,
     },
     Step::Custom(assert_session_chrome_hidden),
+    // Clear the search it was opened with.
+    Step::Key(Key::Backspace),
+    Step::Key(Key::Backspace),
+    Step::Key(Key::Backspace),
+    Step::Key(Key::Backspace),
+    Step::Key(Key::Backspace),
+    Step::Key(Key::Backspace),
     Step::TypeIntoField("xai"),
     Step::Key(Key::Enter),
     Step::WaitText {

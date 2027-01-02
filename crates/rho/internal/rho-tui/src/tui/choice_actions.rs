@@ -38,12 +38,17 @@ impl App {
                     InlineChoicePending::Providers | InlineChoicePending::RetryProviders { .. } => {
                         self.tasks
                             .abort(|id| *id == super::background_tasks::TaskId::Providers);
-                        self.dismiss_setup_screen();
+                        if let Some(parent) = modal.parent_picker {
+                            self.set_status_quiet(parent.title.clone());
+                            self.input_ui.set_composer(ComposerMode::Picker(*parent));
+                        } else {
+                            self.dismiss_setup_screen();
+                        }
                     }
                     InlineChoicePending::ConnectingProvider(_) => {
                         unreachable!("progress takes no actions")
                     }
-                    InlineChoicePending::ProviderForm(_) => self.restore_after_cancelled_login(),
+                    InlineChoicePending::ProviderForm(form) => self.leave_provider_form(form),
                     InlineChoicePending::CredentialStore {
                         next: super::login::StoreChoiceNext::Form(form),
                     } => self.open_provider_form(form),
@@ -171,6 +176,9 @@ impl App {
                 unreachable!("loading notice has no actions")
             }
             InlineChoicePending::RetryProviders { purpose, requested } => {
+                if let Some(parent) = modal.parent_picker {
+                    self.input_ui.set_composer(ComposerMode::Picker(*parent));
+                }
                 self.load_providers(purpose, requested)
             }
             InlineChoicePending::ProviderForm(form) => {
@@ -184,7 +192,7 @@ impl App {
                 if let Some(parent) = modal.parent_picker {
                     self.input_ui.set_composer(ComposerMode::Picker(*parent));
                 }
-                self.submit_credential_store_choice(modal.choice, next, terminal)
+                self.submit_credential_store_choice(modal.choice, next)
                     .await?;
                 self.close_ended_setup_choice();
             }
@@ -192,7 +200,7 @@ impl App {
                 if let Some(parent) = modal.parent_picker {
                     self.input_ui.set_composer(ComposerMode::Picker(*parent));
                 }
-                self.continue_provider_login(next, terminal).await?;
+                self.continue_provider_login(next).await?;
                 self.close_ended_setup_choice();
             }
             InlineChoicePending::ClaudeCodeLogin => {

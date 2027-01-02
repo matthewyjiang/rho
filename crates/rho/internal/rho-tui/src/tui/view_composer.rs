@@ -134,6 +134,11 @@ impl App {
         match self.input_ui.composer_mut() {
             ComposerMode::SecretAsk(ask) => ask.editor.retain_window(window),
             ComposerMode::TextInput(input) => input.editor.retain_window(window),
+            ComposerMode::InlineChoice(super::InlineChoiceModal {
+                pending: super::InlineChoicePending::ProviderForm(form),
+                choice,
+                ..
+            }) => form.retain_window(choice.selected_value(), window),
             ComposerMode::Input
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::Picker(_)

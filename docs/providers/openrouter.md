@@ -19,7 +19,7 @@ Both methods use:
 
 ## Login and model selection
 
-Run `/login` and select **OpenRouter**, then choose **API Key** or **OAuth**. `/login openrouter` opens the same method picker. You can also target either method at once:
+Run `/login` and select **OpenRouter**, then choose **API key** or **Account**. `/login openrouter` opens the same method picker. You can also target either method at once:
 
 ```text
 /login openrouter-api-key

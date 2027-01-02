@@ -87,6 +87,7 @@ impl App {
     pub(super) fn load_providers(&mut self, purpose: LoginPurpose, requested: Option<String>) {
         self.tasks.abort(|id| *id == TaskId::Providers);
         self.provider_offers.clear();
+        self.set_status("select provider to login");
         self.show_login_choice(
             InlineChoice::notice("Connecting…", ""),
             InlineChoicePending::Providers,
@@ -107,10 +108,18 @@ impl App {
         loaded: Loaded,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if !matches!(self.input_ui.composer(), ComposerMode::InlineChoice(modal) if matches!(modal.pending, InlineChoicePending::Providers))
-        {
-            return Ok(());
-        }
+        let parent = match self.input_ui.composer_mut() {
+            ComposerMode::InlineChoice(modal)
+                if matches!(modal.pending, InlineChoicePending::Providers) =>
+            {
+                modal.parent_picker.take()
+            }
+            _ => return Ok(()),
+        };
+        // What opens next keeps the way back to the picker this began in.
+        self.input_ui.set_composer(
+            parent.map_or(ComposerMode::Input, |picker| ComposerMode::Picker(*picker)),
+        );
         let entries = match loaded.result {
             Ok(entries) => entries,
             Err(failure) => {
@@ -132,7 +141,6 @@ impl App {
                 return Ok(());
             }
         };
-        self.input_ui.set_composer(ComposerMode::Input);
         self.provider_offers = entries;
         if let Some(value) = loaded.requested {
             if let Some(method) = self.setup_method(&value) {
@@ -150,7 +158,6 @@ impl App {
                 "Select provider to login",
                 items,
             )));
-        self.set_status("select provider to login");
         Ok(())
     }
 

@@ -1,5 +1,6 @@
 use crate::tui::{
-    line_editor::LineEditor, masked_input::apply_masked_key, InlineChoice, InlineChoiceOption,
+    line_editor::LineEditor, line_editor_view::EditorWindow, masked_input::apply_masked_key,
+    InlineChoice, InlineChoiceOption, UiPicker,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use rho_protocol::{
@@ -19,6 +20,8 @@ pub(in crate::tui) struct Form {
     pub(super) clear: bool,
     pub(super) error: Option<(Option<String>, String)>,
     pub(super) manual: Option<LineEditor>,
+    /// The picker it was opened from, where Esc goes back to.
+    pub(in crate::tui) parent: Option<Box<UiPicker>>,
 }
 
 impl fmt::Debug for Form {
@@ -69,6 +72,7 @@ impl Form {
             clear: false,
             error: None,
             manual: None,
+            parent: None,
         }
     }
 
@@ -79,6 +83,26 @@ impl Form {
     pub(super) fn secret_field(&self, id: &str) -> bool {
         self.field(id)
             .is_some_and(|field| matches!(field.input, SetupInput::Key { .. }))
+    }
+
+    /// Whether typing edits row `id`, rather than picks or presses it.
+    pub(in crate::tui) fn edits_text(&self, id: &str) -> bool {
+        match self.field(id).map(|field| &field.input) {
+            Some(SetupInput::Key { .. }) => self.method.target.key != SetupKey::Environment,
+            Some(SetupInput::Choice { .. }) => false,
+            Some(_) => true,
+            None => id == "model",
+        }
+    }
+
+    /// Keeps what part of field `id` was painted, so moving the caret inside
+    /// it does not shift the text.
+    pub(in crate::tui) fn retain_window(&mut self, id: &str, window: EditorWindow) {
+        if self.secret_field(id) {
+            self.secret.retain_window(window);
+        } else if let Some(editor) = self.editors.get_mut(id).or(self.manual.as_mut()) {
+            editor.retain_window(window);
+        }
     }
 
     pub(super) fn endpoint_bound(&self) -> bool {

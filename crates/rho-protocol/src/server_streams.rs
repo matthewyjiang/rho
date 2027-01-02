@@ -74,23 +74,9 @@ pub(crate) async fn serve<Svc: Service + 'static>(
             attach(service, request, responder, forwarders).await;
         }
         StreamRequest::Login(params) => login(service, params, responder, forwarders).await,
-        StreamRequest::ProviderSetup(params) => match service.setup_provider(*params).await {
-            Ok((response, stream)) => {
-                let result = encode_result::<ProviderSetup>(&response);
-                if let (ProviderSetupResponse::LoginStarted { login }, Some(stream)) =
-                    (response, stream)
-                {
-                    relay_started_login(
-                        result.map(|value| (login, value, stream)),
-                        responder,
-                        forwarders,
-                    );
-                } else {
-                    responder.send(result);
-                }
-            }
-            Err(error) => responder.send(Err(error)),
-        },
+        StreamRequest::ProviderSetup(params) => {
+            provider_setup(service, *params, responder, forwarders).await;
+        }
         StreamRequest::McpLogin(params) => {
             mcp_login(service, params, responder, forwarders).await;
         }
@@ -246,6 +232,32 @@ async fn login<Svc: Service>(
         Ok((response.login, result, stream))
     });
     relay_started_login(started, responder, forwarders);
+}
+
+/// Answers a provider setup through `responder`, then forwards the prompt and
+/// end of a login it started through `forwarders`.
+async fn provider_setup<Svc: Service>(
+    service: &Svc,
+    params: ProviderSetupParams,
+    responder: Responder,
+    forwarders: &Arc<Forwarders>,
+) {
+    // Boxed, so that every other stream request, such as an attach, keeps no
+    // room for a whole setup on the stack.
+    match Box::pin(service.setup_provider(params)).await {
+        Ok((response, stream)) => {
+            let result = encode_result::<ProviderSetup>(&response);
+            if let (ProviderSetupResponse::LoginStarted { login }, Some(stream)) =
+                (response, stream)
+            {
+                let started = result.map(|value| (login, value, stream));
+                relay_started_login(started, responder, forwarders);
+            } else {
+                responder.send(result);
+            }
+        }
+        Err(error) => responder.send(Err(error)),
+    }
 }
 
 /// Answers an MCP server's login through `responder`, then forwards the
