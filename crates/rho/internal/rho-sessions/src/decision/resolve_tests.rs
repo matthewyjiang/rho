@@ -9,7 +9,7 @@ use rho_providers::{
         },
         ReasoningCapabilities,
     },
-    provider::{provider_descriptor, ANTHROPIC_API_KEY_ACCOUNT, OLLAMA_API_KEY_ACCOUNT},
+    provider::provider_descriptor,
     CredentialStore,
 };
 
@@ -53,7 +53,7 @@ impl CredentialStore for UnreadableStore {
 fn api_key_prefers_a_nonblank_env_var_then_the_store() {
     let stored = MemoryCredentialStore::default();
     stored
-        .set_secret(OLLAMA_API_KEY_ACCOUNT, "from-store")
+        .set_secret("provider:ollama:api-key", "from-store")
         .unwrap();
     let empty = MemoryCredentialStore::default();
     // `None` expects the missing-key error.
@@ -224,7 +224,7 @@ type CredentialCase<'a> = (
 fn text_screen_credentials_come_from_env_or_store() {
     let stored = MemoryCredentialStore::default();
     stored
-        .set_secret(ANTHROPIC_API_KEY_ACCOUNT, "from-store")
+        .set_secret("provider:anthropic:api-key", "from-store")
         .unwrap();
     let empty = MemoryCredentialStore::default();
     let cases: [CredentialCase; 7] = [

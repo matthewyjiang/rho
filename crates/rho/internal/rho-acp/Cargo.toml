@@ -12,7 +12,7 @@ rho-herdr = { path = "../rho-herdr" }
 rho-other-agents = { path = "../rho-other-agents" }
 rho-sessions = { path = "../rho-sessions", default-features = false }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
-rho-providers = { version = "3.23.2", path = "../../../rho-providers", default-features = false }
+rho-providers = { path = "../../../rho-providers", default-features = false }
 rho-protocol = { version = "1.40.0", path = "../../../rho-protocol" }
 agent-client-protocol = { version = "=5.9.0", features = ["unstable_protocol_v2"] }
 anyhow = "1"

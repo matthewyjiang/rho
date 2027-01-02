@@ -849,7 +849,7 @@ fn cli_selection_prefers_stored_key_over_configured_auth_without_credentials() {
 
     let store = MemoryCredentialStore::default();
     store
-        .set_secret(rho_providers::provider::XAI_API_KEY_ACCOUNT, "xai-test")
+        .set_secret("provider:xai:api-key", "xai-test")
         .unwrap();
     for args in [&["--model", "xai/grok-4.7"][..], &["--provider", "xai"]] {
         let mut cfg = Config::with_model("xai", "grok-4.7", "xai-oauth");

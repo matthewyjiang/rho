@@ -106,12 +106,9 @@ pub enum RoutePricing {
 /// cached models.dev row the statusline uses, including a custom host's
 /// configured catalog lookup. Stale rows are fine for an estimate.
 pub fn catalog_route_pricing(provider: &str, model: &str) -> RoutePricing {
-    use rho_providers::{
-        model::models_dev::cached_model_metadata,
-        provider::{provider_descriptor, ProviderId},
-    };
+    use rho_providers::{model::models_dev::cached_model_metadata, provider::provider_descriptor};
 
-    if provider_descriptor(provider).is_some_and(|descriptor| descriptor.id == ProviderId::Ollama) {
+    if provider_descriptor(provider).is_some_and(|descriptor| descriptor.is_local()) {
         return RoutePricing::Local;
     }
     match cached_model_metadata(provider, model) {

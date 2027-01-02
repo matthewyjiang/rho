@@ -20,7 +20,7 @@ rho-pull-requests = { path = "../rho-pull-requests" }
 rho-sessions = { path = "../rho-sessions", default-features = false }
 rho-workflow = { path = "../rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
-rho-providers = { version = "3.23.2", path = "../../../rho-providers", default-features = false }
+rho-providers = { path = "../../../rho-providers", default-features = false }
 rho-tools = { version = "2.39.0", path = "../../../rho-tools", package = "rho-agent-tools" }
 rho-protocol = { version = "1.40.0", path = "../../../rho-protocol" }
 rho-a2ui = { version = "0.3.0", path = "../../../rho-a2ui" }

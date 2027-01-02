@@ -339,7 +339,6 @@ impl ApiKeyAuth {
             | ModelError::SignIn(_)
             | ModelError::CredentialCommand(_)
             | ModelError::Io(_)
-            | ModelError::Interrupted
             | ModelError::StreamIdleTimeout { .. }
             | ModelError::StreamFailedAfterOutput { .. }
             | ModelError::InvalidResponse(_)
@@ -348,6 +347,12 @@ impl ApiKeyAuth {
             | ModelError::UnsupportedReasoning { .. }
             | ModelError::UnsupportedProvider(_) => {
                 return Ok(KeyCheck::Unreachable(redacted(error.to_string(), key)));
+            }
+            // An error this does not know may quote the request or the answer.
+            _ => {
+                return Ok(KeyCheck::Unreachable(
+                    "the request to the provider failed".into(),
+                ));
             }
         };
         status_check(status, provider)

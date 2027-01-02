@@ -604,13 +604,24 @@ impl ProviderDescriptor {
         self.model_refresh.is_some()
     }
 
+    /// API base used when config sets no endpoint, for hosts that have one.
+    pub fn default_api_base(self) -> Option<&'static str> {
+        self.runtime.default_api_base()
+    }
+
+    /// A server the user runs: nothing bills its requests, and it may serve a
+    /// model with less context than the model advertises.
+    pub fn is_local(self) -> bool {
+        matches!(self.model_refresh, Some(ProviderModelRefreshKind::Ollama))
+    }
+
     /// `/login` collects and persists this host's API base before the optional key.
     ///
     /// Built-in Ollama stores `[providers.ollama]`. Named custom hosts already
     /// collected a URL when they were created. Rho neither refreshes nor lists
     /// such a built-in host until that login has run.
     pub fn collects_login_endpoint(self) -> bool {
-        self.name == "ollama"
+        self.is_local()
     }
 
     /// Off until its `[providers.<name>]` table is configured.

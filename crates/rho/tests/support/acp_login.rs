@@ -2,7 +2,6 @@
 
 use pretty_assertions::assert_eq;
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
-use rho_providers::provider::OPENAI_API_KEY_ACCOUNT;
 use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 use serde_json::json;
 
@@ -107,7 +106,7 @@ fn advertised_terminal_login_saves_or_cancels_without_echoing_keys() {
         let home = IsolatedHome::new().unwrap();
         let store = FileCredentialStore::with_rho_home(home.rho_home()).unwrap();
         store
-            .set_secret(OPENAI_API_KEY_ACCOUNT, "original-key")
+            .set_secret("provider:openai:api-key", "original-key")
             .unwrap();
         let config_before = std::fs::read(&home.config_path).unwrap();
         let mut plan = RhoLaunchPlan::matrix(
@@ -139,7 +138,10 @@ fn advertised_terminal_login_saves_or_cancels_without_echoing_keys() {
             "{name}"
         );
         assert_eq!(
-            store.get_secret(OPENAI_API_KEY_ACCOUNT).unwrap().as_deref(),
+            store
+                .get_secret("provider:openai:api-key")
+                .unwrap()
+                .as_deref(),
             Some(expected_secret),
             "{name}"
         );

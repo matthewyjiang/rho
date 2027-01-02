@@ -167,12 +167,6 @@ pub fn failure(error: &ModelError) -> String {
             }
             None => "the request to the provider failed".into(),
         },
-        ModelError::InvalidResponse(_)
-        | ModelError::RetryableInvalidResponse { .. }
-        | ModelError::ProviderReported { .. }
-        | ModelError::StreamFailedAfterOutput { .. }
-        | ModelError::Interrupted
-        | ModelError::StreamIdleTimeout { .. } => "could not read the provider's answer".into(),
         ModelError::Credentials(_) => "could not read the credential store".into(),
         // rho's own words, naming at most the provider, auth mode or model.
         ModelError::MissingCredentials(_)
@@ -181,6 +175,8 @@ pub fn failure(error: &ModelError) -> String {
         | ModelError::Io(_)
         | ModelError::UnsupportedReasoning { .. }
         | ModelError::UnsupportedProvider(_) => error.to_string(),
+        // May quote the answer, as may an error this does not know.
+        _ => "could not read the provider's answer".into(),
     }
 }
 
