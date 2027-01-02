@@ -5,7 +5,7 @@
 //! A value of an enum is written as its serde name, `Format.ANTHROPIC`. A
 //! struct is a call by its serde name, `api_key(env = "...")`.
 #![deny(missing_docs)]
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ pub(crate) static THINGS: LazyLock<Vec<Thing>> = LazyLock::new(|| {
         Thing::of::<ApiKey>(),
         Thing::of::<BrowserKey>(),
         Thing::of::<Account>(),
+        Thing::of::<AccountKey>(),
         Thing::of::<Level>().first("level"),
         Thing::of::<Effort>(),
         Thing::of::<ListedThinking>(),
@@ -295,14 +296,33 @@ pub struct BrowserKey {
 pub struct Account {
     /// Identifier used by `/login` and saved credentials; don't change it later.
     pub id: String,
-    /// Environment variable Rho can read an access token from instead.
+    /// Environment variable Rho can read an access token from instead (or an API key when `key` is set).
     pub env: String,
+    /// Label shown for the account; defaults to the provider's name plus "OAuth".
+    pub label: Option<String>,
+    /// Name of this sign-in method when a `/login` entry offers more than one; defaults to "OAuth".
+    pub method: Option<String>,
     /// OAuth client ID issued by the provider.
     pub client_id: String,
     /// URL that starts sign-in and issues the short code.
     pub device: String,
     /// URL that issues and refreshes access tokens.
     pub token: String,
+    /// Exchanges the account's token for a temporary API key when the provider's models require one.
+    pub key: Option<Call<AccountKey>>,
+}
+
+/// Exchanges an account token for a temporary API key and renews it when it expires.
+#[derive(Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename = "account_key", deny_unknown_fields)]
+pub struct AccountKey {
+    /// URL that accepts a `POST` with the account token and returns `{"api_key": "..."}`.
+    pub url: String,
+    /// Extra request headers for `url`.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Lifetime of each exchanged API key, in seconds.
+    pub lasts: u32,
 }
 
 /// Reads reasoning capabilities from the provider's model list and fills in whether reasoning can be turned off when the list omits it.

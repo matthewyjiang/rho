@@ -90,6 +90,10 @@ fn malformed_oauth_tokens_are_not_available_auth() {
     assert!(provider_has_credentials(&store, "xai-oauth").is_err());
 }
 
+fn meta_muse() -> &'static AccountSignIn {
+    AccountSignIn::find("meta-muse").unwrap()
+}
+
 fn kimi_code() -> &'static AccountSignIn {
     AccountSignIn::find("kimi-oauth").unwrap()
 }
@@ -119,8 +123,8 @@ fn a_damaged_sign_in_is_said_without_quoting_it() {
         ),
         (
             "meta-muse",
-            provider::META_MUSE_TOKENS_ACCOUNT,
-            |store| load_meta_tokens(store).err(),
+            "provider:meta:muse",
+            |store| meta_muse().saved_tokens(store).err(),
             "identity_token",
             "{\n\"api_key_expires_at_unix\": \"sEcret\"}",
         ),

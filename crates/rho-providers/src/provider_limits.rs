@@ -97,10 +97,7 @@ impl ProviderLimits {
                     None => Ok(response),
                 }
             }
-            CompatibleAuth::None
-            | CompatibleAuth::MetaOAuth(_)
-            | CompatibleAuth::OllamaDevice(_)
-            | CompatibleAuth::Command(_) => {
+            CompatibleAuth::None | CompatibleAuth::OllamaDevice(_) | CompatibleAuth::Command(_) => {
                 Err(ModelError::UnsupportedProvider(self.provider.name.into()))
             }
         }
@@ -134,10 +131,9 @@ impl LimitsLogin {
         match &self.0 {
             CompatibleAuth::ApiKey(key) => key.as_str().into(),
             CompatibleAuth::Account(auth) => auth.identity().await,
-            CompatibleAuth::None
-            | CompatibleAuth::MetaOAuth(_)
-            | CompatibleAuth::OllamaDevice(_)
-            | CompatibleAuth::Command(_) => Json::Null,
+            CompatibleAuth::None | CompatibleAuth::OllamaDevice(_) | CompatibleAuth::Command(_) => {
+                Json::Null
+            }
         }
     }
 }

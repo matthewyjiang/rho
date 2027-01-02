@@ -97,8 +97,13 @@ pub struct GitHubCopilotTokens {
 /// The tokens of a [`ProviderAuthKind::Account`].
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AccountTokens {
+    /// Goes with requests. The other names are those of an account whose token
+    /// is exchanged for an API key.
+    #[serde(alias = "api_key")]
     pub access_token: String,
+    #[serde(alias = "identity_token")]
     pub refresh_token: Option<String>,
+    #[serde(alias = "api_key_expires_at_unix")]
     pub expires_at_unix: Option<i64>,
     #[serde(default)]
     pub scope: String,
@@ -110,15 +115,6 @@ pub struct AccountTokens {
 
 fn default_bearer_token_type() -> String {
     "Bearer".into()
-}
-
-/// Muse subscription session. The identity token mints Model API keys; it is
-/// not sent on inference requests.
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct MetaTokens {
-    pub identity_token: String,
-    pub api_key: String,
-    pub api_key_expires_at_unix: i64,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -153,7 +149,6 @@ redacted_token_debug!(
     copilot_models_endpoint,
 );
 redacted_token_debug!(AccountTokens, expires_at_unix);
-redacted_token_debug!(MetaTokens, api_key_expires_at_unix);
 redacted_token_debug!(XaiTokens, expires_at_unix);
 
 #[derive(Clone, Debug, Error)]
@@ -431,12 +426,6 @@ impl RefreshableTokens for AccountTokens {
     }
 }
 
-impl RefreshableTokens for MetaTokens {
-    fn sign_in(&self) -> &str {
-        &self.identity_token
-    }
-}
-
 impl RefreshableTokens for XaiTokens {
     fn sign_in(&self) -> &str {
         self.refresh_token.as_deref().unwrap_or(&self.access_token)
@@ -455,7 +444,7 @@ pub(crate) fn save_refreshed_tokens<T: RefreshableTokens>(
     store: &dyn CredentialStore,
     account: &str,
     replacing: &T,
-    refreshed: &T,
+    refreshed: &impl Serialize,
 ) -> CredentialResult<()> {
     let secret = serde_json::to_string(refreshed)
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
@@ -517,22 +506,6 @@ pub(crate) fn save_sign_in<T: Serialize>(
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
     let _fence = refresh_fence();
     store.set_secret(account, &secret)
-}
-
-pub fn load_meta_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<MetaTokens>> {
-    load_sign_in(
-        store,
-        crate::provider::META_MUSE_TOKENS_ACCOUNT,
-        "Muse subscription",
-        "meta-muse",
-    )
-}
-
-pub fn save_meta_tokens(store: &dyn CredentialStore, tokens: &MetaTokens) -> CredentialResult<()> {
-    let secret = serde_json::to_string(tokens)
-        .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
-    let _fence = refresh_fence();
-    store.set_secret(crate::provider::META_MUSE_TOKENS_ACCOUNT, &secret)
 }
 
 pub fn load_xai_tokens(store: &dyn CredentialStore) -> CredentialResult<Option<XaiTokens>> {
@@ -734,10 +707,6 @@ fn auth_mode_has_credentials(
                         .is_some_and(credential_value_is_usable)
             }))
         }
-        ProviderAuthKind::MetaOAuth { .. } => Ok(load_meta_tokens(store)?.is_some_and(|tokens| {
-            credential_value_is_usable(&tokens.api_key)
-                || credential_value_is_usable(&tokens.identity_token)
-        })),
         ProviderAuthKind::OllamaDeviceKey { .. } => ollama_device_signed_in(store),
         // Nothing is stored: the AWS CLI holds the login, and whether
         // Bedrock is set up is its config table's to say, as an Ollama
