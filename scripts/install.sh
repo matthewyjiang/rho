@@ -268,7 +268,7 @@ put_in_place() {
   staged="$(mktemp "$2.new.XXXXXX")" || return 1
   cp "$1" "$staged" && chmod 0755 "$staged" || return 1
   if ! "$staged" --version >/dev/null; then
-    echo "error: the downloaded rho could not run on this machine; nothing was changed" >&2
+    echo "error: the downloaded rho could not run on this machine; nothing was changed. For other ways to install Rho, see https://matthewyjiang.github.io/rho/installation" >&2
     return 1
   fi
   mv -f "$staged" "$2" && staged=""

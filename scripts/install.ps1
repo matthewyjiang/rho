@@ -164,21 +164,18 @@ function Move-IntoPlace($Source, $Destination) {
     $Staged = "$Stem.new-$PID.exe"
     $Aside = "$Stem.old-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())000000-$PID.exe"
     try {
-        Copy-Item -Path $Source -Destination $Staged -Force
+        [System.IO.File]::Copy($Source, $Staged, $true)
         $Runs = try { & $Staged --version | Out-Null; $LASTEXITCODE -eq 0 } catch { $false }
-        if (-not $Runs) { throw "the downloaded rho could not run on this machine; nothing was changed" }
-        $Replaces = Test-Path $Destination
-        if ($Replaces) { [System.IO.File]::Move($Destination, $Aside) }
-        try {
-            [System.IO.File]::Move($Staged, $Destination)
-        } catch {
-            if ($Replaces) { [System.IO.File]::Move($Aside, $Destination) }
-            throw
-        }
+        if (-not $Runs) { throw "the downloaded rho could not run on this machine; nothing was changed. For other ways to install Rho, see https://matthewyjiang.github.io/rho/installation" }
+        if ([System.IO.File]::Exists($Destination)) { [System.IO.File]::Move($Destination, $Aside) }
+        [System.IO.File]::Move($Staged, $Destination)
     } finally {
-        Remove-Item -Force $Staged -ErrorAction SilentlyContinue
+        # Also when Ctrl+C ends this between the two moves.
+        if ([System.IO.File]::Exists($Aside) -and -not [System.IO.File]::Exists($Destination)) {
+            [System.IO.File]::Move($Aside, $Destination)
+        }
+        Remove-Item -Force -LiteralPath $Staged, $Aside -ErrorAction SilentlyContinue
     }
-    Remove-Item -Force $Aside -ErrorAction SilentlyContinue
 }
 
 # Applies RHO_CREDENTIAL_STORE when set. Otherwise prints the "unset" note only
@@ -234,8 +231,8 @@ try {
     Expand-Archive -Path $Archive -DestinationPath $TempDir -Force
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $Source = Join-Path $TempDir $BinName
-    $Destination = Join-Path $InstallDir $BinName
-    $FreshInstall = -not (Test-Path $Destination)
+    $Destination = Join-Path (Convert-Path -LiteralPath $InstallDir) $BinName
+    $FreshInstall = -not (Test-Path -LiteralPath $Destination)
 
     Move-IntoPlace $Source $Destination
 
