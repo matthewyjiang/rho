@@ -24,6 +24,28 @@ fn persists_enablement_outside_package_tree() {
     assert!(!project.path().join(".rho/plugins.toml").exists());
 }
 
+// Covers: in a repository at $HOME, a project plugin turned off is on again once
+// the daemon moved the file, which the project shares with the user.
+// Owner: plugin state store.
+#[test]
+fn a_project_around_the_rho_home_shares_its_file() {
+    let project = TempDir::new().unwrap();
+    std::fs::create_dir(project.path().join(".git")).unwrap();
+    let rho_home = project.path().join(".rho");
+    std::fs::create_dir(&rho_home).unwrap();
+    std::fs::write(
+        rho_home.join("plugins.toml"),
+        "version = 1\n[plugins.demo]\nenabled = false\n",
+    )
+    .unwrap();
+
+    crate::home_lock::move_into_state(&rho_home);
+
+    let store = PluginStateStore::load(project.path(), None, Some(&rho_home)).unwrap();
+    assert!(!store.is_enabled(PluginScope::Project, "demo"));
+    assert!(!rho_home.join("plugins.toml").exists());
+}
+
 // Covers: link targets and git sources round-trip through plugins.toml.
 // Owner: plugin state store.
 #[test]
