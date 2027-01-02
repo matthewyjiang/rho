@@ -1,2 +1,14 @@
 [models."openai-codex/gpt-5.5"]
 effective_context_window = 400000
+
+# Only on a models.dev miss. https://docs.grok.com/developers/grok-5-beta
+[fallbacks."xai/grok-5-beta"]
+display_name = "Grok 5 Beta"
+advertised_context_window = 576000
+max_output_tokens = 128000
+image_input = true
+supported_reasoning_levels = ["low", "medium", "high", "max"]
+# The API doubles the entire request at >= 256k; Rho switches above this value.
+long_context_threshold = 255999
+cost_default = { input = 1, cache_read = 0.10, output = 3 }
+cost_long_context = { input = 2, cache_read = 0.20, output = 6 }

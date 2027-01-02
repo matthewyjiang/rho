@@ -555,7 +555,8 @@ fn apply_provider_capabilities(
 }
 
 fn override_metadata(provider: &str, model: &str) -> Option<ModelMetadata> {
-    let metadata = apply_overrides(provider, model, ModelMetadata::default());
+    let fallback = overrides::fallback_metadata(provider, model).unwrap_or_default();
+    let metadata = apply_overrides(provider, model, fallback);
     metadata_has_values(&metadata).then_some(metadata)
 }
 

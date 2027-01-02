@@ -452,7 +452,7 @@ fn maps_model_errors_to_sanitized_provider_errors() {
         (
             ModelError::UnsupportedReasoning {
                 provider: "xai",
-                model: "grok-build-0.1".into(),
+                model: "grok-composer-2.5-fast".into(),
                 requested: ReasoningLevel::High,
             },
             ProviderErrorKind::Other,

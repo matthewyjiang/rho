@@ -47,10 +47,17 @@ impl CachedPrices {
                 .or_else(|_| cached_entry(&self.0, PARTIAL_ROWS, source));
             (tree, entry)
         };
-        let (contents, version) = entry.ok()?;
-        let metadata = decode_cached_row(&contents, version, CacheFreshness::AllowStale)?;
         let (provider, source) = builtin_override_identity(provider, source);
-        let metadata = overrides::apply_builtin_overrides(&provider, &source, metadata);
+        let metadata = match entry {
+            Ok((contents, version)) => {
+                let row = decode_cached_row(&contents, version, CacheFreshness::AllowStale)?;
+                overrides::apply_builtin_overrides(&provider, &source, row)
+            }
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                overrides::fallback_metadata(&provider, &source)?
+            }
+            Err(_) => return None,
+        };
         metadata.cost_default?;
         Some(scale_model_cost(metadata, scale))
     }

@@ -414,6 +414,12 @@ impl ProviderBuilder {
                 )
             }
             (ProviderRuntime::Xai, ProviderCredential::Xai(auth)) => {
+                // A saved session can still name an off-catalog model.
+                if self.options.model == "grok-build-0.1" {
+                    return Err(ModelError::InvalidResponse(
+                        "xAI retired grok-build-0.1; select /model xai/grok-4.7".into(),
+                    ));
+                }
                 Ok(Arc::new(XaiProvider::new_with_transport(
                     "xai",
                     self.options.model,

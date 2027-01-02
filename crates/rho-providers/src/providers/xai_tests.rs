@@ -231,8 +231,16 @@ fn compact_body_is_model_and_full_input_only() {
     );
 }
 
+// Covers: a missing catalog row must not drop max effort on the wire.
+// Owner: xAI Responses transport.
 #[tokio::test]
-async fn provider_posts_to_responses_and_collects_stream() {
+async fn grok_5_beta_posts_max_effort_to_responses_and_collects_stream() {
+    for source in [XaiAuthSource::ApiKey, XaiAuthSource::Store] {
+        check_beta_stream(source).await;
+    }
+}
+
+async fn check_beta_stream(source: XaiAuthSource) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -262,7 +270,8 @@ async fn provider_posts_to_responses_and_collects_stream() {
         assert!(request.starts_with("POST /responses HTTP/1.1\r\n"));
         assert!(request.contains("authorization: Bearer access-token\r\n"));
         let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert_eq!(body["reasoning"], json!({"effort": "medium"}));
+        assert_eq!(body["model"], "grok-5-beta");
+        assert_eq!(body["reasoning"], json!({"effort": "max"}));
 
         let event = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"response-1\"}}\n\ndata: [DONE]\n\n";
         let response = format!(
@@ -272,25 +281,17 @@ async fn provider_posts_to_responses_and_collects_stream() {
         stream.write_all(response.as_bytes()).await.unwrap();
     });
 
-    let store = Arc::new(MemoryCredentialStore::default());
-    save_xai_tokens(
-        store.as_ref(),
-        &XaiTokens {
-            access_token: "access-token".into(),
-            refresh_token: None,
-            expires_at_unix: None,
-            id_token: None,
-        },
-    )
-    .unwrap();
-    let provider = XaiProvider::new_with_api_base("grok-4.5".into(), store, api_base).unwrap();
-
+    let cache = tempfile::tempdir().unwrap();
+    let provider = crate::model::models_dev::with_models_dev_cache_dir_for_tests(
+        cache.path().to_path_buf(),
+        || test_provider("grok-5-beta", source, api_base),
+    );
     let response = provider
         .complete_turn(ModelRequest {
             messages: &[Message::user_text("hello")],
             tools: &[],
             cancellation: Default::default(),
-            reasoning_level: ReasoningLevel::Medium,
+            reasoning_level: ReasoningLevel::Max,
             prompt_cache_key: None,
         })
         .await
@@ -381,10 +382,10 @@ fn empty_request() -> ModelRequest<'static> {
     }
 }
 
-fn fast_provider(source: XaiAuthSource) -> XaiProvider {
+fn test_provider(model: &str, source: XaiAuthSource, api_base: String) -> XaiProvider {
     XaiProvider::new_with_transport(
         "xai",
-        "grok-4.7".into(),
+        model.into(),
         crate::auth::xai_token::XaiAuthManager::from_tokens(
             Arc::new(MemoryCredentialStore::default()),
             source,
@@ -396,7 +397,7 @@ fn fast_provider(source: XaiAuthSource) -> XaiProvider {
             },
         ),
         crate::provider_backend::stream_timeout::provider_client(),
-        "https://api.x.ai/v1".into(),
+        api_base,
         XaiHostedTools::ALL,
     )
 }
@@ -422,7 +423,7 @@ fn oauth_fast_serving_rewrites_only_the_request_model_id() {
         (XaiAuthSource::Store, false, "grok-4.7"),
     ];
     for (source, fast, wire) in cases {
-        let provider = fast_provider(source);
+        let provider = test_provider("grok-4.7", source, "https://api.x.ai/v1".into());
         let options = fast_options(fast);
         let create = provider
             .stamped_create_body(empty_request(), options)
