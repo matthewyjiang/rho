@@ -492,6 +492,8 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
             ));
         };
         let name = &machine.name;
+        // By name: a person on another machine reads this when it links over ssh.
+        let this = &listed.this_machine.name;
         let state = || link_state(&machine.state, name, &Clock::local());
         let again = format!("run `rho machines link {name} --all`");
         let waited = started.elapsed() >= JOIN_WAIT;
@@ -512,7 +514,7 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
                 state()
             )),
             LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => Some(format!(
-                "this machine's rho can't link with {name} (rho {version}); update Rho on this machine, then {again}"
+                "{this}'s rho can't link with {name} (rho {version}); update Rho on {this}, then {again}"
             )),
             LinkState::NeedsUpdate { version } => Some(format!(
                 "{name} runs rho {version}, which can't link with every machine; update Rho on {name}, then {again}"
