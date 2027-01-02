@@ -12,7 +12,7 @@ use rho_protocol::ClientEnvironment;
 use tokio::sync::Mutex;
 
 #[cfg(unix)]
-use crate::supervised_command::{ProcessTree, SupervisedTree};
+use crate::supervised_command::supervised_output;
 
 /// How long the login shell may take to print its environment.
 //
@@ -312,20 +312,11 @@ async fn login_shell_environment(login: &Login) -> Result<ClientEnvironment, She
         .envs(starting_variables(login))
         .current_dir(&login.home)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .kill_on_drop(true);
-    SupervisedTree::prepare(&mut command);
-    let child = command
-        .spawn()
-        .map_err(|error| ShellFailed::Failed(format!("it did not start: {error}")))?;
-    // An outer deadline or a dismissed picker can drop this future first.
-    let _tree =
-        SupervisedTree::attach(&child).map_err(|error| ShellFailed::Failed(error.to_string()))?;
-    let output = tokio::time::timeout(LOGIN_SHELL_DEADLINE, child.wait_with_output())
+    let output = tokio::time::timeout(LOGIN_SHELL_DEADLINE, supervised_output(&mut command))
         .await
         .map_err(|_| ShellFailed::Hung)?
-        .map_err(|error| ShellFailed::Failed(error.to_string()))?;
+        .map_err(|error| ShellFailed::Failed(format!("it did not start: {error}")))?;
     if !output.status.success() {
         return Err(ShellFailed::Failed(format!(
             "it exited with {}",

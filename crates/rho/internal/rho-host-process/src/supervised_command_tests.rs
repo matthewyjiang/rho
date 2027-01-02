@@ -38,21 +38,43 @@ async fn capped_output_never_grows_past_its_caps() {
 }
 
 // Covers: what a program printed is kept when a process that left its group,
-// as a daemon does, holds its output open.
+// as a daemon does, holds its output open, however it is read.
 // Owner: process tree
 #[tokio::test]
 async fn a_process_that_left_the_tree_does_not_cost_the_output() {
-    let caps = OutputCaps {
-        stdout: 100,
-        stderr_tail: 0,
-    };
-    // Job control gives the background job a group of its own.
-    let mut command = Command::new("bash");
-    command.args(["-c", "set -m; sleep 1000 & echo $!"]);
-    let output = supervised_output_capped(&mut command, Vec::new(), caps);
-    let output = tokio::time::timeout(Duration::from_secs(60), output).await;
-    let output = output.expect("it waited for the process that left");
-    let pid = String::from_utf8(output.unwrap().stdout).unwrap();
-    let killed = Command::new("kill").arg(pid.trim()).status().await.unwrap();
-    assert!(killed.success(), "{pid}");
+    enum Read {
+        Whole,
+        Capped,
+        Fed,
+    }
+    for read in [Read::Whole, Read::Capped, Read::Fed] {
+        // Job control gives the background job a group of its own.
+        let mut command = Command::new("bash");
+        command.args(["-c", "set -m; sleep 1000 & echo $!"]);
+        command.stdin(Stdio::null());
+        let printed = async {
+            match read {
+                Read::Whole => supervised_output(&mut command).await.unwrap().stdout,
+                Read::Capped => {
+                    let caps = OutputCaps {
+                        stdout: 100,
+                        stderr_tail: 0,
+                    };
+                    let output = supervised_output_capped(&mut command, Vec::new(), caps);
+                    output.await.unwrap().stdout
+                }
+                Read::Fed => {
+                    let mut fed = Vec::new();
+                    let run = supervised_feed(&mut command, |piece| fed.extend_from_slice(piece));
+                    run.await.unwrap();
+                    fed
+                }
+            }
+        };
+        let printed = tokio::time::timeout(Duration::from_secs(60), printed).await;
+        let pid = String::from_utf8(printed.expect("it waited for the process that left"));
+        let pid = pid.unwrap();
+        let killed = Command::new("kill").arg(pid.trim()).status().await.unwrap();
+        assert!(killed.success(), "{pid}");
+    }
 }

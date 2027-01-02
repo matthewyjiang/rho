@@ -7,6 +7,7 @@
 
 use std::{collections::HashMap, net::IpAddr, time::Duration};
 
+use rho_host_process::supervised_command::supervised_output;
 use rho_protocol::LinkPath;
 use serde::{Deserialize, Deserializer};
 
@@ -58,13 +59,11 @@ pub(crate) async fn status_json(program: &str) -> Result<Option<Vec<u8>>, String
         path.push(":/snap/bin");
         command.env("PATH", path);
     }
-    let child = command
+    command
         .args(["status", "--json"])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    match tokio::time::timeout(OVERLAY_TIMEOUT, child).await {
+        .kill_on_drop(true);
+    match tokio::time::timeout(OVERLAY_TIMEOUT, supervised_output(&mut command)).await {
         Err(_) => {
             tracing::debug!(target: "rho_coding_agent::app::overlay", program, limit = ?OVERLAY_TIMEOUT, "timed out reading network status");
             Err("didn't answer; check that it's running".to_owned())
