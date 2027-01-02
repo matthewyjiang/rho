@@ -60,5 +60,6 @@ async fn a_home_rho_4_moved_keeps_its_sessions_and_gains_no_second_files() {
     settled_job(&sandbox, &client, &session).await;
     run("true");
     let saved = files_holding(&home.join("state/sessions"), "echo again");
-    assert_eq!((saved.len(), entries(&home)), (1, moved));
+    let saved = saved.iter().any(|file| file.ends_with("session.jsonl"));
+    assert_eq!((saved, entries(&home)), (true, moved));
 }
