@@ -14,7 +14,7 @@
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 use rho_protocol::SessionPart;
-use rho_protocol::{ChildThreads, SessionNewParams, SessionSetup};
+use rho_protocol::{SessionNewParams, SessionSetup};
 
 use super::automation::AutomationExit;
 use crate::cli::{Cli, Command};
@@ -108,7 +108,6 @@ fn session_new(
             additional_directories: added.as_slice().to_vec(),
             mcp_servers: Vec::new(),
             without: passed.without,
-            child_threads: ChildThreads::Daemon,
             idle_wake: rho_protocol::IdleWake::Never,
             // A run without a login exits as an authentication failure.
             sign_in: rho_protocol::SignIn::Required,

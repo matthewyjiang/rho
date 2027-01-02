@@ -7,8 +7,8 @@ use agent_client_protocol::v1::schema::{
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ChildThreads, ContentBlock, DetailedSessionSummary, McpServer, SessionId,
-    SessionListDetailedResponse, SessionListResponse, SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, DetailedSessionSummary, McpServer, SessionId, SessionListDetailedResponse,
+    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
 };
 use serde_json::json;
 
@@ -143,7 +143,6 @@ fn launch_flags_and_host_request_make_the_session_setup() {
                 },
             ],
             without: BTreeSet::from([SessionPart::Tools]),
-            child_threads: ChildThreads::Daemon,
             idle_wake: rho_protocol::IdleWake::Never,
             sign_in: rho_protocol::SignIn::Required,
             surfaces: rho_protocol::Surfaces::Unsupported,

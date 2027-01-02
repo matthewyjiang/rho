@@ -14,8 +14,8 @@ use agent_client_protocol::{
     Error as AcpError,
 };
 use rho_protocol::{
-    ChildThreads, ContentBlock, McpServer, SecretMap, SessionListDetailedResponse,
-    SessionListResponse, SessionPart, SessionSetup, SessionSummary,
+    ContentBlock, McpServer, SecretMap, SessionListDetailedResponse, SessionListResponse,
+    SessionPart, SessionSetup, SessionSummary,
 };
 
 use super::host_features::{Forms, HostFeatures, Turns};
@@ -60,7 +60,6 @@ impl Launch {
             additional_directories,
             mcp_servers: protocol_servers(servers),
             without,
-            child_threads: ChildThreads::Daemon,
             idle_wake: match features.turns {
                 // The client is told of a turn only as its own prompt's, so
                 // a prompt waits for the background work it started.
