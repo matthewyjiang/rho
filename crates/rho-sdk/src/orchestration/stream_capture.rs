@@ -38,6 +38,13 @@ impl StreamCapture {
         self.stop_reason
     }
 
+    /// Whether any of the reply's text arrived as the provider streamed it.
+    pub(super) fn streamed_text(&self) -> bool {
+        self.content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text(_)))
+    }
+
     pub(super) fn take_failed_attempts(&mut self) -> Vec<(ProviderErrorKind, ModelUsage)> {
         std::mem::take(&mut self.failed_attempts)
     }
