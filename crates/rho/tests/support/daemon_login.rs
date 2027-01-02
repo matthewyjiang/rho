@@ -20,7 +20,6 @@ use rho_protocol::{
     AuthListParams, AuthLoginCancelParams, AuthLoginFinishedParams, AuthLoginParams, AuthStatus,
     Client, ClientEnvironment, DaemonNotification, ErrorCode, LoginFlow, LoginId, LoginOutcome,
     LoginPrompt, Notifications, SessionAttachParams, SessionNewParams, SessionOptions,
-    SessionSetup,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use serde_json::Value;

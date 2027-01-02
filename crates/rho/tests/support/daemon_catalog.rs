@@ -28,7 +28,7 @@ use rho_protocol::{
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
     SessionPlaceParams, SessionPlaceResponse, SessionRenameParams, SessionRenameResponse,
-    SessionSearchParams, SessionSetup, SessionSummary,
+    SessionSearchParams, SessionSummary,
 };
 
 use super::sessions::{

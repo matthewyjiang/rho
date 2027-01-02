@@ -112,7 +112,7 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
             ["reply 1", "reply 2", "reply 3", "reply 4"]
         );
         query.window = Some(wire::ReplayWindow::new(1));
-        query.params.after = Some(wire::Cursor {
+        query.after = Some(wire::Cursor {
             stream: first.stream,
             seq: live[0].seq,
         });
@@ -122,7 +122,7 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
         for expected in &live[1..] {
             assert_eq!(&next(&mut events).await, expected);
         }
-        query.params.after = None;
+        query.after = None;
         let reset = client.request::<SessionAttach>(&query).await.unwrap();
         let earlier = reset
             .earlier

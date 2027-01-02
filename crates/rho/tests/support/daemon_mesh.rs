@@ -19,7 +19,7 @@ use rho_protocol::{
     LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
     MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
     MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
-    SessionId, SessionNewParams, SessionSetup, StatusParams,
+    SessionId, SessionNewParams, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{

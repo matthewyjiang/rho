@@ -728,7 +728,7 @@ $/status = "before""#;
                 session.feed.end_turn(branch.save(&updates, Caller::Model));
             }
             Delivery::Repeated | Delivery::Evicted | Delivery::Buffered | Delivery::Live => {
-                query.params.after = Some(wire::Cursor {
+                query.after = Some(wire::Cursor {
                     stream: first.stream,
                     seq: cursor.seq,
                 });

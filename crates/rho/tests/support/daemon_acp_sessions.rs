@@ -798,7 +798,7 @@ async fn a_refused_mode_adds_no_worktree_or_branch() {
         super::devin_sessions::fake_devin(&sandbox),
         /*parent*/ None,
     );
-    configured.params.worktree = true;
+    configured.worktree = true;
     let asked = configured
         .clone()
         .permission_mode(PermissionMode::AllowEdits);
@@ -1496,10 +1496,10 @@ model = { provider = "claude-code", model = "haiku" }"#,
         model: "claude-opus".to_owned(),
     };
     let mut by_runtime = naming(anothers, /*parent*/ None);
-    by_runtime.params.worktree = true;
+    by_runtime.worktree = true;
     let mut by_agent = by_runtime.clone();
     by_agent.runtime = None;
-    by_agent.params.agent = Some("claude-cli".to_owned());
+    by_agent.agent = Some("claude-cli".to_owned());
     let refused = [open(by_runtime).await, open(by_agent).await];
     assert_eq!(
         (refused, left_behind()),

@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionAnswer, SessionAttach, SessionNew},
     InputAnswer, InputRequestId, JobState, SessionAnswerParams, SessionAttachParams, SessionId,
-    SessionNewParams, SessionSetup,
+    SessionNewParams,
 };
 use serde_json::json;
 

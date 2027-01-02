@@ -16,7 +16,7 @@ use rho_protocol::{
     methods::{JobList, SessionAttach, SessionObserve},
     Client, ClientError, Cursor, DaemonNotification, DetachReason, ErrorCode, JobId, JobKind,
     JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachResponse,
-    SessionEvent, SessionId, SessionObserveParams, SessionSetup,
+    SessionEvent, SessionId, SessionObserveParams,
 };
 
 use super::{

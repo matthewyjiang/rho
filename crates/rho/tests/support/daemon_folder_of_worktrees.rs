@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionNew, SessionReportRead},
     Client, ClientEnvironment, ClientError, SessionId, SessionNewParams, SessionNewResponse,
-    SessionReport, SessionReportData, SessionReportParams, SessionSetup,
+    SessionReport, SessionReportData, SessionReportParams,
 };
 
 use super::{

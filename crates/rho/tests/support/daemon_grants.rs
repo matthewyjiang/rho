@@ -11,7 +11,7 @@ use rho_protocol::{
     methods::{JobList, SessionAttach, SessionDelete, SessionNew, SessionPrompt},
     Client, ClientEnvironment, ContentBlock, DeleteWork, ErrorCode, GrantAccess, GrantWorkspaces,
     JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionDeleteParams,
-    SessionGrant, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
+    SessionGrant, SessionId, SessionNewParams, SessionPromptParams,
 };
 use serde_json::{json, Value};
 

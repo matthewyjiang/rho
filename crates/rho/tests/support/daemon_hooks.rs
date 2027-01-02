@@ -10,7 +10,7 @@ use rho_protocol::{
     },
     Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
     SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
-    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams, SessionSetup,
+    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams,
 };
 use serde_json::json;
 

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::SessionNew, Client, ClientEnvironment, CredentialStoreKind, CredentialStoreStatus,
-    ErrorCode, JobState, SessionId, SessionNewParams, SessionSetup, StoreSelectedBy,
+    ErrorCode, JobState, SessionId, SessionNewParams, StoreSelectedBy,
 };
 use rho_providers::credentials::CredentialStore;
 use rho_tui_pty::{Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};

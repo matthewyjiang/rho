@@ -3,7 +3,7 @@
 use std::{fs, io::Write as _, path::Path};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{methods::SessionAttach, PermissionMode, SessionAttachParams, SessionSetup};
+use rho_protocol::{methods::SessionAttach, PermissionMode, SessionAttachParams};
 
 use super::{
     sessions::Sandbox,

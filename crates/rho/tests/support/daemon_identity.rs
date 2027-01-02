@@ -13,7 +13,7 @@ use rho_protocol::{
     methods::{JobList, SessionNew, SessionObserve, SessionPrompt},
     Client, ClientEnvironment, ClientError, ContentBlock, DaemonNotification, ErrorCode, JobKind,
     JobListParams, JobState, ProjectTrustMismatch, SessionEvent, SessionEventParams, SessionId,
-    SessionNewParams, SessionObserveParams, SessionPromptParams, SessionSetup,
+    SessionNewParams, SessionObserveParams, SessionPromptParams,
 };
 use serde_json::json;
 

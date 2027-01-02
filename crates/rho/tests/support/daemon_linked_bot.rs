@@ -8,7 +8,7 @@ use rho_protocol::{
     BotAsker, BotChannelName, BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedWork,
     BotWorkFor, Client, ContentBlock, DiscordMessage, ErrorCode, MachineStarter, MessageOrigin,
     PermissionMode, PromptAuthor, SessionAddress, SessionId, SessionNewParams, SessionPromptParams,
-    SessionPromptQuery, SessionSetup,
+    SessionPromptQuery,
 };
 
 use super::{

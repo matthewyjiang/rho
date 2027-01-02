@@ -146,7 +146,7 @@ async fn start(
 
     use rho_protocol::{
         methods::{SessionNew, SessionPrompt},
-        ContentBlock, ErrorCode, SessionNewParams, SessionPromptParams,
+        ContentBlock, ErrorCode, SessionPromptParams,
     };
 
     use super::automation;

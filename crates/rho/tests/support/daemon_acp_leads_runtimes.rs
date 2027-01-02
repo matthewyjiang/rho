@@ -5,7 +5,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::SessionNew, AgentRuntime, Client, ClientError, ErrorCode, ModelRef, PermissionMode,
-    ReasoningLevel, SessionChange, SessionEvent, SessionId, SessionNewParams, SessionSetup,
+    ReasoningLevel, SessionChange, SessionEvent, SessionId, SessionNewParams,
     StartedSessionDefaults,
 };
 

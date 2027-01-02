@@ -391,7 +391,7 @@ async fn a_device_lists_itself_through_the_bridge() {
 // Owner: daemon session new, from a paired device.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_opens_a_session_in_the_mode_it_asks_for() {
-    use rho_protocol::{methods::SessionNew, PermissionMode, SessionNewParams, SessionSetup};
+    use rho_protocol::{methods::SessionNew, PermissionMode, SessionNewParams};
 
     let bridge = Bridge::start().await;
     let (phone, _, _) = bridge

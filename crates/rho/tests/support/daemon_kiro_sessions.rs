@@ -9,7 +9,7 @@ use rho_protocol::{
     methods::{RuntimeList, SessionCancel, SessionConfigure, SessionNew, SessionSteer},
     AgentRuntime, ApprovalAsk, Ask, Client, ClientEnvironment, ClientError, ErrorCode, InputAnswer,
     JobState, Operation, PermissionMode, RuntimeListParams, RuntimeModels, SessionCancelParams,
-    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionSetup,
+    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionNewParams,
     SessionSteerParams, TurnErrorKind, TurnOutcome,
 };
 use serde_json::{json, Value};

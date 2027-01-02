@@ -4,7 +4,6 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
     SessionAttachParams, SessionId, SessionNewParams, SessionPromptParams, SessionPromptQuery,
-    SessionSetup,
 };
 
 use super::*;

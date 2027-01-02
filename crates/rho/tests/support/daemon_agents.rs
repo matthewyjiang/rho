@@ -18,7 +18,7 @@ use rho_protocol::{
     AgentsFileGetResponse, AgentsFileSetParams, AgentsListParams, AgentsListResponse,
     AgentsModelSetParams, Client, ClientEnvironment, ClientError, ConfigGetParams, ConfigNamespace,
     ConfigRevision, DaemonNotification, ErrorCode, ModelSelection, ReasoningLevel,
-    SessionAttachParams, SessionEvent, SessionSetup, SettingKey,
+    SessionAttachParams, SessionEvent, SettingKey,
 };
 
 use super::sessions::{Sandbox, DEADLINE};

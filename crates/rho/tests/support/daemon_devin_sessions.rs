@@ -13,7 +13,7 @@ use rho_protocol::{
     methods::{RuntimeList, SessionConfigure, SessionNew},
     AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
     PermissionMode, PermissionModeUnsupported, RuntimeListParams, RuntimeModels, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionSetup, TurnOutcome,
+    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, TurnOutcome,
 };
 
 use super::{

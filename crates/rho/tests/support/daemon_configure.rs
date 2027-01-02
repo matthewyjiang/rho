@@ -12,7 +12,7 @@ use rho_protocol::{
     Client, ClientError, CommandKind, DaemonNotification, ErrorCode, Notifications, PermissionMode,
     ReasoningLevel, ReasoningOptions, RpcError, SessionAttachParams, SessionCancelParams,
     SessionChange, SessionConfigureParams, SessionDeleteParams, SessionDetachParams, SessionEvent,
-    SessionId, SessionNewParams, SessionOptions, SessionSetup, TurnOutcome,
+    SessionId, SessionNewParams, SessionOptions, TurnOutcome,
 };
 use serde_json::Value;
 
@@ -523,7 +523,7 @@ async fn a_change_outlasts_the_idle_unload() {
 // Owner: daemon session settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_requires_a_classifier_even_as_the_default() {
-    use rho_protocol::{methods::SessionNew, SessionNewParams};
+    use rho_protocol::methods::SessionNew;
 
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("auto");
