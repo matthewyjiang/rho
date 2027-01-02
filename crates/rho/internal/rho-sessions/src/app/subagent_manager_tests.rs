@@ -104,7 +104,9 @@ fn task_identity_prefers_nonblank_generated_titles() {
                 session: None,
             })
         );
-        assert!(!manager.inner.lock().unwrap()["abc123"].observed);
+        assert!(manager.inner.lock().unwrap()["abc123"]
+            .delivery
+            .is_waiting());
     }
     assert_eq!(manager.task_identity("def456"), None);
 }

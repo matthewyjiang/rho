@@ -5,6 +5,7 @@ use super::{
     State, ACK, STOP, STOP_GRACE, STOP_NOW, VERSION,
 };
 use crate::{
+    app::result_delivery::ResultDelivery,
     blocking::DiskCalls,
     tools::process::{manager::ended, record::RetainedChunk, Snapshot},
 };
@@ -74,8 +75,7 @@ impl Binding {
             // The conversation committed before history or receipt cleanup.
             // Restore the verdict without offering it to the agent again.
             if consumed.contains(&receipt.id) {
-                record.observed = true;
-                record.told = true;
+                record.delivery = ResultDelivery::Saved;
             }
             let record = Arc::new(Mutex::new(record));
             let mut client = self.client(record.clone(), exited.clone());
@@ -417,7 +417,7 @@ impl Client {
         loop {
             let changed = {
                 let record = self.record.lock().unwrap();
-                if record.told || (self.intent.is_some() && !record.stop_asked) {
+                if record.delivery.is_saved() || (self.intent.is_some() && !record.stop_asked) {
                     return;
                 }
                 record.notify.clone().notified_owned()
@@ -535,7 +535,7 @@ async fn released(record: &SharedRecord) {
     loop {
         let changed = {
             let record = record.lock().unwrap();
-            if !record.needs_helper_release() || !record.told {
+            if !record.needs_helper_release() || !record.delivery.is_saved() {
                 return;
             }
             record.notify.clone().notified_owned()

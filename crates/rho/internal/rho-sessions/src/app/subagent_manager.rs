@@ -36,7 +36,7 @@ pub(crate) use super::subagent_messaging::ValidatedMessage;
 mod delivery;
 mod message;
 
-use super::lost_work::Got;
+use super::result_delivery::ResultDelivery;
 use delivery::KeptChild;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -93,11 +93,7 @@ struct AgentEntry {
     session_id: String,
     /// Whether the run saves its own session.
     persistence: SessionPersistence,
-    observed: bool,
-    got: Got,
-    /// The saved conversation has the result: a daemon that ends now owes
-    /// the agent nothing of it.
-    told: bool,
+    delivery: ResultDelivery,
     /// The agent, a person or a host asked for the run's stop, not the
     /// shutdown of its session.
     stop_asked: bool,
@@ -563,9 +559,7 @@ impl SubagentManager {
                 handle,
                 session_id,
                 persistence,
-                observed: false,
-                got: Got::NotYet,
-                told: false,
+                delivery: ResultDelivery::Waiting,
                 stop_asked: false,
                 started_by: None,
                 launch: Some(launch),
@@ -632,9 +626,7 @@ impl SubagentManager {
                 handle,
                 session_id: session_id.into(),
                 persistence: SessionPersistence::Saved,
-                observed: false,
-                got: Got::NotYet,
-                told: false,
+                delivery: ResultDelivery::Waiting,
                 stop_asked: false,
                 started_by: None,
                 launch: None,
@@ -744,7 +736,9 @@ impl SubagentManager {
             .expect("delegated registry lock")
             .iter()
             .any(|(id, entry)| {
-                entry.session_id == session_id && !entry.observed && !entry.snapshot(id).done
+                entry.session_id == session_id
+                    && entry.delivery.is_waiting()
+                    && !entry.snapshot(id).done
             })
     }
 
@@ -754,7 +748,7 @@ impl SubagentManager {
             .lock()
             .expect("delegated registry lock")
             .values()
-            .any(|entry| entry.session_id == session_id && !entry.observed)
+            .any(|entry| entry.session_id == session_id && entry.delivery.is_waiting())
     }
 
     /// Whether a finished child of session `session_id` waits to be
@@ -767,7 +761,9 @@ impl SubagentManager {
             .expect("delegated registry lock")
             .iter()
             .any(|(id, entry)| {
-                entry.session_id == session_id && !entry.observed && entry.snapshot(id).done
+                entry.session_id == session_id
+                    && entry.delivery.is_waiting()
+                    && entry.snapshot(id).done
             })
     }
 
@@ -807,7 +803,7 @@ impl SubagentManager {
     /// The children of session `session_id` whose result it has yet to be
     /// given: running, or finished and undelivered, oldest first.
     pub fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
-        let children = self.children(session_id, |entry| !entry.observed);
+        let children = self.children(session_id, |entry| entry.delivery.is_waiting());
         children.into_iter().map(|kept| kept.child).collect()
     }
 
@@ -828,7 +824,7 @@ impl SubagentManager {
                 };
                 KeptChild {
                     started: entry.started,
-                    told: entry.told,
+                    told: entry.delivery.is_saved(),
                     stop_asked: entry.stop_asked,
                     child: BackgroundChild {
                         run: id.clone(),
@@ -868,7 +864,7 @@ impl SubagentManager {
             // this registry lock is held, and their wait returns immediately.
             entries
                 .values()
-                .filter(|entry| entry.session_id == session_id && !entry.observed)
+                .filter(|entry| entry.session_id == session_id && entry.delivery.is_waiting())
                 .map(|entry| entry.handle.clone())
                 .collect::<Vec<_>>()
         };
@@ -901,8 +897,7 @@ impl SubagentManager {
                     notice.message
                 })
                 .collect();
-            entry.observed = true;
-            entry.got = entry.got.max(Got::AsAnswer);
+            entry.delivery.answer();
         }
         Some(snapshot)
     }

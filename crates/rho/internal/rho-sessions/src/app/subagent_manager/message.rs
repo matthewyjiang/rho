@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use super::{AgentEntry, Got, SubagentManager, ValidatedMessage};
+use super::{AgentEntry, ResultDelivery, SubagentManager, ValidatedMessage};
 use crate::{
     app::{
         agent_executor::{AgentRunHandle, ChildConversation, LaunchWorkspace},
@@ -113,7 +113,7 @@ impl SubagentManager {
             cannot("a person has its session open; follow it up once the daemon unloads it")
         );
         anyhow::ensure!(
-            entry.observed,
+            !entry.delivery.is_waiting(),
             cannot(
                 "its result has not reached you yet; read it with action=status, then follow up"
             )
@@ -128,9 +128,7 @@ impl SubagentManager {
         let handle = self.executor.spawn(request)?;
         entry.handle = handle.clone();
         entry.started = Instant::now();
-        entry.observed = false;
-        entry.got = Got::NotYet;
-        entry.told = false;
+        entry.delivery = ResultDelivery::Waiting;
         entry.stop_asked = false;
         let started = StartedSubagent::of(
             id.to_owned(),

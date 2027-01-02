@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{mpsc, Notify};
 
 use super::{handover::SilenceNotice, types::terminal, Chunk, ProcessRole, State};
-use crate::app::lost_work::Got;
+use crate::app::result_delivery::ResultDelivery;
 use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 
 pub(super) type SharedRecord = Arc<Mutex<Record>>;
@@ -19,7 +19,7 @@ pub(super) struct RetainedChunk {
     pub(super) byte_cost: usize,
 }
 
-/// Independent of `told`: a helper can disappear before a save, or still
+/// Independent of `delivery`: a helper can disappear before a save, or still
 /// hold the result when a saved conversation is reopened.
 enum ResultCustody {
     Local,
@@ -53,11 +53,8 @@ pub(super) struct Record {
     pub(super) stop_asked: bool,
     pub(super) tree: Option<Arc<ProcessTree>>,
     pub(super) notify: Arc<Notify>,
-    pub(super) observed: bool,
-    pub(super) got: Got,
-    /// The saved conversation has the exit: a daemon that ends now owes the
-    /// agent nothing of it.
-    pub(super) told: bool,
+    /// How far the exit got.
+    pub(super) delivery: ResultDelivery,
     /// Agent stops waiting to answer with the exit, which holds it back from
     /// every other delivery.
     pub(super) exit_claims: usize,
@@ -95,9 +92,7 @@ impl Record {
             stop_asked: false,
             tree: None,
             notify: Arc::new(Notify::new()),
-            observed: false,
-            got: Got::NotYet,
-            told: false,
+            delivery: ResultDelivery::Waiting,
             exit_claims: 0,
             read_to: 0,
             role,
@@ -135,7 +130,7 @@ impl Record {
     /// An unsaved helper exit must outlive its output. Keeping `next`
     /// lets polls report the gap even after all chunks have expired.
     pub(super) fn evict(&mut self) -> bool {
-        if self.is_helper_backed() && !self.told {
+        if self.is_helper_backed() && !self.delivery.is_saved() {
             self.chunks = VecDeque::new();
             self.bytes = 0;
             return false;
@@ -147,7 +142,7 @@ impl Record {
     /// notification or through an agent poll). Drives both automatic delivery
     /// and the host rail row.
     pub(super) fn result_pending(&self) -> bool {
-        terminal(self.state) && !self.observed && self.exit_claims == 0
+        terminal(self.state) && self.delivery.is_waiting() && self.exit_claims == 0
     }
 
     /// Runs on, and the agent is to hear that it prints nothing. A stop that
@@ -159,14 +154,6 @@ impl Record {
     /// Has something the agent is to be told: its end, or that it is silent.
     pub(super) fn news_pending(&self) -> bool {
         self.result_pending() || self.silence_due()
-    }
-
-    /// The agent itself was answered with the exit, or its model took the
-    /// notification, so nothing else tells it while the session stays
-    /// loaded.
-    pub(super) fn mark_answered(&mut self) {
-        self.observed = true;
-        self.got = self.got.max(Got::AsAnswer);
     }
 
     /// Notes that a stop of the running process is asked for, and returns
