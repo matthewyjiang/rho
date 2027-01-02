@@ -19,7 +19,7 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{InstructionsFileGet, Replace, SessionAttach, SessionCancel, SessionNew, Status},
-    AnswerStop, Client, ClientError, ClientHello, ClientInfo, Cursor, DaemonEnding, DaemonFeature,
+    AnswerStop, Client, ClientError, ClientHello, ClientInfo, Cursor, DaemonEnding,
     DaemonNotification, DaemonStoppingParams, DetachReason, ErrorCode, IdleWake,
     InstructionsFileGetParams, JobState, MessageOrigin, Notifications, PendingUpgrade,
     ReplaceParams, Replay, RhoNotice, SessionAttachParams, SessionAttachResponse,
@@ -493,7 +493,7 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
     let (daemon, _client) = sandbox
         .spawn_daemon(sandbox.rho_at(&install.path, "fixed"), &[])
         .await;
-    let (before, mut notifications) = sandbox.connect_following().await;
+    let (_before, mut notifications) = sandbox.connect_following().await;
     let gate = fifo(install.dir.path().join("gate"));
 
     install.upgrade(Some(&gate));
@@ -519,16 +519,8 @@ async fn an_idle_daemon_upgrades_in_place_while_a_new_client_waits() {
     let status = client.request::<Status>(&StatusParams {}).await.unwrap();
 
     assert_eq!(
+        (heard, hello.daemon.pid, status.upgrade,),
         (
-            before
-                .daemon_features()
-                .contains(&DaemonFeature::StoppingNotice),
-            heard,
-            hello.daemon.pid,
-            status.upgrade,
-        ),
-        (
-            true,
             // The replacement runs the binary under test.
             vec![DaemonNotification::DaemonStopping(
                 DaemonStoppingParams::new(DaemonEnding::upgrade(env!("CARGO_PKG_VERSION")))

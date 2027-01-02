@@ -1,9 +1,8 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    DaemonFeature, DaemonId, DaemonIdentity, DeviceClientId, MeshNoticeEvent, SessionAddress,
-    SessionId,
+    DaemonId, DaemonIdentity, DeviceClientId, MeshNoticeEvent, SessionAddress, SessionId,
 };
 
 use super::{CommandStall, Outbox, Owed, OwedCommand, PeerCommand};
@@ -234,14 +233,13 @@ fn a_command_a_later_rho_kept_stays_as_it_was() {
         link: LinkId::new("1a2b3c4d5e6f7a8b"),
     };
     outbox.command(&[lab_named()], &unlink_nas).unwrap();
-    let every_feature = BTreeSet::from([DaemonFeature::JoinOnce]);
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
 
     assert_eq!(
         (
             commands(&outbox),
-            outbox.next_command(&lab(), 0, &every_feature),
+            outbox.next_command(&lab(), 0),
             saved[lab().to_string()]["commands"].clone(),
         ),
         (
@@ -395,11 +393,10 @@ fn a_machine_that_missed_an_unlink_still_takes_the_next_notice() {
 }
 
 // Covers: a revoke owed to linked machines is kept once for each, revoking
-// again replacing it, across a restart; it goes only to a machine whose
-// rho takes it, and is owed no more once answered. One owed to a machine
-// found unlinked before it answered, as the links are read, is never sent,
-// but stays, marked unlinked then, under the name it was owed to, until a
-// person dismisses it; one still owed is not dismissed.
+// again replacing it, across a restart; it is owed no more once answered.
+// One owed to a machine found unlinked before it answered, as the links are
+// read, is never sent, but stays, marked unlinked then, under the name it
+// was owed to, until a person dismisses it; one still owed is not dismissed.
 // Owner: mesh::outbox.
 #[test]
 fn a_revoke_waits_until_answered_or_dismissed_once_unlinked() {
@@ -421,10 +418,8 @@ fn a_revoke_waits_until_answered_or_dismissed_once_unlinked() {
     restarted.keep_only(HashSet::from([lab()]), NOW + 2);
     let owed_before = restarted.commands();
 
-    let joins = BTreeSet::from([DaemonFeature::JoinOnce]);
-    let to_an_old_rho = restarted.next_command(&lab(), 0, &BTreeSet::new());
-    let to_the_unlinked = restarted.next_command(&mac(), 0, &joins);
-    let sent = restarted.next_command(&lab(), 0, &joins);
+    let to_the_unlinked = restarted.next_command(&mac(), 0);
+    let sent = restarted.next_command(&lab(), 0);
     let phone = |command: &PeerCommand| *command == revoke("phone", 101);
     let still_owed_dismissed = restarted.dismiss(&lab(), phone).unwrap();
     restarted.command_done(&lab(), 0, &revoke("phone", 101));
@@ -438,7 +433,6 @@ fn a_revoke_waits_until_answered_or_dismissed_once_unlinked() {
     assert_eq!(
         (
             owed_before,
-            to_an_old_rho,
             to_the_unlinked,
             sent,
             still_owed_dismissed,
@@ -454,7 +448,6 @@ fn a_revoke_waits_until_answered_or_dismissed_once_unlinked() {
                 (lab(), owed(revoke("phone", 101), "lab", None)),
                 (mac(), owed(revoke("phone", 101), "mac", Some(NOW + 1))),
             ],
-            None,
             None,
             Some(revoke("phone", 101)),
             false,
@@ -486,7 +479,6 @@ fn a_refused_command_holds_up_no_other() {
         .command(&[mac_named()], &revoke("phone", 100))
         .unwrap();
     outbox.command(&[mac_named()], &unlink_nas).unwrap();
-    let joins = BTreeSet::from([DaemonFeature::JoinOnce]);
     let old = outbox.start_drain(&mac());
     let drain = outbox.start_drain(&mac());
     let refuse = |drain: u64, command: PeerCommand, why: &str| {
@@ -494,7 +486,7 @@ fn a_refused_command_holds_up_no_other() {
             stalls.note_refused(command, why.to_owned());
         });
     };
-    let next = || outbox.next_command(&mac(), drain, &joins);
+    let next = || outbox.next_command(&mac(), drain);
     let mut sent = vec![next()];
     refuse(drain, revoke("phone", 100), "keyring locked");
     sent.push(next());

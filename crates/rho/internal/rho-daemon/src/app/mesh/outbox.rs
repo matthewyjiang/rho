@@ -42,15 +42,15 @@
 //! numbers used up to the highest start over.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use rho_protocol::{
-    methods::MeshNotices, Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode,
-    MeshNotice, MeshNoticeEvent, MeshNoticesParams, SessionId,
+    methods::MeshNotices, Client, ClientError, DaemonId, DaemonIdentity, ErrorCode, MeshNotice,
+    MeshNoticeEvent, MeshNoticesParams, SessionId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -563,7 +563,7 @@ impl Outbox {
         }
     }
 
-    /// Sends machine `machine` the commands its rho takes over `client`,
+    /// Sends machine `machine` the commands it is owed over `client`,
     /// dropping each once the machine did it; returns once the connection
     /// ends. A command the machine refuses, or does not answer, is sent
     /// again after a wait; one its rho turns out not to know waits for the
@@ -575,7 +575,7 @@ impl Outbox {
             let ready = self.0.ready.notified();
             tokio::pin!(ready);
             ready.as_mut().enable();
-            let Some(command) = self.next_command(machine, drain, client.daemon_features()) else {
+            let Some(command) = self.next_command(machine, drain) else {
                 ready.await;
                 continue;
             };
@@ -642,16 +642,10 @@ impl Outbox {
     }
 
     /// The command to send machine `machine` next over connection
-    /// `drain`, whose rho names `features`: the first still owed that it
-    /// takes, but those it refused as unknown on this connection, and
-    /// those it refused or didn't answer only once there is no other, the
-    /// one refused longest ago first.
-    fn next_command(
-        &self,
-        machine: &DaemonId,
-        drain: u64,
-        features: &BTreeSet<DaemonFeature>,
-    ) -> Option<PeerCommand> {
+    /// `drain`: the first still owed, but those it refused as unknown
+    /// on this connection, and those it refused or didn't answer only once
+    /// there is no other, the one refused longest ago first.
+    fn next_command(&self, machine: &DaemonId, drain: u64) -> Option<PeerCommand> {
         let state = self.state();
         let stalls = state.stalls_of(machine, drain);
         let unknown_there = stalls.map_or(&[][..], |stalls| &stalls.unknown_there);
@@ -672,7 +666,7 @@ impl Outbox {
             .filter_map(StoredCommand::known)
             .filter(|owed| owed.unlinked.is_none())
             .map(|owed| &owed.command)
-            .filter(|command| command.taken_by(features) && !unknown_there.contains(command))
+            .filter(|command| !unknown_there.contains(command))
             .min_by_key(|command| turn(command))
             .cloned()
     }

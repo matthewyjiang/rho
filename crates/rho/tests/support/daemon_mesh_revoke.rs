@@ -41,7 +41,7 @@ impl Machine {
     async fn start() -> Self {
         let sandbox = Sandbox::new();
         let client = Self::start_daemon(&sandbox).await;
-        let (bridge, address, gate) = Gate::serve_bridge(&sandbox, /*hides*/ None).await;
+        let (bridge, address, gate) = Gate::serve_bridge(&sandbox).await;
         gate.open();
         Self {
             sandbox,

@@ -259,8 +259,4 @@ fn a_linked_machines_failed_wait_waits_detaches_or_ends() {
             WaitFailed::Again(why()),
         ]
     );
-    assert!(matches!(
-        mesh_failed(ActError::Outdated),
-        WaitFailed::Again(_)
-    ));
 }

@@ -31002,7 +31002,7 @@
           "type": "array"
         },
         "needs_update": {
-          "description": "Peers connected now whose rho can't share. One in `machines` stays\nonly there, so no peer is in two of the lists; one in none of them is\nunknown.",
+          "description": "Always empty, as every peer can share.\n\nNEXT_MAJOR(rho-protocol): remove this field.",
           "items": {
             "$ref": "#/$defs/DaemonId"
           },

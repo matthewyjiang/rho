@@ -5,21 +5,21 @@ use crate::app::mesh::{
 use rho_bot::{NoAnswer, NoStart, There, PATIENCE};
 use rho_other_agents::permission::PermissionMode;
 use rho_protocol::{
-    methods, BotLinkedFolderParams, ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode,
+    methods, BotLinkedFolderParams, ClientError, DaemonId, DaemonIdentity, ErrorCode,
 };
 use std::path::Path;
 fn links() -> Option<&'static Links> {
     MeshReach::get().map(|reach| &reach.links)
 }
 
-/// The live link to `machine`, whose Rho has the calls for a bot.
+/// The live link to `machine`.
 pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     // As it starts, this Rho doesn't know its links yet.
     let links = links().ok_or(NoAnswer::Away)?;
     let known = links.lookup(machine.as_str());
     let known = known.map_err(|_| NoAnswer::Away)?;
     known.ok_or(NoAnswer::Unlinked)?;
-    let link = links.link(machine).map_err(|why| match why {
+    links.link(machine).map_err(|why| match why {
         LinkUnavailable::NotLinked(_) | LinkUnavailable::Unlinked { .. } => NoAnswer::Unlinked,
         LinkUnavailable::NeedsUpdate { .. } => NoAnswer::TooOld,
         LinkUnavailable::NeedsUpdateHere { .. } => NoAnswer::TooOldHere,
@@ -30,12 +30,7 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
         | LinkUnavailable::Away { .. }
         | LinkUnavailable::Unreachable { .. }
         | LinkUnavailable::NotReadYet => NoAnswer::Away,
-    })?;
-    let features = link.client.daemon_features();
-    if !features.contains(&DaemonFeature::LinkedBot) {
-        return Err(NoAnswer::TooOld);
-    }
-    Ok(link)
+    })
 }
 
 pub(crate) fn identity(machine: &DaemonId) -> Option<DaemonIdentity> {

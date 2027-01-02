@@ -149,7 +149,7 @@ pub(super) async fn texts_up_to(
 async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
     use rho_protocol::{
         methods::{SessionCancel, SessionQueueRead, SessionQueueRemove},
-        DaemonFeature, ErrorCode, QueueRemoval, SessionCancelParams, SessionQueueMessageParams,
+        ErrorCode, QueueRemoval, SessionCancelParams, SessionQueueMessageParams,
     };
 
     let blocked_until = |go: &str| {
@@ -178,9 +178,6 @@ async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
     let removed_late = client.request::<SessionQueueRemove>(&named(&sent.0)).await;
     assert_eq!(
         (
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::PromptQueue),
             refused,
             sent.1,
             sent_again,
@@ -189,7 +186,6 @@ async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
             queue_of(&sandbox, &session).await,
         ),
         (
-            true,
             Err(Some(ErrorCode::SessionBusy)),
             true,
             sent.clone(),

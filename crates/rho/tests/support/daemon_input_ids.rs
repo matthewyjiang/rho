@@ -8,8 +8,8 @@ use std::fs;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    AskFingerprint, Client, DaemonFeature, ErrorCode, InputAnswer, InputRequestId,
-    SessionAnswerParams, SessionEvent, SessionId, TurnOutcome,
+    AskFingerprint, Client, ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams,
+    SessionEvent, SessionId, TurnOutcome,
 };
 
 use super::sessions::{
@@ -119,17 +119,8 @@ async fn an_old_input_id_never_answers_a_later_request() {
         let fresh = answer(&client, &session, production, yes()).await;
 
         assert_eq!(
+            (stale, stale_push, mismatched, fresh),
             (
-                client
-                    .daemon_features()
-                    .contains(&DaemonFeature::AnswerFingerprints),
-                stale,
-                stale_push,
-                mismatched,
-                fresh
-            ),
-            (
-                true,
                 Err(Some(ErrorCode::InputNotOpen)),
                 Err(Some(ErrorCode::InputNotOpen)),
                 Err(Some(ErrorCode::FingerprintMismatch)),

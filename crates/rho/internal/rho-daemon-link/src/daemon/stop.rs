@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use rho_protocol::{methods, ClientError, DaemonFeature, ReplaceParams, StopParams};
+use rho_protocol::{methods, ClientError, ReplaceParams, StopParams};
 
 use super::{
     connect, terminate_recorded_daemon, wait_until_released, ConnectAs, ConnectError, DaemonPaths,
@@ -67,19 +67,14 @@ pub async fn stop(paths: &DaemonPaths, after: AfterStop) -> anyhow::Result<()> {
     }
 }
 
-/// Asks the daemon to stop, as one being replaced when `after` says so and
-/// the daemon serves `rho/daemon/replace`, which it names as
-/// `stopping_notice`; an earlier daemon is stopped.
+/// Asks the daemon to stop, as one being replaced when `after` says so.
 async fn ask_to_stop(client: &rho_protocol::Client, after: AfterStop) -> Result<(), ClientError> {
-    let replaces = client
-        .daemon_features()
-        .contains(&DaemonFeature::StoppingNotice);
     match after {
-        AfterStop::Replacement if replaces => client
+        AfterStop::Replacement => client
             .request::<methods::Replace>(&ReplaceParams::default())
             .await
             .map(drop),
-        AfterStop::Replacement | AfterStop::Nothing => client
+        AfterStop::Nothing => client
             .request::<methods::Stop>(&StopParams {})
             .await
             .map(drop),
