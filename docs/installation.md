@@ -16,7 +16,7 @@ irm https://matthewyjiang.github.io/rho/install.ps1 | iex
 
 The macOS and Linux installer writes to `$HOME/.local/bin` by default. The Windows installer writes to `%LOCALAPPDATA%\Programs\rho\bin` and adds that directory to your user `PATH`.
 
-The prebuilt Linux binary needs glibc 2.28 or newer, as in Amazon Linux 2023, Debian 10, RHEL 8, and Ubuntu 20.04. `ldd --version` prints yours. On an older glibc, rho stops at startup with `version 'GLIBC_2.x' not found`. Rho 3.29.0 and earlier may need glibc 2.35.
+The prebuilt Linux binary needs glibc 2.28 or newer, as in Amazon Linux 2023, Debian 10, RHEL 8, and Ubuntu 20.04. `ldd --version` prints yours. On an older glibc, the installer stops with `version 'GLIBC_2.x' not found` and changes nothing. Rho 3.29.0 and earlier may need glibc 2.35.
 
 The Linux install script needs `curl` or `wget`, `tar`, and `gzip`. The Amazon Linux 2023 container image has no `tar` or `gzip`, so install them first, as root:
 
@@ -161,7 +161,7 @@ What an update does to a running daemon depends on how you installed Rho:
 | `install.sh`, a release archive on macOS or Linux, a build with Cargo, the Arch `PKGBUILD`, or the Fedora RPM | The daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. `rho update` reports the restart or what the daemon waits for. |
 | mise | `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. With the [service](/daemon#service) on, run `rho daemon service on` and then `rho daemon restart` from the new version. |
 | Scoop | `rho update` stops an idle daemon and prints the update command to run. An update through the daemon runs that command itself (see below). The daemon runs from a copy under `~/.rho/daemon/bin`, so `scoop update` works while it runs, and the next `rho` command replaces the old daemon once it is idle. Scoop still skips Rho while a `rho` session or other `rho` command runs, so close those first. Updating from 3.3.0 or earlier also needs `rho daemon stop` first, because those daemons run from Scoop's app directory. |
-| `install.ps1` or a release archive on Windows | `rho update` replaces `rho.exe` itself ([`rho update`](/automation-cli#rho-update)), and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. Installing with `install.ps1` again still needs `rho daemon stop` first. |
+| `install.ps1` or a release archive on Windows | [`rho update`](/automation-cli#rho-update) (or running `install.ps1` again) replaces `rho.exe`, and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. |
 
 An idle daemon has no queued, running, or waiting job, no session being opened, no login, runtime or guest page install under way, and no session with its own background process, subagent, or workflow. The table applies too when you update with a package manager or the install script.
 

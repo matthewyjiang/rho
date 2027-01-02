@@ -155,6 +155,24 @@ for row in \
   rm -f "$credential_command_log"
 done
 
+# Covers: a rho that doesn't run never takes the place of one that does, and one
+# that runs takes it even while the old one is running.
+install_dir="$(mktemp -d)"
+cp "$(command -v sleep)" "$install_dir/rho"
+"$install_dir/rho" 60 &
+running=$!
+for row in "1 kept" "0 replaced"; do
+  # shellcheck disable=SC2086 # split the row into fields
+  set -- $row
+  printf '#!/bin/sh\nexit %s\n' "$1" >"$install_dir/downloaded"
+  staged=""
+  put_in_place "$install_dir/downloaded" "$install_dir/rho" 2>/dev/null || rm -f "$staged"
+  cmp -s "$install_dir/downloaded" "$install_dir/rho" && now=replaced || now=kept
+  assert_eq "$2" "$now" "installed rho when the new one exits with $1"
+done
+kill "$running"
+rm -rf "$install_dir"
+
 # Linux CI has PowerShell too. On Windows a test of the rho crate runs these.
 if command -v pwsh >/dev/null 2>&1; then
   pwsh -NoProfile -File "$repo_root/scripts/install_tests.ps1"

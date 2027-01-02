@@ -154,48 +154,31 @@ function Add-ToUserPath($Dir) {
     return $true
 }
 
-function ConvertTo-SingleQuotedLiteral($Value) {
-    $Escaped = [string]$Value -replace "'", "''"
-    return "'$Escaped'"
-}
-
-function Start-DeferredCopy($Source, $Destination, $TempDir, $ParentPid, $CredentialBackend) {
-    $Helper = Join-Path $TempDir "rho-complete-update.ps1"
-    $HelperContent = @"
-`$ErrorActionPreference = "Stop"
-`$Source = $(ConvertTo-SingleQuotedLiteral $Source)
-`$Destination = $(ConvertTo-SingleQuotedLiteral $Destination)
-`$TempDir = $(ConvertTo-SingleQuotedLiteral $TempDir)
-`$ParentPid = $ParentPid
-`$CredentialBackend = $(ConvertTo-SingleQuotedLiteral $CredentialBackend)
-try {
+# Puts the program $Source at $Destination once it runs there; a failure leaves
+# the rho that was there. Windows refuses to write over a program that runs, as
+# the daemon does, but lets it be renamed. So the old one moves aside, as
+# `rho update` names it (update_in_place.rs), and rho removes it once nothing
+# runs it.
+function Move-IntoPlace($Source, $Destination) {
+    $Stem = [System.IO.Path]::ChangeExtension($Destination, $null).TrimEnd(".")
+    $Staged = "$Stem.new-$PID.exe"
+    $Aside = "$Stem.old-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())000000-$PID.exe"
     try {
-        `$Process = Get-Process -Id `$ParentPid -ErrorAction SilentlyContinue
-        if (`$Process) {
-            Wait-Process -Id `$ParentPid -ErrorAction SilentlyContinue
+        Copy-Item -Path $Source -Destination $Staged -Force
+        $Runs = try { & $Staged --version | Out-Null; $LASTEXITCODE -eq 0 } catch { $false }
+        if (-not $Runs) { throw "the downloaded rho could not run on this machine; nothing was changed" }
+        $Replaces = Test-Path $Destination
+        if ($Replaces) { [System.IO.File]::Move($Destination, $Aside) }
+        try {
+            [System.IO.File]::Move($Staged, $Destination)
+        } catch {
+            if ($Replaces) { [System.IO.File]::Move($Aside, $Destination) }
+            throw
         }
-    } catch {}
-
-    `$DestinationDir = Split-Path -Parent `$Destination
-    New-Item -ItemType Directory -Force -Path `$DestinationDir | Out-Null
-    Copy-Item -Path `$Source -Destination `$Destination -Force
-    if (`$CredentialBackend) {
-        if (`$CredentialBackend -eq "file") {
-            & `$Destination credential-store probe file
-            if (`$LASTEXITCODE -ne 0) { throw "local file credential storage is unavailable" }
-        }
-        & `$Destination credential-store set `$CredentialBackend
-        if (`$LASTEXITCODE -ne 0) { throw "failed to set credential store to `$CredentialBackend" }
+    } finally {
+        Remove-Item -Force $Staged -ErrorAction SilentlyContinue
     }
-} finally {
-    Remove-Item -Recurse -Force `$TempDir -ErrorAction SilentlyContinue
-}
-"@
-    Set-Content -Path $Helper -Value $HelperContent -Encoding UTF8
-    Start-Process -FilePath "powershell" -ArgumentList @(
-        "-NoProfile",
-        "-File", "`"$Helper`""
-    ) | Out-Null
+    Remove-Item -Force $Aside -ErrorAction SilentlyContinue
 }
 
 # Applies RHO_CREDENTIAL_STORE when set. Otherwise prints the "unset" note only
@@ -233,7 +216,6 @@ $Url = Get-AssetUrl
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) "rho-install-$([System.Guid]::NewGuid())"
 $Archive = Join-Path $TempDir $Asset
 $Checksum = "$Archive.sha256"
-$DeferredCopyStarted = $false
 
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 try {
@@ -255,30 +237,14 @@ try {
     $Destination = Join-Path $InstallDir $BinName
     $FreshInstall = -not (Test-Path $Destination)
 
-    if ($env:RHO_UPDATE_PARENT_PID) {
-        $ParentPid = 0
-        if ([int]::TryParse($env:RHO_UPDATE_PARENT_PID, [ref]$ParentPid) -and $ParentPid -gt 0) {
-            Start-DeferredCopy $Source $Destination $TempDir $ParentPid $env:RHO_CREDENTIAL_STORE
-            $DeferredCopyStarted = $true
-        } else {
-            throw "RHO_UPDATE_PARENT_PID is not a valid process id: $env:RHO_UPDATE_PARENT_PID"
-        }
-    } else {
-        Copy-Item -Path $Source -Destination $Destination -Force
-    }
+    Move-IntoPlace $Source $Destination
 
     $PathChanged = Add-ToUserPath $InstallDir
-    if ($DeferredCopyStarted) {
-        Write-Host "rho update staged for $Destination. It will finish after the current rho process exits."
-    } else {
-        Write-Host "rho installed to $Destination"
-        Set-CredentialStorePreference $Destination $FreshInstall
-    }
+    Write-Host "rho installed to $Destination"
+    Set-CredentialStorePreference $Destination $FreshInstall
     if ($PathChanged) {
         Write-Host "added $InstallDir to your user PATH. restart your terminal if rho is not found."
     }
 } finally {
-    if (-not $DeferredCopyStarted) {
-        Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
-    }
+    Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
 }

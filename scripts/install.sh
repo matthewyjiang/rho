@@ -261,6 +261,19 @@ configure_credential_store() {
   fi
 }
 
+# Puts the program $1 at $2 in one step, once it runs there: an install that
+# fails or ends early leaves the rho that was there, and one that runs keeps
+# its file. Not checked where it was unpacked, which may be mounted noexec.
+put_in_place() {
+  staged="$(mktemp "$2.new.XXXXXX")" || return 1
+  cp "$1" "$staged" && chmod 0755 "$staged" || return 1
+  if ! "$staged" --version >/dev/null; then
+    echo "error: the downloaded rho could not run on this machine; nothing was changed" >&2
+    return 1
+  fi
+  mv -f "$staged" "$2" && staged=""
+}
+
 # Installer entry point. Function-only tests source the lines above this marker.
 need_cmd uname
 need_cmd mktemp
@@ -294,7 +307,11 @@ fi
 target="$(platform)"
 url="$(asset_url "$target")"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT INT TERM
+staged=""
+trap 'rm -rf "$tmp" ${staged:+"$staged"}' EXIT
+# A trap that doesn't exit would let the script go on.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 archive="$tmp/rho.tar.gz"
 echo "downloading $url..."
@@ -333,13 +350,7 @@ else
   install_state=fresh
 fi
 
-if command -v install >/dev/null 2>&1; then
-  install -m 0755 "$tmp/$BIN_NAME" "$install_path"
-else
-  cp "$tmp/$BIN_NAME" "$install_path"
-  chmod 0755 "$install_path"
-fi
-
+put_in_place "$tmp/$BIN_NAME" "$install_path"
 echo "rho installed to $install_path"
 configure_credential_store "$install_path" "$install_state"
 case ":$PATH:" in
