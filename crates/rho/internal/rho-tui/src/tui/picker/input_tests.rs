@@ -137,7 +137,12 @@ fn overlay_picker_with_detail() -> UiPicker {
 fn overlay_focus_routes_scrolling_to_both_panes() {
     let mut picker = overlay_picker_with_detail();
     let mut press = |code: KeyCode| {
-        apply_picker_key(&mut picker, key(code), false, &keys());
+        apply_picker_key(
+            &mut picker,
+            key(code),
+            /*space_confirms*/ false,
+            &keys(),
+        );
         let rows = screen(&mut picker, 100, 24);
         let top = rows.iter().find_map(|row| {
             let (_, line) = row.split_once("line ")?;
@@ -170,7 +175,12 @@ fn overlay_focus_routes_scrolling_to_both_panes() {
 #[test]
 fn pane_focus_keys_are_inert_without_detail() {
     let mut picker = UiPicker::new("plain", vec![item("one")], PickerAction::Config);
-    let effect = apply_picker_key(&mut picker, key(KeyCode::Right), false, &keys());
+    let effect = apply_picker_key(
+        &mut picker,
+        key(KeyCode::Right),
+        /*space_confirms*/ false,
+        &keys(),
+    );
     assert_eq!(effect, PickerKeyEffect::None);
     assert!(!picker.detail_pane_focused());
 }
