@@ -305,25 +305,6 @@ fn normalize_paste_converts_carriage_returns() {
     assert_eq!(normalize_paste("a\r\nb\rc"), "a\nb\nc");
 }
 
-#[test]
-fn secret_input_masks_api_key() {
-    let mut app = test_app();
-    let target = catalog::login_target_for_provider("openai").unwrap();
-    let mut secret = SecretInput::new(target);
-    secret.editor.insert_text("sk-secret-value");
-    app.input_ui.set_composer(ComposerMode::SecretInput(secret));
-
-    let rendered = app
-        .active_lines(60)
-        .iter()
-        .map(line_text)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    assert!(rendered.contains("••••"), "{rendered}");
-    assert!(!rendered.contains("sk-secret-value"), "{rendered}");
-}
-
 #[tokio::test]
 async fn logout_provider_picker_propagates_credential_store_errors() {
     let error = provider_picker::logout_provider_picker(

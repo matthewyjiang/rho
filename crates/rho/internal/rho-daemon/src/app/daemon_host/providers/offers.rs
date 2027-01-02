@@ -4,6 +4,7 @@ use rho_protocol::{
     SetupMethod, SetupPurpose, SetupTarget,
 };
 use rho_providers::{
+    auth::login_dispatch::ProviderAuthentication,
     credentials::CredentialStore,
     model::catalog,
     provider::{
@@ -229,12 +230,17 @@ impl Catalog<'_> {
                 let optional = descriptor
                     .auth_modes()
                     .any(|mode| matches!(mode.auth_kind, ProviderAuthKind::None));
-                fields.push(fields::key(
-                    &target,
-                    name,
-                    descriptor.display_name,
-                    optional,
-                ));
+                let mut field = fields::key(&target, name, descriptor.display_name, optional);
+                if key == SetupKey::None {
+                    if let Ok(Some(source)) =
+                        ProviderAuthentication::reusable_api_key_source(self.store, mode.id)
+                    {
+                        field.required = false;
+                        field.help =
+                            Some(format!("Leave blank to use your {}.", source.login_label));
+                    }
+                }
+                fields.push(field);
             }
             ProviderAuthKind::Command { .. } => {
                 kind = SetupKind::Form;

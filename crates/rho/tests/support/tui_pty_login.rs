@@ -86,14 +86,6 @@ auth = "api-key"
 
     // An alias opens a child of the provider list. A direct command has no parent.
     let step = WaitTimeout::secs(10, "provider method navigation");
-    for (filter, expected) in [("api", "CLIProxyAPI"), ("subscription", "OpenCode")] {
-        harness.type_into_field(filter).unwrap();
-        harness.wait_for_text(expected, step).unwrap();
-        harness.wait_for_text_gone("Anthropic", step).unwrap();
-        for _ in filter.chars() {
-            harness.inject_key(&Key::Backspace).unwrap();
-        }
-    }
     harness.type_into_field("muse").unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
@@ -198,6 +190,78 @@ auth = "api-key"
         !screen.contains("Where should Rho store provider credentials?"),
         "chooser should not reappear after config is set:\n{screen}"
     );
+    assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
+}
+
+/// The rows the open picker lists for `filter`, once it has filtered.
+fn picker_rows(harness: &mut PtyHarness, filter: &str) -> Vec<String> {
+    let prompt = format!("> {filter}");
+    let rows = |screen: &rho_tui_pty::ScreenModel| {
+        let lines = screen.rows_text();
+        let start = lines.iter().position(|line| line.trim() == prompt)?;
+        let end = lines[start..]
+            .iter()
+            .position(|line| line.contains("(1/") || line.contains("no matches"))?;
+        Some(
+            lines[start + 1..start + end]
+                .iter()
+                .map(|line| line.trim_start_matches('→').trim().to_owned())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+        )
+    };
+    harness
+        .wait_for_screen(&prompt, WaitTimeout::secs(10, "filtered"), |screen| {
+            rows(screen).is_some()
+        })
+        .unwrap();
+    rows(harness.screen()).unwrap()
+}
+
+// Covers: a provider is found by its name, company, config id and the names
+// of its sign-ins, and the words nearly every sign-in has ("API key",
+// "account") find no provider by themselves. Runs on the daemon's own
+// catalog, since the labels searched are the daemon's.
+// Owner: `/login` picker
+#[test]
+fn login_search_finds_providers_by_name_company_id_and_sign_in() {
+    let home = IsolatedHome::new().unwrap();
+    let mut harness =
+        PtyHarness::spawn_named(&ollama_plan(&home), "login_provider_search").unwrap();
+    harness
+        .wait_for_text("gpt-5.5", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness.submit_text("/login").unwrap();
+    harness
+        .wait_for_text("Select provider to login", WaitTimeout::secs(10, "picker"))
+        .unwrap();
+    for (filter, expected) in [
+        ("openai", &["OpenAI"][..]),
+        ("custom", &["Custom server"]),
+        ("moonshot", &["Moonshot AI"]),
+        ("xai", &["SpaceXSI"]),
+        ("aws-bedrock", &["AWS Bedrock"]),
+        ("gemini", &["Google"]),
+        ("muse", &["Meta"]),
+        ("codex", &["OpenAI"]),
+        ("chatgpt", &["OpenAI"]),
+        ("kimi", &["Moonshot AI"]),
+        ("zen", &["OpenCode"]),
+        ("subscription", &["Meta", "OpenCode"]),
+        ("claude-code", &["Anthropic"]),
+        ("antigravity", &["Google"]),
+        ("api", &["CLIProxyAPI"]),
+        ("key", &[]),
+        ("account", &[]),
+        ("oauth", &[]),
+    ] {
+        harness.type_into_field(filter).unwrap();
+        assert_eq!(picker_rows(&mut harness, filter), expected, "{filter:?}");
+        for _ in filter.chars() {
+            harness.inject_key(&Key::Backspace).unwrap();
+        }
+    }
+    harness.inject_key(&Key::Esc).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
 }
 

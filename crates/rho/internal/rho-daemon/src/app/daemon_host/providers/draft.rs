@@ -9,7 +9,8 @@ use rho_protocol::{
     SetupMethod, StoreSelectedBy,
 };
 use rho_providers::{
-    credentials::{CredentialStore, CredentialStoreBackend},
+    auth::login_dispatch::ProviderAuthentication,
+    credentials::{CredentialResult, CredentialStore, CredentialStoreBackend},
     provider::{self, CliProxyApi, ProviderAuthKind, KEYLESS_AUTH},
 };
 use rho_sessions::{
@@ -50,6 +51,9 @@ pub(in crate::app::daemon_host) struct Draft {
     pub kind: SetupKind,
     pub account: Option<&'static str>,
     pub previous_key: Option<String>,
+    /// The key to save: the typed one, or a sibling sign-in's that also works
+    /// here. Blank removes the saved one.
+    pub new_key: Option<String>,
 }
 
 impl Draft {
@@ -96,6 +100,7 @@ impl Draft {
             kind: method.kind,
             account: None,
             previous_key: None,
+            new_key: params.key.clone(),
         };
         if let ProviderAuthKind::ApiKey { account, .. } = mode.auth_kind {
             let store = draft.credentials.as_ref();
@@ -146,21 +151,26 @@ impl Draft {
                 {
                     return Err(invalid("key", "Enter an API key."));
                 }
-                let effective = params.key.as_ref().or(draft.previous_key.as_ref());
+                if params.key.is_none() && draft.previous_key.is_none() {
+                    draft.new_key = shared_key(store, mode.id).map_err(|_| failed())?;
+                }
+                let effective = draft.new_key.as_ref().or(draft.previous_key.as_ref());
                 if effective.is_none_or(String::is_empty) {
                     if !descriptor.has_none_auth() {
                         return Err(invalid("key", "Enter an API key."));
                     }
                     draft.auth = KEYLESS_AUTH.into();
                 }
-                if params.key.is_some()
+                if draft.new_key.is_some()
                     && (draft.previous_key.is_some() || effective.is_some_and(|k| !k.is_empty()))
                 {
-                    if method
-                        .target
-                        .store
-                        .as_ref()
-                        .is_none_or(|s| s.selected_by == StoreSelectedBy::Default)
+                    // A shared key is in the store already, so that one is chosen.
+                    if params.key.is_some()
+                        && method
+                            .target
+                            .store
+                            .as_ref()
+                            .is_none_or(|s| s.selected_by == StoreSelectedBy::Default)
                     {
                         return Err(failed());
                     }
@@ -169,6 +179,15 @@ impl Draft {
             }
         }
         Ok(draft)
+    }
+}
+
+/// The saved key of a sign-in that shares its keys with `auth`, as OpenCode's
+/// two plans do.
+fn shared_key(store: &dyn CredentialStore, auth: &str) -> CredentialResult<Option<String>> {
+    match ProviderAuthentication::reusable_api_key_source(store, auth)? {
+        Some(source) => ProviderAuthentication::shared_api_key(store, source, auth),
+        None => Ok(None),
     }
 }
 
@@ -219,6 +238,15 @@ fn apply(config: &mut Config, method: &SetupMethod, params: &Params) -> Result<S
         if method.target.id == CREATE {
             if name == CliProxyApi::NAME || providers.custom.contains_key(name) {
                 return Err(conflict());
+            }
+            if provider::builtin_providers()
+                .iter()
+                .any(|known| known.name == name)
+            {
+                return Err(invalid(
+                    "name",
+                    "Rho already uses that name. Choose another.",
+                ));
             }
             provider::validate_custom_provider_name(name).map_err(|_| {
                 invalid(

@@ -48,8 +48,7 @@ impl App {
                         next: super::login::StoreChoiceNext::Form(form),
                     } => self.open_provider_form(form),
                     InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),
-                    InlineChoicePending::ProxyApi(_)
-                    | InlineChoicePending::RefreshSetupSettings(_)
+                    InlineChoicePending::RefreshSetupSettings(_)
                     | InlineChoicePending::CredentialStore { .. } => {
                         if let Some(parent) = modal.parent_picker {
                             self.set_status_quiet(parent.title.clone());
@@ -179,7 +178,6 @@ impl App {
                     .await?
             }
             InlineChoicePending::SetupModel => self.choose_model_recovery(&value),
-            InlineChoicePending::ProxyApi(setup) => self.select_proxy_api(*setup, &value),
             InlineChoicePending::CredentialStore { next } => {
                 // Resume login with its navigation context, so a subsequent
                 // flow picker can attach to the original provider picker.

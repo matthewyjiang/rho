@@ -10,9 +10,9 @@ use crate::tui::daemon_failure::ask_on;
 use std::sync::Arc;
 
 use rho_protocol::{
-    methods::{AuthKey, AuthLogin, AuthLoginCancel, AuthLogout, McpLogin},
-    AuthKeyParams, AuthKeyResponse, AuthLoginCancelParams, AuthLoginParams, AuthLogoutParams,
-    ClientEnvironment, LoginFlow, LoginId, McpLoginParams,
+    methods::{AuthLogin, AuthLoginCancel, AuthLogout, McpLogin},
+    AuthLoginCancelParams, AuthLoginParams, AuthLogoutParams, ClientEnvironment, LoginFlow,
+    LoginId, McpLoginParams,
 };
 use tokio::sync::mpsc;
 
@@ -62,21 +62,6 @@ impl DaemonSession {
         let status =
             ask_on::<rho_protocol::methods::Status>(&link, &rho_protocol::StatusParams {}).await?;
         Ok(status.credential_store)
-    }
-
-    /// Has the daemon check `key` with its provider and save it for `auth`.
-    pub(in crate::tui) async fn save_key(
-        &self,
-        auth: &str,
-        key: String,
-    ) -> anyhow::Result<AuthKeyResponse> {
-        let params = AuthKeyParams {
-            auth: auth.to_owned(),
-            key,
-            environment: ClientEnvironment::of_this_process(),
-        };
-        let link = self.connected_link().await?;
-        Ok(ask_on::<AuthKey>(&link, &params).await?)
     }
 
     /// Has the daemon delete `auth`'s saved credentials.

@@ -95,8 +95,8 @@ async fn discover(draft: &Draft, params: &Params) -> Result<Discovery, Response>
     let endpoint = draft
         .config
         .provider_model_endpoint(&draft.provider, base.as_ref());
-    let candidate = params
-        .key
+    let candidate = draft
+        .new_key
         .as_deref()
         .map(str::trim)
         .filter(|key| !key.is_empty());
@@ -225,13 +225,14 @@ fn commit(
         let check = Draft::read(current.clone(), params, daemon)?;
         if check.selection != draft.selection
             || check.previous_key != draft.previous_key
+            || check.new_key != draft.new_key
             || check.auth != draft.auth
             || check.account != draft.account
         {
             return Err(conflict());
         }
         if let Some(account) = draft.account {
-            let key = params.key.as_deref().ok_or_else(conflict)?.trim();
+            let key = draft.new_key.as_deref().ok_or_else(conflict)?.trim();
             if key.is_empty() {
                 draft
                     .credentials

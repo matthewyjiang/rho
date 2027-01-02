@@ -271,32 +271,8 @@ impl App {
         if self.open_setup_methods(value, terminal).await? {
             return Ok(());
         }
-        // A single-method group short-circuits to that method's value,
-        // which may name the external runtime or new-host onboarding
-        // rather than a group id.
-        let value = match SignInTarget::parse(value) {
-            SignInTarget::Provider(provider) => provider,
-            target => return self.start_sign_in(target, terminal).await,
-        };
-        if value == rho_providers::provider::CliProxyApi::NAME {
-            return self.start_login_for_provider(&value, terminal).await;
-        }
-        let Some(group) = catalog::login_group(&value) else {
-            self.fail_sign_in(
-                "login failed",
-                format!("unsupported login provider group '{value}'"),
-            );
-            return Ok(());
-        };
-        match provider_picker::login_group_next(group) {
-            provider_picker::LoginGroupNext::Provider(provider) => {
-                self.start_login_for_provider(&provider, terminal).await
-            }
-            provider_picker::LoginGroupNext::MethodPicker(child) => {
-                self.open_child_picker(*child);
-                Ok(())
-            }
-        }
+        self.start_sign_in(SignInTarget::parse(value), terminal)
+            .await
     }
 
     fn take_picker_parent_after_selection(

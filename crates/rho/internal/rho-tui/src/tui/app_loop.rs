@@ -589,7 +589,6 @@ impl App {
             ComposerMode::Input
             | ComposerMode::Picker(_)
             | ComposerMode::Side
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::TextInput(_)
             | ComposerMode::InteractivePending(_)

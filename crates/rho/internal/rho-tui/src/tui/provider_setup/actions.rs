@@ -8,10 +8,11 @@ use crate::tui::{
     App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoicePending,
 };
 use rho_protocol::{
-    methods::ProviderSetup, ModelListKind, ModelListRefresh, ModelRefreshOutcome,
+    methods::ProviderSetup, LoginFlow, ModelListKind, ModelListRefresh, ModelRefreshOutcome,
     ProviderSetupResponse, SetupInput, SetupKey, SetupKind, SetupMethod,
 };
 use rho_providers::{
+    auth::browser::BrowserAvailability,
     model::catalog::{self, LoginTarget},
     provider::KEYLESS_AUTH,
 };
@@ -160,8 +161,12 @@ impl App {
             {
                 return Ok(());
             }
-            let params = form.params();
+            let mut params = form.params();
             if form.method.kind == SetupKind::Login {
+                params.flow = Some(match BrowserAvailability::from_process() {
+                    BrowserAvailability::Graphical => LoginFlow::Browser,
+                    BrowserAvailability::Headless => LoginFlow::DeviceCode,
+                });
                 let target = LoginTarget {
                     provider: form.method.provider.clone().unwrap_or_default(),
                     auth: form.method.auth.clone().unwrap_or_default(),

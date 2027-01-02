@@ -5,7 +5,7 @@ mod render;
 use super::{
     background_tasks::{SessionOutput, TaskId},
     daemon_failure::ask_on,
-    login_target::{self, LoginPlacement, SignInTarget},
+    login_target,
     provider_picker::{self, LoginPurpose},
     App, ComposerMode, DefaultTerminal, InlineChoice, InlineChoicePending, PickerItem, UiPicker,
 };
@@ -25,6 +25,8 @@ pub(super) enum SetupFailure {
     Unconfirmed,
     Unsupported,
     Catalog,
+    /// The daemon predates `setup` in `rho/provider/list`.
+    OldDaemon,
 }
 
 pub(super) struct Loaded {
@@ -52,6 +54,10 @@ impl App {
                 "Couldn't load providers. Try again.",
                 "could not load providers: Rho did not return the list; try again",
             ),
+            SetupFailure::OldDaemon => (
+                "Rho is still running an older version. Run rho daemon restart, then try again.",
+                "could not load providers: Rho is still running an older version; run rho daemon restart, then try again",
+            ),
         };
         self.note_in_setup(super::setup_screen::NoticeTone::Error, notice);
         self.insert_entry(&super::Entry::Error(transcript.into()));
@@ -66,9 +72,12 @@ impl App {
             let link = link.await.map_err(|_| SetupFailure::Catalog)?;
             let params = ProviderListParams::for_setup(ClientEnvironment::of_this_process());
             match ask_on::<ProviderList>(&link, &params).await {
-                Ok(response) => Ok(response.providers),
+                Ok(response) if response.providers.iter().any(|entry| entry.setup.is_some()) => {
+                    Ok(response.providers)
+                }
+                Ok(_) => Err(SetupFailure::OldDaemon),
                 Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
-                    Ok(Vec::new())
+                    Err(SetupFailure::OldDaemon)
                 }
                 Err(_) => Err(SetupFailure::Catalog),
             }
@@ -124,18 +133,6 @@ impl App {
             }
         };
         self.input_ui.set_composer(ComposerMode::Input);
-        if !entries.iter().any(|entry| entry.setup.is_some()) {
-            if let Some(value) = loaded.requested {
-                return self
-                    .start_sign_in(SignInTarget::parse(&value), terminal)
-                    .await;
-            }
-            self.input_ui
-                .set_composer(ComposerMode::Picker(provider_picker::login_group_picker(
-                    loaded.purpose,
-                )));
-            return Ok(());
-        }
         self.provider_offers = entries;
         if let Some(value) = loaded.requested {
             if let Some(method) = self.setup_method(&value) {
@@ -144,56 +141,10 @@ impl App {
             if self.open_setup_methods(&value, terminal).await? {
                 return Ok(());
             }
-            return self
-                .start_sign_in(SignInTarget::parse(&value), terminal)
-                .await;
+            self.report_unknown_provider(&value);
+            return Ok(());
         }
-        let mut items = self
-            .provider_offers
-            .iter()
-            .filter_map(|entry| {
-                let offer = entry.setup.as_ref()?;
-                if loaded.purpose == LoginPurpose::RhoModels
-                    && offer.purpose == SetupPurpose::Decision
-                {
-                    return None;
-                }
-                let mut item = PickerItem::new(entry.name.clone(), entry.id.clone());
-                item.search_terms = provider_picker::login_group_search_terms(
-                    &entry.id,
-                    offer
-                        .methods
-                        .iter()
-                        .filter_map(|method| method.auth.as_deref()),
-                );
-                for method in &offer.methods {
-                    let generic = method
-                        .auth
-                        .as_deref()
-                        .and_then(rho_providers::model::catalog::generic_login_method_prompt);
-                    if !generic.is_some_and(|prompt| prompt.eq_ignore_ascii_case(&method.label)) {
-                        item.search_terms.push(method.label.clone());
-                    }
-                    item.search_terms.extend(method.provider.iter().cloned());
-                    for field in &method.fields {
-                        if let rho_protocol::SetupInput::Choice { options, .. } = &field.input {
-                            item.search_terms
-                                .extend(options.iter().map(|o| o.label.clone()));
-                        }
-                    }
-                }
-                Some(item)
-            })
-            .collect::<Vec<_>>();
-        if loaded.purpose == LoginPurpose::AnySignIn {
-            items.extend(
-                login_target::external_login_methods()
-                    .into_iter()
-                    .filter(|m| m.placement == LoginPlacement::OwnRow)
-                    .map(provider_picker::external_login_picker_item),
-            );
-        }
-        super::sort_items_by_ascii_label(&mut items);
+        let items = provider_picker::provider_rows(&self.provider_offers, loaded.purpose);
         self.input_ui
             .set_composer(ComposerMode::Picker(UiPicker::login_group(
                 "Select provider to login",
@@ -201,6 +152,26 @@ impl App {
             )));
         self.set_status("select provider to login");
         Ok(())
+    }
+
+    fn report_unknown_provider(&mut self, value: &str) {
+        let commands = self
+            .provider_offers
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .filter(|id| !id.starts_with('+'))
+            .chain(
+                login_target::external_login_methods()
+                    .iter()
+                    .map(|method| method.value),
+            )
+            .map(|id| format!("/login {id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.fail_sign_in(
+            "login failed",
+            format!("unsupported login provider '{value}'. Use {commands}"),
+        );
     }
 
     pub(super) fn setup_method(&self, value: &str) -> Option<SetupMethod> {

@@ -460,7 +460,6 @@ impl App {
         self.retain_composer_window(&mut body, 0..usize::from(origin.height));
         let cursor = match self.input_ui.composer() {
             ComposerMode::Picker(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_) => Some(body.cursor),

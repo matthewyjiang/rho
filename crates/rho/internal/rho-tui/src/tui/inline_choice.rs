@@ -122,7 +122,6 @@ pub(super) enum InlineChoicePending {
         requested: Option<String>,
     },
     ProviderForm(Box<super::provider_setup::Form>),
-    ProxyApi(Box<rho_sessions::config::ProxySetup>),
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
@@ -194,7 +193,6 @@ impl InlineChoicePending {
             | Self::RetryProviders { .. }
             | Self::ProviderForm(_)
             | Self::SetupModel
-            | Self::ProxyApi(_)
             | Self::CredentialStore { .. }
             | Self::RefreshSetupSettings(_)
             | Self::ClaudeCodeLogin

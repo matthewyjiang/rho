@@ -5,9 +5,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_sessions::keybindings::ReservedComposerKey;
 
 use super::{
-    masked_input::{apply_masked_key, MaskedKey},
-    text_input::TextInputTarget,
-    App, ComposerMode, PendingLoginComposer, PendingLoginFinish, PendingLoginStage,
+    text_input::TextInputTarget, App, ComposerMode, PendingLoginComposer, PendingLoginFinish,
+    PendingLoginStage,
 };
 
 impl App {
@@ -70,45 +69,7 @@ impl App {
         Ok(true)
     }
 
-    pub(super) async fn handle_secret_key(
-        &mut self,
-        key: KeyEvent,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<bool> {
-        match self.apply_secret_key(key) {
-            SecretKeyResult::NotSecret => Ok(false),
-            SecretKeyResult::Handled => {
-                self.clear_transient_key_state();
-                Ok(true)
-            }
-            SecretKeyResult::Submit(submission) => {
-                self.clear_transient_key_state();
-                self.submit_api_key_login(*submission, terminal).await?;
-                Ok(true)
-            }
-        }
-    }
-
-    /// Apply a keystroke to API-key secret input.
-    fn apply_secret_key(&mut self, key: KeyEvent) -> SecretKeyResult {
-        let ComposerMode::SecretInput(secret) = self.input_ui.composer_mut() else {
-            return SecretKeyResult::NotSecret;
-        };
-        match apply_masked_key(&mut secret.editor, key) {
-            MaskedKey::Handled => SecretKeyResult::Handled,
-            MaskedKey::Submit => {
-                let submission = secret.submission();
-                self.input_ui.set_composer(ComposerMode::Input);
-                SecretKeyResult::Submit(Box::new(submission))
-            }
-            MaskedKey::Cancel => {
-                self.restore_after_cancelled_login();
-                SecretKeyResult::Handled
-            }
-        }
-    }
-
-    /// Keys for the line editor of a setting, agent field, or login step.
+    /// Keys for the line editor of a setting or agent field.
     /// Runs the same whether or not a turn is under way.
     pub(super) async fn handle_text_input_key(
         &mut self,
@@ -172,11 +133,6 @@ impl App {
             }
             TextInputTarget::Extension { edit, .. } => self.commit_extension_input(edit, value),
             TextInputTarget::AgentField(field) => self.commit_agent_text_input(field, value)?,
-            TextInputTarget::CustomHost(step) => {
-                if let Some(sign_in) = self.submit_custom_host_step(step, value)? {
-                    self.start_aws_sign_in(sign_in, terminal).await?;
-                }
-            }
             TextInputTarget::Machines { input, .. } => self.commit_machines_input(input, &value)?,
         }
         Ok(true)
@@ -194,7 +150,6 @@ impl App {
                 self.close_setting_input();
             }
             TextInputTarget::AgentField(field) => self.reopen_agent_field_picker(field.value()),
-            TextInputTarget::CustomHost(_) => self.cancel_custom_host_step(),
         }
         Ok(true)
     }
@@ -214,12 +169,6 @@ impl App {
             f(input);
         }
     }
-}
-
-enum SecretKeyResult {
-    NotSecret,
-    Handled,
-    Submit(Box<super::login::ApiKeySubmission>),
 }
 
 #[cfg(test)]

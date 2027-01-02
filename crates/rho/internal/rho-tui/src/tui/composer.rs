@@ -12,7 +12,6 @@ use super::{
     composer_vim::{TextChange, VimMode, VimOutcome},
     conversation::Focus,
     daemon_gate::{command_route, CommandRoute},
-    login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
     PanelOverlay, PasteBurstEnter, PasteBurstKey, PasteSegment,
@@ -86,7 +85,6 @@ impl App {
                 questionnaire.insert_char('\n');
             }
             ComposerMode::Approval(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
@@ -127,7 +125,6 @@ impl App {
                 questionnaire.accepts_paste_burst_char(ch)
             }
             ComposerMode::Approval(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
@@ -150,7 +147,6 @@ impl App {
                         && questionnaire.accepts_pending_paste_burst_enter())
             }
             ComposerMode::Approval(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_)
@@ -569,7 +565,6 @@ impl App {
                 Focus::Search(search) => search.insert_text(text),
                 Focus::Cards(_) => {}
             },
-            ComposerMode::SecretInput(secret) => secret.editor.insert_text(text),
             ComposerMode::InlineChoice(super::InlineChoiceModal {
                 pending: super::InlineChoicePending::ProviderForm(form),
                 choice,
@@ -609,10 +604,6 @@ impl App {
                 ..
             }) => {
                 form.paste(choice, &text);
-                return;
-            }
-            ComposerMode::SecretInput(SecretInput { editor, .. }) => {
-                editor.insert_text(&text);
                 return;
             }
             ComposerMode::SecretAsk(ask) => {

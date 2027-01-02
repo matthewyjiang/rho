@@ -10,7 +10,6 @@ use super::{
     inline_choice::InlineChoiceModal,
     inline_shell::InlineShellMode,
     limits_command,
-    login::SecretInput,
     markdown::{CodeFenceState, StreamLineStart},
     picker::UiPicker,
     questionnaire::QuestionnaireComposer,
@@ -228,7 +227,6 @@ pub(super) enum ComposerMode {
     #[default]
     Input,
     Picker(UiPicker),
-    SecretInput(SecretInput),
     ProxyMonitor(Box<super::proxy_monitor::Wizard>),
     /// A daemon's secret ask: a masked field whose value goes only to the
     /// daemon.
@@ -263,7 +261,6 @@ impl ComposerMode {
             Self::Approval(_) | Self::Questionnaire(_) | Self::SecretAsk(_) => true,
             Self::Input
             | Self::Picker(_)
-            | Self::SecretInput(_)
             | Self::ProxyMonitor(_)
             | Self::TextInput(_)
             | Self::InteractivePending(_)
