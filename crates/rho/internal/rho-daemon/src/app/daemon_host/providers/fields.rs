@@ -28,9 +28,7 @@ pub(super) fn key(
     let in_rust = match provider {
         "google" => Some("https://aistudio.google.com/app/apikey"),
         "meta" => Some("https://dev.meta.ai/"),
-        "mistral" => Some("https://console.mistral.ai/api-keys"),
         "ollama-cloud" => Some("https://ollama.com/settings/keys"),
-        "opencode" | "opencode-go" => Some("https://opencode.ai/auth"),
         _ => None,
     };
     let page = key_page(provider).or(in_rust.map(|url| KeyPage { url, hint: None }));

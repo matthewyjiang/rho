@@ -210,12 +210,9 @@ impl From<Value> for Entry {
             {
                 Some(plugin) => Eligibility::Supported(Route::Plugin {
                     id: plugin.into(),
-                    provider: match entry["quota_provider"].as_str() {
-                        Some("claude") => Some(LimitsProxyProvider::Claude),
-                        Some("codex") => Some(LimitsProxyProvider::Codex),
-                        Some("mistral") => Some(LimitsProxyProvider::Mistral),
-                        _ => None,
-                    },
+                    provider: LimitsProxyProvider::deserialize(&entry["quota_provider"])
+                        .ok()
+                        .filter(|known| *known != LimitsProxyProvider::Unknown),
                 }),
                 None => Eligibility::Unsupported,
             }

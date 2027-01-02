@@ -3,6 +3,16 @@ use serde_json::json;
 
 use super::super::tests::TestStore;
 use super::*;
+use rho_providers::credentials::{save_xai_tokens, XaiTokens};
+
+fn xai_tokens(access_token: &str) -> XaiTokens {
+    XaiTokens {
+        access_token: access_token.into(),
+        refresh_token: None,
+        expires_at_unix: None,
+        id_token: None,
+    }
+}
 
 // Covers: observed rows retain their age and can have no percentage; the
 // last probe removes older plan-only windows. Unknown text isn't safe wire copy.
@@ -53,7 +63,7 @@ fn observed_windows_keep_their_ages_and_only_known_labels() {
 // Owner: provider conversion through cache promotion.
 #[tokio::test]
 async fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
-    use super::super::{file_bars, tests::kimi_code, OpenCodeGoUsagePayload, XaiBillingPayload};
+    use super::super::{file_bars, tests::file_limits, XaiBillingPayload};
     let mixed = json!({
         "limits": [{"detail":{"limit":100,"remaining":25,"resetTime":"invalid"}}],
         "usage":{"limit":100,"remaining":0,"resetTime":"2026-01-02T03:04:05Z"}
@@ -62,15 +72,14 @@ async fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
     let malformed: XaiBillingPayload =
         serde_json::from_value(json!({"creditUsagePercent":12,"billingPeriodEnd":"invalid"}))
             .unwrap();
-    let absent: OpenCodeGoUsagePayload =
-        serde_json::from_value(json!({"usage":{"rolling":{"percent":10}}})).unwrap();
-    let missing: OpenCodeGoUsagePayload =
-        serde_json::from_value(json!({"usage":{"rolling":{"status":"rate-limited"}}})).unwrap();
+    let (kimi, opencode) = (file_limits("kimi-code"), file_limits("opencode-go"));
+    let absent = json!({"usage":{"rolling":{"percent":10}}});
+    let missing = json!({"usage":{"rolling":{"status":"rate-limited"}}});
     for (report, expected) in [
-        (file_bars(kimi_code(), mixed).await, vec![Some(0.)]),
-        (file_bars(kimi_code(), nonsense).await, vec![]),
+        (file_bars(kimi, mixed).await, vec![Some(0.)]),
+        (file_bars(kimi, nonsense).await, vec![]),
         (Ok(malformed.windows()), vec![]),
-        (Ok(missing.windows()), vec![]),
+        (file_bars(opencode, missing).await, vec![]),
     ] {
         let slot = Slot::default();
         let binding = Binding::Credentials([1; 32]);
@@ -98,7 +107,7 @@ async fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
         }
         assert_eq!(slot.last(binding), Some(previous));
     }
-    assert!(!absent.windows().partial);
+    assert!(!file_bars(opencode, absent).await.unwrap().partial);
 }
 
 // Covers: a settings change while a provider is answering must not publish
@@ -106,12 +115,11 @@ async fn unusable_reported_meters_are_partial_but_absent_meters_are_not() {
 // Owner: daemon credential selection and publication fence.
 #[tokio::test]
 async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
-    use rho_providers::credentials::save_provider_api_key;
     use std::sync::Mutex;
 
     let store = |secret| {
         let store = Arc::new(TestStore::default());
-        save_provider_api_key(store.as_ref(), "opencode-go", secret).unwrap();
+        save_xai_tokens(store.as_ref(), &xai_tokens(secret)).unwrap();
         store as Arc<dyn CredentialStore>
     };
     for pinned in [false, true] {
@@ -134,14 +142,14 @@ async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
         let (started, waiting) = tokio::sync::oneshot::channel();
         let (release, answer) = tokio::sync::oneshot::channel();
         let fetch = async {
-            let (store, tokens, source) = configured::<OpenCodeGoUsage>(credentials.clone())
+            let (store, tokens, source) = configured::<XaiUsage>(credentials.clone())
                 .await
                 .unwrap()
                 .unwrap();
             started.send(()).unwrap();
             let result = answer.await.unwrap();
-            let row = UsageProviderKind::OpenCodeGo.section();
-            let published = settle::<OpenCodeGoUsage>(
+            let row = UsageProviderKind::Xai.section();
+            let published = settle::<XaiUsage>(
                 &credentials,
                 &slot,
                 row,
@@ -169,11 +177,10 @@ async fn switching_store_during_refresh_invalidates_only_a_default_selection() {
 // Owner: credential binding and refresh coalescing.
 #[tokio::test]
 async fn a_stored_key_cannot_join_an_environment_refresh() {
-    use rho_providers::credentials::save_provider_api_key;
     let store = TestStore::default();
-    save_provider_api_key(&store, "opencode-go", "initial").unwrap();
+    save_xai_tokens(&store, &xai_tokens("initial")).unwrap();
     let binding = |value| {
-        let (tokens, source) = OpenCodeGoUsage::configured_tokens_from(&store, value)
+        let (tokens, source) = XaiUsage::configured_tokens_from(&store, value)
             .unwrap()
             .unwrap();
         key(/*pinned*/ false, &store, Some(source), &tokens)
@@ -182,11 +189,11 @@ async fn a_stored_key_cannot_join_an_environment_refresh() {
     let (go, wait) = tokio::sync::oneshot::channel();
     let read = slot.refresh(binding(Some("initial".into())), async {
         wait.await.unwrap();
-        Some(UsageProviderKind::OpenCodeGo.section())
+        Some(UsageProviderKind::Xai.section())
     });
     let replace = async {
         let stored = slot.refresh(binding(None), async { panic!("concurrent probe") });
-        save_provider_api_key(&store, "opencode-go", "replacement").unwrap();
+        save_xai_tokens(&store, &xai_tokens("replacement")).unwrap();
         go.send(()).unwrap();
         stored.await
     };
@@ -222,7 +229,7 @@ async fn snapshot_is_discarded_when_the_default_store_changes() {
         agy: false,
     };
     let limits = Limits {
-        slots: [UsageProviderKind::Codex, UsageProviderKind::OpenCodeGo]
+        slots: [UsageProviderKind::Codex, UsageProviderKind::Xai]
             .into_iter()
             .map(|kind| (kind, Slot::default()))
             .collect(),

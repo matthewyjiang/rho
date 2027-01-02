@@ -17,8 +17,8 @@ use rho_sessions::credential_store::renewals::usage_renewal;
 use {
     rho_providers::auth::xai_token::refresh_xai_tokens,
     rho_providers::credentials::{
-        load_codex_tokens, load_provider_api_key, load_xai_tokens, save_refreshed_xai_tokens,
-        CodexTokens, CredentialStore, XaiTokens,
+        load_codex_tokens, load_xai_tokens, save_refreshed_xai_tokens, CodexTokens,
+        CredentialStore, XaiTokens,
     },
     rho_providers::provider::XAI_TOKENS_ACCOUNT,
     rho_providers::provider_limits::{Bar, BarWindow, LimitsLogin, ProviderLimits},
@@ -30,7 +30,6 @@ const CODEX_ACCOUNT_HEADER: &str = "ChatGPT-Account-Id";
 const XAI_BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const XAI_TOKEN_AUTH_HEADER: &str = "xai-grok-cli";
 const XAI_CLIENT_VERSION: &str = "0.2.93";
-const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ProviderUsageLimits {
@@ -98,7 +97,6 @@ pub enum UsageProviderKind {
     Codex,
     /// A provider whose file reads its limits, by id.
     File(&'static str),
-    OpenCodeGo,
     Xai,
     /// `agy usage --json`, when `agy` is on the user's `PATH`.
     Antigravity,
@@ -560,70 +558,6 @@ impl UsageProvider for XaiUsage {
     }
 }
 
-struct OpenCodeGoUsage;
-
-#[derive(Clone, PartialEq, Eq, Serialize)]
-struct OpenCodeGoKey(String);
-
-/// Redacted so assertion and log output never print the secret; credential
-/// types in this codebase must not expose their value through `Debug`.
-impl std::fmt::Debug for OpenCodeGoKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("OpenCodeGoKey(redacted)")
-    }
-}
-
-impl OpenCodeGoUsage {
-    fn configured_tokens_from(
-        store: &dyn CredentialStore,
-        env_api_key: Option<String>,
-    ) -> ConfiguredTokens<OpenCodeGoKey, TokenAuthSource> {
-        if let Some(api_key) = env_api_key.filter(|key| !key.trim().is_empty()) {
-            return Ok(Some((OpenCodeGoKey(api_key), TokenAuthSource::Env)));
-        }
-        Ok(load_provider_api_key(store, "opencode-go")?
-            .filter(|key| !key.trim().is_empty())
-            .map(|key| (OpenCodeGoKey(key), TokenAuthSource::Store)))
-    }
-}
-
-impl UsageProvider for OpenCodeGoUsage {
-    type Tokens = OpenCodeGoKey;
-    type Payload = OpenCodeGoUsagePayload;
-
-    const PROVIDER: &'static str = "OpenCode Go";
-    const LOGIN: &'static str = "/login opencode-go";
-    const URL: &'static str = OPENCODE_GO_USAGE_URL;
-
-    fn configured_tokens(
-        store: &dyn CredentialStore,
-    ) -> ConfiguredTokens<OpenCodeGoKey, TokenAuthSource> {
-        Self::configured_tokens_from(store, store.environment_variable("OPENCODE_API_KEY"))
-    }
-
-    fn authorize(
-        request: reqwest::RequestBuilder,
-        tokens: &OpenCodeGoKey,
-    ) -> reqwest::RequestBuilder {
-        request
-            .bearer_auth(&tokens.0)
-            .header(reqwest::header::ACCEPT, "application/json")
-    }
-
-    fn refresh<'a>(
-        _client: &'a reqwest::Client,
-        _store: &'a dyn CredentialStore,
-        _tokens: &'a OpenCodeGoKey,
-        _source: TokenAuthSource,
-    ) -> RefreshFuture<'a, OpenCodeGoKey> {
-        Box::pin(async move { Ok(None) })
-    }
-
-    fn windows(payload: OpenCodeGoUsagePayload) -> ProviderUsageLimits {
-        payload.windows()
-    }
-}
-
 #[derive(Deserialize)]
 struct CodexUsagePayload {
     rate_limit: Option<CodexRateLimit>,
@@ -717,58 +651,6 @@ impl XaiBillingPayload {
             resets_at_unix: Some(resets_at_unix),
             note: None,
         })])
-    }
-}
-
-#[derive(Deserialize)]
-struct OpenCodeGoUsagePayload {
-    usage: Option<OpenCodeGoUsageWindows>,
-}
-
-#[derive(Deserialize)]
-struct OpenCodeGoUsageWindows {
-    rolling: Option<OpenCodeGoUsageWindow>,
-    weekly: Option<OpenCodeGoUsageWindow>,
-    monthly: Option<OpenCodeGoUsageWindow>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OpenCodeGoUsageWindow {
-    status: Option<String>,
-    percent: Option<f64>,
-    resets_at: Option<String>,
-}
-
-impl OpenCodeGoUsagePayload {
-    fn windows(self) -> ProviderUsageLimits {
-        let Some(usage) = self.usage else {
-            return ProviderUsageLimits::default();
-        };
-        ProviderUsageLimits::reported(
-            [
-                ("5-hour", usage.rolling),
-                ("Weekly", usage.weekly),
-                ("Monthly", usage.monthly),
-            ]
-            .into_iter()
-            .filter_map(|(label, window)| window.map(|window| window.into_window(label))),
-        )
-    }
-}
-
-impl OpenCodeGoUsageWindow {
-    fn into_window(self, label: &str) -> Option<UsageLimitWindow> {
-        let used = self.percent?;
-        Some(UsageLimitWindow {
-            label: label.into(),
-            remaining_percent: Some((100.0 - used).clamp(0.0, 100.0)),
-            resets_at_unix: self.resets_at.as_deref().and_then(parse_unix_timestamp),
-            note: match self.status.as_deref() {
-                Some("rate-limited") => Some("rate-limited".into()),
-                _ => None,
-            },
-        })
     }
 }
 

@@ -16,7 +16,7 @@ fn catalog_toggle_and_explicit_effort_shape_chat_requests() {
     let cache = tempfile::tempdir().unwrap();
     models_dev::with_models_dev_cache_dir_for_tests(cache.path().to_path_buf(), || {
         for (provider, dialect) in [
-            ("opencode-go", OpenAiCompatibleDialect::Standard),
+            ("opencode-go", builtin_dialect("opencode-go")),
             ("qwen-token-plan", builtin_dialect("qwen-token-plan")),
             ("openrouter", builtin_dialect("openrouter")),
         ] {

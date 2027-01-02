@@ -802,6 +802,9 @@ struct OpenAiModel {
     /// Mistral flags each listed model's capabilities, and lists embedding,
     /// OCR, and moderation models next to chat models.
     capabilities: Option<serde_json::Value>,
+    /// What OpenCode says each listed model is for.
+    #[serde(rename = "type")]
+    kind: Option<String>,
     /// Other ids for the same model (Mistral, xAI). Optional so `null` from
     /// other gateways does not fail the whole listing.
     #[serde(default)]
@@ -818,6 +821,12 @@ impl OpenAiModel {
     /// False only when the listing says the model cannot chat or call tools.
     /// Hosts that publish no capability flags keep every model.
     fn serves_tool_chat(&self) -> bool {
+        if let Some(
+            "decision" | "embedding" | "image" | "realtime" | "speech" | "transcription" | "video",
+        ) = self.kind.as_deref()
+        {
+            return false;
+        }
         let Some(capabilities) = &self.capabilities else {
             return true;
         };

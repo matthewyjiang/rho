@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 
 use super::{
     antigravity as agy, claude_probe as usage_probe, now_unix, CodexUsage, CredentialStore,
-    LimitsLogin, OpenCodeGoUsage, ProviderLimits, ProviderUsageLimits, TokenAuthSource,
-    TokenUsageSource, UsageProvider, UsageProviderKind, XaiUsage,
+    LimitsLogin, ProviderLimits, ProviderUsageLimits, TokenAuthSource, TokenUsageSource,
+    UsageProvider, UsageProviderKind, XaiUsage,
 };
 use crate::usage_limits_cache::{Binding, Slot};
 use rho_other_agents::claude_runtime::{
@@ -54,7 +54,7 @@ impl Default for Limits {
             .iter()
             .map(|limits| File(limits.provider.name));
         Self {
-            slots: [Codex, OpenCodeGo, Xai, Antigravity, ClaudeCode]
+            slots: [Codex, Xai, Antigravity, ClaudeCode]
                 .into_iter()
                 .chain(files)
                 .map(|kind| (kind, Slot::default()))
@@ -73,7 +73,6 @@ impl UsageProviderKind {
                 let provider = rho_providers::provider::provider_descriptor(id);
                 (id, provider.map_or(id, |provider| provider.display_name))
             }
-            Self::OpenCodeGo => ("opencode-go", OpenCodeGoUsage::PROVIDER),
             Self::Xai => ("xai", XaiUsage::PROVIDER),
             Self::Antigravity => ("antigravity", agy::PROVIDER),
             Self::ClaudeCode => ("claude-code", "Claude Code"),
@@ -161,10 +160,6 @@ impl Limits {
                         Some(limits) => self.file(limits, slot, row, credentials, live).await,
                         None => None,
                     }
-                }
-                UsageProviderKind::OpenCodeGo => {
-                    self.http::<OpenCodeGoUsage>(slot, row, credentials, live)
-                        .await
                 }
                 UsageProviderKind::Xai => self.http::<XaiUsage>(slot, row, credentials, live).await,
             };

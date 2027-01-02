@@ -7,7 +7,7 @@ use tokio::{
 };
 
 use super::*;
-use rho_providers::credentials::{save_provider_api_key, save_xai_tokens, CredentialResult};
+use rho_providers::credentials::{save_xai_tokens, CredentialResult};
 
 #[derive(Default)]
 pub(super) struct TestStore {
@@ -161,10 +161,10 @@ async fn codex_source_sends_oauth_and_account_headers() {
     );
 }
 
-pub(super) fn kimi_code() -> &'static ProviderLimits {
+pub(super) fn file_limits(provider: &str) -> &'static ProviderLimits {
     let mut files = ProviderLimits::all().iter();
     files
-        .find(|limits| limits.provider.name == "kimi-code")
+        .find(|limits| limits.provider.name == provider)
         .unwrap()
 }
 
@@ -207,7 +207,10 @@ async fn parses_kimi_weekly_and_rolling_windows() {
     });
 
     assert_eq!(
-        file_bars(kimi_code(), answer).await.unwrap().windows,
+        file_bars(file_limits("kimi-code"), answer)
+            .await
+            .unwrap()
+            .windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),
@@ -298,9 +301,9 @@ async fn xai_source_sends_oauth_cli_headers() {
 // Covers: OpenCode Go reports used percent; bars must show remaining, skip
 // incomplete windows, and keep a rate-limited note.
 // Owner: usage limit parser
-#[test]
-fn parses_opencode_go_windows_from_used_percent() {
-    let payload: OpenCodeGoUsagePayload = serde_json::from_value(serde_json::json!({
+#[tokio::test]
+async fn parses_opencode_go_windows_from_used_percent() {
+    let answer = serde_json::json!({
         "usage": {
             "rolling": {
                 "status": "ok",
@@ -316,11 +319,13 @@ fn parses_opencode_go_windows_from_used_percent() {
                 "status": "ok"
             }
         }
-    }))
-    .unwrap();
+    });
 
     assert_eq!(
-        payload.windows().windows,
+        file_bars(file_limits("opencode-go"), answer)
+            .await
+            .unwrap()
+            .windows,
         vec![
             UsageLimitWindow {
                 label: "5-hour".into(),
@@ -343,16 +348,5 @@ fn parses_opencode_go_windows_from_used_percent() {
                 note: Some("rate-limited".into()),
             },
         ]
-    );
-}
-
-#[test]
-fn blank_opencode_go_env_key_falls_back_to_stored_api_key() {
-    let store = TestStore::default();
-    save_provider_api_key(&store, "opencode-go", "stored-key").unwrap();
-
-    assert_eq!(
-        OpenCodeGoUsage::configured_tokens_from(&store, Some("  ".into())).unwrap(),
-        Some((OpenCodeGoKey("stored-key".into()), TokenAuthSource::Store))
     );
 }
