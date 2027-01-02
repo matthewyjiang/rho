@@ -322,7 +322,7 @@ async fn a_refused_connection_that_serves_a_restart_is_kept() {
     refused.restart().await.unwrap();
     assert_eq!(
         refusal.connection,
-        Some(RefusedConnection::new(false, true))
+        Some(RefusedConnection::new(/*update*/ false, /*restart*/ true))
     );
     assert_eq!(daemon.await.unwrap(), DAEMON_RESTART);
 

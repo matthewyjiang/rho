@@ -1528,7 +1528,7 @@ async fn a_refused_frontend_checks_for_an_update() {
     assert_eq!(
         refusal.connection,
         Some(
-            RefusedConnection::new(true, true)
+            RefusedConnection::new(/*update*/ true, /*restart*/ true)
                 .with_update_check(true)
                 .with_release_channels(true)
         )
@@ -2025,7 +2025,9 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
         connection: None,
     };
     let still_serving = |refusal| VersionMismatch {
-        connection: Some(RefusedConnection::new(false, true)),
+        connection: Some(RefusedConnection::new(
+            /*update*/ false, /*restart*/ true,
+        )),
         ..refusal
     };
 

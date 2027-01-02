@@ -292,9 +292,12 @@ impl Connection {
                 let caller = Caller::with_streams(self.this, client, self.streams.clone());
                 self.state = Handshake::Refused(caller);
                 let features = service.features();
-                RefusedConnection::new(features.contains(&DaemonFeature::DaemonUpdate), true)
-                    .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
-                    .with_release_channels(features.contains(&DaemonFeature::ReleaseChannels))
+                RefusedConnection::new(
+                    features.contains(&DaemonFeature::DaemonUpdate),
+                    /*restart*/ true,
+                )
+                .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
+                .with_release_channels(features.contains(&DaemonFeature::ReleaseChannels))
             });
             let mismatch = VersionMismatch {
                 restart,
