@@ -212,6 +212,12 @@ workstation$ rho machines unlink mac --yes
 unlinked mac; mac shows this machine as unlinked once the two connect, until you run `rho machines unlink 67e55044-10b1-426f-9247-bb680e5fe0c8` there
 ```
 
+## Updating linked machines
+
+When a linked machine's Rho is too old to connect, opening `rho` in a terminal offers once to update it. Each row shows where ssh will connect (such as `node0 · me@node0`), using the matching host from your ssh config or the machine's bridge address. Rho first verifies that the host is the linked machine, then runs `rho update` there (installing the beta if this machine is on it, or Stable otherwise). The machine reconnects once nothing is running there.
+
+Because ssh runs non-interactively, it can't prompt for a password or confirm an unknown host key; if that happens, the page shows the command to run instead. If you choose **Not now**, Rho won't ask again until the Rho version on either machine changes.
+
 ## Staying connected
 
 Two linked machines keep one connection up between them, which carries what each asks of the other both ways. Whichever reaches the other dials: each dials the other whenever the two aren't connected and it knows where the other's bridge is, waiting 2 seconds after a failed try, then twice as long after each, up to a minute, for as long as the two are linked. A machine whose bridge the other doesn't know, as one linked before it listened, is listed with `mac dials`: only it reaches the other. Before it sends its token, a machine asks the bridge it dials which machine it serves, so an address another rho machine took since never gets the token. That check trusts the answer: keep bridges on a network only your machines reach, such as your tailnet. When both dial at once, they keep the connection the machine with the lower id opened. What already runs on the other finishes there first, for up to 2 minutes, then it closes.
@@ -224,7 +230,7 @@ Each machine lists the other as:
 - **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
 - **asleep since …**, from when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping, until the two connect again, or until it still answers 45 seconds later, as when its goodbye arrived late;
 - **unreachable since …**, when it went quiet without saying why: its bridge stopped, it crashed or lost power, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went quiet shows unreachable within about 90 seconds;
-- **needs update**, when the two's Rhos can't keep a link and the other's is the older one, or **needs update here**, when this machine's is; linking two machines whose Rhos speak different protocols is refused the same way, with "update rho on mac";
+- **needs update**, when the two's Rhos can't keep a link and the other's is the older one, or **needs update here**, when this machine's is; linking two machines whose Rhos speak different protocols is refused the same way, with "update rho on mac". Opening `rho` in a terminal offers once to [update older linked machines](#updating-linked-machines);
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.
 
 Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.

@@ -42,7 +42,7 @@ Don't downgrade below 3.46. Older versions re-enable plugins you turned off.
 
 **What changed:** Rho 4.0 and Rho 3 don't connect to each other. That goes for Rho UI and linked machines too.
 
-**What to do:** Update Rho UI and Rho on every linked machine. Existing links and paired devices stay intact.
+**What to do:** Update Rho UI and Rho on every linked machine. After this machine moves to 4.0, opening `rho` in a terminal offers to [update linked machines](/mesh#updating-linked-machines) over ssh. Existing links and paired devices stay intact.
 
 ### Some of Rho's files moved
 
