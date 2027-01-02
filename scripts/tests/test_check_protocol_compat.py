@@ -42,16 +42,16 @@ def defs(document: dict) -> dict:
 
 
 def add_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachQuery"]["properties"]["follow"] = {"type": ["boolean", "null"]}
+    defs(document)["SessionAttachParams"]["properties"]["follow"] = {"type": ["boolean", "null"]}
 
 
 def add_required_field(document: dict) -> None:
     add_optional_field(document)
-    defs(document)["SessionAttachQuery"]["required"].append("follow")
+    defs(document)["SessionAttachParams"]["required"].append("follow")
 
 
 def remove_param(document: dict) -> None:
-    del defs(document)["SessionAttachQuery"]["properties"]["after"]
+    del defs(document)["SessionAttachParams"]["properties"]["after"]
 
 
 def remove_param_value(document: dict) -> None:
@@ -101,7 +101,7 @@ def add_role(document: dict) -> None:
 
 
 def require_optional_field(document: dict) -> None:
-    defs(document)["SessionAttachQuery"]["required"].append("after")
+    defs(document)["SessionAttachParams"]["required"].append("after")
 
 
 def retype_tuple_position(document: dict) -> None:

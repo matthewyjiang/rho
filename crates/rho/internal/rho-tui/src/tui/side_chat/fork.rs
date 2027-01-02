@@ -240,8 +240,7 @@ async fn open(
     let attached = ask::<SessionAttach>(
         daemon,
         &SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process())
-            .with_setup(setup.clone())
-            .into(),
+            .with_setup(setup.clone()),
     )
     .await;
     match attached {

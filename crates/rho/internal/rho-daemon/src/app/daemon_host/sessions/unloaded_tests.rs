@@ -115,7 +115,7 @@ async fn an_unloaded_sessions_own_file_is_read_without_the_child_settings_lock()
     let params = wire::SessionObserveParams::new(session_to_wire(id));
     let observed = tokio::spawn({
         let sessions = Arc::clone(&sessions);
-        async move { sessions.observe(params.into()).await.map(drop) }
+        async move { sessions.observe(params).await.map(drop) }
     });
     // Opens once the read has. A thread of its own, so a read that never
     // comes fails the test rather than hang it.

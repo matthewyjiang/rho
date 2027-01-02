@@ -70,7 +70,7 @@ pub(super) enum EndedLink {
         why: &'static str,
         /// How that ended a turn under way, if the TUI can tell.
         turn: Option<TurnEnd>,
-        row: Option<DaemonView>,
+        row: Option<Box<DaemonView>>,
         until: Until,
     },
 }
@@ -81,7 +81,7 @@ impl EndedLink {
         Self::Away {
             why: LOST,
             turn: None,
-            row: Some(DaemonView::Error(LOST.into())),
+            row: Some(Box::new(DaemonView::Error(LOST.into()))),
             until: Until::Runs,
         }
     }
@@ -93,7 +93,7 @@ impl EndedLink {
             DetachReason::DaemonStopping => Self::Away {
                 why: STOPPED,
                 turn: Some(TurnEnd::Stopped),
-                row: Some(DaemonView::Notice(STOPPED.into())),
+                row: Some(Box::new(DaemonView::Notice(STOPPED.into()))),
                 until: Until::Runs,
             },
             DetachReason::Deleted => Self::Over(DELETED),
@@ -114,7 +114,7 @@ impl EndedLink {
         Self::Away {
             why,
             turn: None,
-            row,
+            row: row.map(Box::new),
             until,
         }
     }
@@ -336,7 +336,10 @@ impl DaemonSession {
                     self.requests.as_ref(),
                 );
                 let back = Box::pin(relink.run_once_running(old, until, wanted.clone()));
-                (Follow::Stopped(Stopped { why, back, wanted }), row)
+                (
+                    Follow::Stopped(Stopped { why, back, wanted }),
+                    row.map(|row| *row),
+                )
             }
         };
         attachment.follow = follow;
