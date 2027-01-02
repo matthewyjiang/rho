@@ -91,11 +91,6 @@ pub(crate) fn due_for(session: &SessionId, request: &wire::InputRequest) -> Due 
                 .unwrap_or_default(),
             None,
         ),
-        wire::Ask::Secret(secret) => (
-            Category::Secret,
-            format!("{} asks for {}", secret.server, secret.name),
-            None,
-        ),
         wire::Ask::SessionSecret(secret) => {
             (Category::Secret, format!("asks for {}", secret.name), None)
         }

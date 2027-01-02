@@ -556,10 +556,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "SearchLocation",
             reads_as(unseen_kind(), SearchLocation::Unknown),
         ),
-        (
-            "SecretDestination",
-            reads_as(unseen_kind(), crate::SecretDestination::Unknown),
-        ),
         ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
         ("Selection", reads_as(unseen(), Selection::Unknown)),
         ("ServiceState", reads_as(unseen(), ServiceState::Unknown)),

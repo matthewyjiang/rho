@@ -138,7 +138,6 @@ pub(super) async fn open(
             // It masks a secret ask for the session's commands, so its agent
             // may ask for one. It shows no MCP server's secret ask, which
             // `request_secret` replaced.
-            secret_asks: rho_protocol::SecretAsks::Unsupported,
             session_secret_asks: rho_protocol::SecretAsks::Shown,
             system_prompt: None,
             model: None,

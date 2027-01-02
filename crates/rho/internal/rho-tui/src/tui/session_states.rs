@@ -228,7 +228,7 @@ fn call_of(job: &JobSummary, state: SessionState) -> Option<Call> {
 fn wait_of(input: &InputRequest) -> UserWait {
     match input.ask {
         Ask::Approval(_) | Ask::PlanApproval(_) => UserWait::Approval,
-        Ask::Secret(_) | Ask::SessionSecret(_) => UserWait::Secret,
+        Ask::SessionSecret(_) => UserWait::Secret,
         Ask::Question(_) | Ask::Unknown => UserWait::Questionnaire,
         // `Ask` is non-exhaustive.
         _ => UserWait::Questionnaire,

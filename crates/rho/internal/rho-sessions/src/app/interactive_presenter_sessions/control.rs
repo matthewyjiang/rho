@@ -344,7 +344,7 @@ fn wait_card(
         match waited.inputs.first().map(|input| &input.ask) {
             Some(Ask::Question(_)) => "needs an answer",
             Some(Ask::Approval(_) | Ask::PlanApproval(_)) => "needs approval",
-            Some(Ask::Secret(_) | Ask::SessionSecret(_)) => "needs a secret",
+            Some(Ask::SessionSecret(_)) => "needs a secret",
             Some(_) | None => state_name(waited.state),
         }
         .to_owned()
@@ -425,10 +425,6 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
             )
         }
         Ask::PlanApproval(_) => "waits for a person to approve its plan".to_owned(),
-        Ask::Secret(ask) => format!(
-            "waits for a person to give {} for MCP server {}",
-            ask.name, ask.server
-        ),
         Ask::SessionSecret(ask) => {
             format!("waits for a person to give {} for its commands", ask.name)
         }

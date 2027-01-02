@@ -88,19 +88,6 @@ pub struct SessionSetup {
     /// ([`Surfaces::Drawn`]).
     #[serde(default, skip_serializing_if = "Surfaces::is_unsupported")]
     pub surfaces: Surfaces,
-    /// Retired: whether the client shows an [`crate::Ask::Secret`] with a
-    /// masked input, which gave the session an `mcp_request_secret` tool.
-    /// A daemon whose `request_secret` tool replaced that one ignores it;
-    /// set [`Self::session_secret_asks`] instead.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove secret_asks with Ask::Secret; session_secret_asks is the only secret capability.
-    ///
-    /// Clients that predate [`Self::session_secret_asks`] still send it, so
-    /// it stays until the ask it names goes.
-    #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
-    pub secret_asks: SecretAsks,
     /// Whether the client shows an [`crate::Ask::SessionSecret`] with a
     /// masked input: not, when absent, so the session's agent has no
     /// `request_secret` tool. A session that leaves out
@@ -260,9 +247,8 @@ impl Surfaces {
     }
 }
 
-/// Whether a client shows a kind of secret ask:
-/// [`SessionSetup::session_secret_asks`] for [`crate::Ask::SessionSecret`],
-/// [`SessionSetup::secret_asks`] for [`crate::Ask::Secret`].
+/// Whether a client shows a [`crate::Ask::SessionSecret`]
+/// ([`SessionSetup::session_secret_asks`]).
 ///
 /// A client asks for them, so one that has never heard of them gets a
 /// session whose agent cannot ask, and a daemon that has never heard of
@@ -270,8 +256,8 @@ impl Surfaces {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretAsks {
-    /// The client does not show this kind of secret ask: a session it
-    /// opens does not ask with it.
+    /// The client does not show a secret ask: a session it opens does not
+    /// ask for one.
     #[default]
     Unsupported,
     /// The client shows a secret ask masked and answers it with

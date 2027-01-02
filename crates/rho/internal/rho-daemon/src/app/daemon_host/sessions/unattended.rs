@@ -198,8 +198,6 @@ impl SavedOpening {
             // With no client, nobody could sign in.
             sign_in: _,
             surfaces,
-            // Retired.
-            secret_asks: _,
             session_secret_asks,
             // Only a new session takes one.
             model: _,

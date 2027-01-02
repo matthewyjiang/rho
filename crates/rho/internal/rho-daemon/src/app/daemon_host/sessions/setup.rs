@@ -188,8 +188,6 @@ impl Setup {
             Surfaces::Unsupported => None,
             Surfaces::Drawn => Some(SurfaceHost::default()),
         };
-        // `requested.secret_asks` is for MCP servers' secret asks, which
-        // this daemon never sends: `request_secret` replaced them.
         let session_secret_asks = match (requested.session_secret_asks, questions) {
             (SecretAsks::Shown, QuestionSupport::Available) => SessionSecretAsks::Available,
             (SecretAsks::Shown, QuestionSupport::Unavailable) | (SecretAsks::Unsupported, _) => {
