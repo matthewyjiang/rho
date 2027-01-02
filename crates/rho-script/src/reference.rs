@@ -161,8 +161,10 @@ pub fn page() -> String {
         functions,
         choices,
     } = reference();
+    // A checkout on Windows gives the file CRLF.
+    let intro = INTRO.replace("\r\n", "\n");
     // The site gives all tables in it the same columns.
-    let mut page = format!("{INTRO}\n<div class=\"reference\">\n");
+    let mut page = format!("{intro}\n<div class=\"reference\">\n");
     for (title, calls) in [
         ("In `extension()`", extension),
         ("In your functions", functions),
