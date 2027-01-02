@@ -183,7 +183,7 @@ impl OpenAiCompatibleProvider {
             reasoning: decision.reasoning,
             reasoning_effort: decision.reasoning_effort,
             thinking: decision.thinking,
-            chat_template_kwargs: decision.chat_template_kwargs,
+            declared: decision.declared,
         };
         Ok(PreparedChatRequest {
             body,

@@ -16,7 +16,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [--providers] [--protocol] [--a2ui] [--browser] [--dry-run]
+Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [--providers] [--protocol] [--a2ui] [--browser] [--script] [--dry-run]
 
   --sha <full-sha>  Exact 40-character commit that must be checked out
   --sdk             Publish rho-sdk
@@ -25,6 +25,7 @@ Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [-
   --protocol        Publish rho-protocol
   --a2ui            Publish rho-a2ui
   --browser         Publish rho-browser
+  --script          Publish rho-script
   --dry-run         Validate packages without publishing
 EOF
 }
@@ -36,6 +37,7 @@ publish_providers=false
 publish_protocol=false
 publish_a2ui=false
 publish_browser=false
+publish_script=false
 dry_run=false
 
 while [[ $# -gt 0 ]]; do
@@ -68,6 +70,10 @@ while [[ $# -gt 0 ]]; do
       publish_browser=true
       shift
       ;;
+    --script)
+      publish_script=true
+      shift
+      ;;
     --dry-run)
       dry_run=true
       shift
@@ -95,8 +101,8 @@ if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-if [[ "$publish_sdk" != true && "$publish_tools" != true && "$publish_providers" != true && "$publish_protocol" != true && "$publish_a2ui" != true && "$publish_browser" != true ]]; then
-  echo "Select at least one of --sdk, --tools, --providers, --protocol, --a2ui, or --browser" >&2
+if [[ "$publish_sdk" != true && "$publish_tools" != true && "$publish_providers" != true && "$publish_protocol" != true && "$publish_a2ui" != true && "$publish_browser" != true && "$publish_script" != true ]]; then
+  echo "Select at least one of --sdk, --tools, --providers, --protocol, --a2ui, --browser, or --script" >&2
   exit 2
 fi
 
@@ -130,6 +136,7 @@ providers_version="$(crate_version rho-providers)"
 protocol_version="$(crate_version rho-protocol)"
 a2ui_version="$(crate_version rho-a2ui)"
 browser_version="$(crate_version rho-browser)"
+script_version="$(crate_version rho-script)"
 
 prep="$root/scripts/crate_publish_prep.py"
 
@@ -207,6 +214,9 @@ if [[ "$publish_a2ui" == true ]]; then
 fi
 if [[ "$publish_browser" == true ]]; then
   publish_crate rho-browser "$browser_version"
+fi
+if [[ "$publish_script" == true ]]; then
+  publish_crate rho-script "$script_version"
 fi
 if [[ "$publish_tools" == true ]]; then
   publish_crate rho-agent-tools "$tools_version"

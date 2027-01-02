@@ -55,6 +55,14 @@
       "draft": true,
       "bump-minor-pre-major": true
     },
+    "crates/rho-script": {
+      "release-type": "rust",
+      "package-name": "rho-script",
+      "component": "rho-script",
+      "changelog-path": "CHANGELOG.md",
+      "draft": true,
+      "bump-minor-pre-major": true
+    },
     "crates/rho-browser": {
       "release-type": "rust",
       "package-name": "rho-browser",

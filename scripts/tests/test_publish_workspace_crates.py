@@ -15,12 +15,13 @@ from pathlib import Path
 from scripts import crate_publish_prep as prep
 
 ROOT = Path(__file__).resolve().parents[2]
-ALL = ("--sdk", "--protocol", "--a2ui", "--browser", "--tools", "--providers")
+ALL = ("--sdk", "--protocol", "--a2ui", "--browser", "--script", "--tools", "--providers")
 ORDER = (
     "rho-sdk",
     "rho-protocol",
     "rho-a2ui",
     "rho-browser",
+    "rho-script",
     "rho-agent-tools",
     "rho-providers",
 )
@@ -219,7 +220,7 @@ class PublishScriptTests(unittest.TestCase):
             ),
             (
                 "is the dependency ready?",
-                {"rho-sdk"},
+                {"rho-sdk", "rho-script"},
                 "--providers",
                 [(429, "40"), (500, None)],
                 ["rho-providers"],
@@ -290,6 +291,7 @@ class PublishScriptTests(unittest.TestCase):
                 self.assertEqual(self.registry.uploads, expected)
 
     def test_a_crate_waits_until_cargo_can_use_what_it_needs(self) -> None:
+        self.registry.published = {"rho-script"}
         self.registry.lag = {"rho-sdk": 3}
         self.registry.no_download = {"rho-sdk": 2}
         self.assertEqual(self.publish("--sdk", "--providers"), 0, self.output)
@@ -297,7 +299,7 @@ class PublishScriptTests(unittest.TestCase):
         self.assertEqual(self.registry.pauses, [1, 2, 4, 8, 16])
 
     def test_a_yanked_dependency_is_not_waited_for(self) -> None:
-        self.registry.published = {"rho-sdk"}
+        self.registry.published = {"rho-sdk", "rho-script"}
         self.registry.yanked = {"rho-sdk"}
         self.assertEqual(self.publish("--providers"), 0, self.output)
         self.assertEqual(self.registry.dry_runs, ["rho-providers"])

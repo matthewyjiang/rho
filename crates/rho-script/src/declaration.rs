@@ -6,6 +6,12 @@ use starlark::syntax::{
     AstModule,
 };
 
+/// Everything the `extension()` of a file says, each field as [`data`].
+pub fn read(name: &str, source: String) -> Result<Json> {
+    let ast = crate::parse(name, source)?;
+    named_data(fields(&ast)?)
+}
+
 /// The fields of the `extension()` a file starts with.
 pub fn fields(ast: &AstModule) -> Result<Vec<(&str, &AstExpr)>> {
     let Some(Stmt::Expression(first)) = statements(ast).first().map(|first| &first.node) else {
@@ -34,7 +40,8 @@ fn statements(ast: &AstModule) -> &[starlark::syntax::ast::AstStmt] {
 }
 
 /// A declaration's plain data: text, whole numbers, `True`, `False`, `None`,
-/// lists and dictionaries.
+/// lists and dictionaries. `kind(field = value)` reads as
+/// `{"kind": {"field": value}}`.
 pub fn data(expr: &AstExpr) -> Result<Json> {
     Ok(match &expr.node {
         Expr::Literal(AstLiteral::String(text)) => Json::from(text.node.as_str()),
@@ -58,8 +65,23 @@ pub fn data(expr: &AstExpr) -> Result<Json> {
             }
             Json::Object(fields)
         }
+        Expr::Call(function, _) => {
+            let Expr::Identifier(kind) = &function.node else {
+                bail!("expected a name before the parentheses")
+            };
+            let kind = &kind.node.ident;
+            Json::from_iter([(kind.clone(), named_data(named_call(expr, kind)?)?)])
+        }
         _ => bail!("extension() values must be literals; Rho reads them without running the file"),
     })
+}
+
+fn named_data(fields: Vec<(&str, &AstExpr)>) -> Result<Json> {
+    fields
+        .into_iter()
+        .map(|(key, value)| Ok((key.to_owned(), data(value)?)))
+        .collect::<Result<Map<_, _>>>()
+        .map(Json::Object)
 }
 
 pub fn literal(expr: &AstExpr) -> Result<&str> {

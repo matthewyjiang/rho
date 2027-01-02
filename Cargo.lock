@@ -5667,6 +5667,7 @@ dependencies = [
  "rand 0.10.5",
  "rcgen",
  "reqwest",
+ "rho-script",
  "rho-sdk",
  "rusqlite",
  "rustls",
@@ -5723,7 +5724,7 @@ dependencies = [
 
 [[package]]
 name = "rho-script"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "futures-util",

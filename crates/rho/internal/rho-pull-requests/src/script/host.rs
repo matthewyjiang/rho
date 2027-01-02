@@ -11,7 +11,7 @@ use rho_protocol::{
 };
 use rho_script::{
     declaration::{data, fields, functions},
-    AstModule, End, EngineLimits, Question, Script, Unanswered,
+    AstModule, End, Question, Script, Unanswered,
 };
 use serde::Serialize;
 use serde_json::{json, Value as Json};
@@ -168,16 +168,13 @@ impl HostScript {
             home: ready.home.clone(),
             environment: ready.environment.clone(),
         });
-        let question = Question {
-            function: verb.word(),
+        let mut question = Question::new(
+            verb.word(),
             input,
-            limits: EngineLimits {
-                max_heap_bytes: HEAP_MAX_BYTES,
-                ..EngineLimits::default()
-            },
-            deadline: CALL_DEADLINE,
-            runner: Arc::new(move |argv| Arc::clone(&cli).run(argv).boxed()),
-        };
+            CALL_DEADLINE,
+            Arc::new(move |argv| Arc::clone(&cli).run(argv).boxed()),
+        );
+        question.limits.max_heap_bytes = HEAP_MAX_BYTES;
         match Arc::clone(script).ask(question).await {
             Ok(answer) => Ok(answer.into_bytes()),
             Err(Unanswered::Said(end, message)) => Err(CallFailed::new(

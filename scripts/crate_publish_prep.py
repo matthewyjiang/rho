@@ -50,6 +50,7 @@ PUBLISH_CRATES = (
     "rho-protocol",
     "rho-a2ui",
     "rho-browser",
+    "rho-script",
     "rho-agent-tools",
     "rho-providers",
 )

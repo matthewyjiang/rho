@@ -3,14 +3,13 @@ use crate::{
         models_dev::ReasoningControl, ModelMetadata, ReasoningCapabilities, ReasoningLevelSet,
         ReasoningRequestSource,
     },
-    protocol::openai_chat::{
-        ChatTemplateKwargs, HiddenReasoningRisk, OpenAiReasoning, OpenAiThinking,
-    },
-    provider::UnknownEffortPolicy,
+    protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning, OpenAiThinking},
+    provider::{ThinkingLevels, UnknownEffortPolicy},
     reasoning::ReasoningLevel,
 };
 
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
+use serde_json::{Map, Value};
 
 #[cfg(test)]
 #[path = "reasoning_catalog_tests.rs"]
@@ -21,7 +20,8 @@ pub(super) struct ReasoningDecision {
     pub(super) reasoning: Option<OpenAiReasoning>,
     pub(super) reasoning_effort: Option<String>,
     pub(super) thinking: Option<OpenAiThinking>,
-    pub(super) chat_template_kwargs: Option<ChatTemplateKwargs>,
+    /// What a provider file adds for the level.
+    pub(super) declared: Option<&'static Map<String, Value>>,
     pub(super) hidden_reasoning_risk: HiddenReasoningRisk,
 }
 
@@ -31,7 +31,7 @@ impl Default for ReasoningDecision {
             reasoning: None,
             reasoning_effort: None,
             thinking: None,
-            chat_template_kwargs: None,
+            declared: None,
             hidden_reasoning_risk: HiddenReasoningRisk::Unlikely,
         }
     }
@@ -46,7 +46,8 @@ pub(super) enum DialectReasoning {
     /// Standard dialect hosts. Ollama auto-enables thinking when the field is
     /// omitted, so Off must serialize as `"none"`.
     Standard(EffortProfile),
-    Poolside,
+    /// The level picks the request fields a provider file lists for it.
+    Declared(&'static ThinkingLevels),
     OpenRouter(EffortProfile),
     Moonshot(MoonshotReasoningProfile),
     KimiCode(KimiReasoningProfile),
@@ -60,13 +61,16 @@ impl DialectReasoning {
     ) -> Self {
         let metadata = || crate::model::models_dev::current_model_metadata(provider, model);
         match dialect {
+            OpenAiCompatibleDialect::Declared {
+                thinking: Some(levels),
+                ..
+            } => Self::Declared(levels),
             OpenAiCompatibleDialect::Standard
             | OpenAiCompatibleDialect::Custom
-            | OpenAiCompatibleDialect::QwenTokenPlan
+            | OpenAiCompatibleDialect::Declared { .. }
             | OpenAiCompatibleDialect::Mistral => {
                 Self::Standard(standard_effort_profile(provider, metadata()))
             }
-            OpenAiCompatibleDialect::Poolside => Self::Poolside,
             OpenAiCompatibleDialect::OpenRouter => {
                 Self::OpenRouter(EffortProfile::send_when_unknown(metadata()))
             }
@@ -89,20 +93,17 @@ impl DialectReasoning {
                     ..Default::default()
                 }
             }
-            Self::Poolside => ReasoningDecision {
-                chat_template_kwargs: (reasoning == ReasoningLevel::Off).then_some(
-                    ChatTemplateKwargs {
-                        enable_thinking: false,
+            Self::Declared(levels) => {
+                let level = EffortProfile::constrained(levels.keys().copied()).effective(reasoning);
+                ReasoningDecision {
+                    declared: level.and_then(|level| levels.get(&level)),
+                    hidden_reasoning_risk: match level {
+                        None | Some(ReasoningLevel::Off) => HiddenReasoningRisk::Unlikely,
+                        Some(_) => HiddenReasoningRisk::Possible,
                     },
-                ),
-                // Poolside enables thinking by omission for every non-Off request.
-                hidden_reasoning_risk: if reasoning == ReasoningLevel::Off {
-                    HiddenReasoningRisk::Unlikely
-                } else {
-                    HiddenReasoningRisk::Possible
-                },
-                ..Default::default()
-            },
+                    ..Default::default()
+                }
+            }
             Self::OpenRouter(profile) => {
                 let resolved = profile.resolve(reasoning);
                 ReasoningDecision {

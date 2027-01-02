@@ -21,7 +21,7 @@ rho-git = { path = "../rho-git" }
 rho-host-process = { path = "../rho-host-process" }
 rho-other-agents = { path = "../rho-other-agents" }
 rho-protocol = { path = "../../../rho-protocol" }
-rho-script = { path = "../rho-script" }
+rho-script = { path = "../../../rho-script" }
 rho-sdk = { path = "../../../rho-sdk" }
 rho-tools = { path = "../../../rho-tools", package = "rho-agent-tools", default-features = false }
 serde = { version = "1", features = ["derive"] }
