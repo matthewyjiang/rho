@@ -202,6 +202,8 @@ enum Case {
     Compact,
     Thinking(ReasoningLevel),
     Priority,
+    /// A tool whose schema has `anyOf` beside a type, at the top and below.
+    AnyOfTool,
 }
 
 fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
@@ -241,11 +243,19 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
         "xai" => cases.push(Priority),
         "google" => cases.push(BlockedPrompt),
         "ollama" if index == 0 => cases.push(StreamError),
+        "moonshot" | "kimi-code" => cases.push(AnyOfTool),
         _ => {}
     }
     if matches!(
         name,
-        "anthropic" | "openai" | "google" | "kimi-code" | "poolside" | "minimax"
+        "anthropic"
+            | "openai"
+            | "google"
+            | "kimi-code"
+            | "poolside"
+            | "minimax"
+            | "moonshot"
+            | "openrouter"
     ) {
         cases.extend(ReasoningLevel::ALL.map(Thinking));
     }
@@ -256,9 +266,13 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
     if name == "google" {
         rows.extend(ReasoningLevel::ALL.map(|l| ("gemini-3.1-flash-lite", format, Thinking(l))));
     }
-    if name == "qwen-token-plan" {
-        // Qwen sends an effort only for levels the catalog lists.
-        let id = "qwen3-max";
+    // These send another level when the catalog lists others for the model.
+    if let Some(id) = match name {
+        "qwen-token-plan" => Some("qwen3-max"),
+        "moonshot" => Some("kimi-k2.7"),
+        "openrouter" => Some("openai/gpt-5.5"),
+        _ => None,
+    } {
         write_cached_model_metadata_for_tests(
             name,
             id,
@@ -347,9 +361,26 @@ async fn turn(
         description: "Read a line".into(),
         input_schema: json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}),
     }];
+    let any_of_tool = [ToolSpec {
+        name: "edit".into(),
+        description: "Edit a file".into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "at": {"type": "object", "anyOf": [
+                    {"type": "object", "required": ["line"]}, {"required": ["text"]}
+                ]},
+                "by": {"type": "string", "anyOf": [{"type": "integer"}, {"enum": ["word"]}]}
+            },
+            "anyOf": [{"type": "object", "required": ["path"]}, {"required": ["at"]}]
+        }),
+    }];
     let request = ModelRequest {
         messages: &messages,
-        tools: if matches!(
+        tools: if case == Case::AnyOfTool {
+            &any_of_tool
+        } else if matches!(
             case,
             Case::Tools | Case::Parallel | Case::Long | Case::Compact
         ) {
@@ -449,7 +480,8 @@ fn history(case: Case) -> Vec<Message> {
         | Case::Overflow
         | Case::Unavailable
         | Case::Thinking(_)
-        | Case::Priority => {}
+        | Case::Priority
+        | Case::AnyOfTool => {}
     }
     messages
 }

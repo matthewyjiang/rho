@@ -1,7 +1,7 @@
 use std::fs;
 
 use pretty_assertions::assert_eq;
-use rho_providers::credentials::{save_openrouter_oauth_key, MemoryCredentialStore};
+use rho_providers::credentials::MemoryCredentialStore;
 
 use super::*;
 
@@ -80,7 +80,9 @@ auth = "api-key"
 #[test]
 fn configured_provider_rebuild_uses_selected_auth_mode() {
     let store = Arc::new(MemoryCredentialStore::default());
-    save_openrouter_oauth_key(store.as_ref(), "oauth-secret").unwrap();
+    store
+        .set_secret("provider:openrouter:oauth-key", "oauth-secret")
+        .unwrap();
     let config = Config::with_model("openrouter", "openai/gpt-4o", "openrouter-oauth");
 
     let provider = build_provider_from_config(&config, store).unwrap();

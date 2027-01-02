@@ -31,7 +31,7 @@ impl Reply {
             })),
             Case::Unavailable => Some((503, "server_error", "Unavailable")),
             Case::Short | Case::Long | Case::Tools | Case::Picture | Case::Parallel
-            | Case::Cut | Case::BlockedPrompt | Case::StreamError | Case::Compact | Case::Thinking(_) | Case::Priority => None,
+            | Case::Cut | Case::BlockedPrompt | Case::StreamError | Case::Compact | Case::Thinking(_) | Case::Priority | Case::AnyOfTool => None,
         };
         let mut reply = Self {
             status: 200,

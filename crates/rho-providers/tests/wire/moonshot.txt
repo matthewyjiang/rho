@@ -125,3 +125,197 @@ host: api.moonshot.ai
 {"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before finish_reason or [DONE]","retryable":true,"retry_after":null,"status":null}
+
+== moonshot/moonshot-api-key kimi-k3 AnyOfTool ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 625
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"edit","description":"Edit a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"at":{"anyOf":[{"type":"object","required":["line"]},{"required":["text"],"type":"object"}]},"by":{"type":"string","anyOf":[{"type":"integer"},{"enum":["word"]}]}}},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Off) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 215
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session"}
+=> Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Minimal) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 244
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"minimal"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Low) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 240
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Medium) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 243
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(High) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 241
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Xhigh) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 242
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"xhigh"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k3 Thinking(Max) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 240
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"max"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Off) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 242
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Minimal) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 242
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Low) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 242
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"low"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Medium) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 243
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(High) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 243
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Xhigh) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 243
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== moonshot/moonshot-api-key kimi-k2.7 Thinking(Max) ==
+POST https://api.moonshot.ai/v1/chat/completions
+accept: */*
+authorization: Bearer <moonshot-api-key>
+content-length: 243
+content-type: application/json
+host: api.moonshot.ai
+{"model":"kimi-k2.7","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"high"}
+=> Model(OutputDelta("hello"))
+Model(GenerationOutputTokens(Unavailable))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
