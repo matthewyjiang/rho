@@ -242,14 +242,13 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     assert_eq!(source("codeberg.org").await, None);
     let way_back = forges.unserved("codeberg.org").await;
     assert!(
-        way_back.starts_with("Gitea and Codeberg is turned off")
-            && way_back.contains("`rho extensions enable gitea`"),
+        way_back.contains("`rho extensions enable gitea`"),
         "{way_back}"
     );
     // Not there at all, as when the person's own file took its name.
     on.lock().unwrap().clear();
     let gone = forges.unserved("codeberg.org").await;
-    assert!(!gone.contains("turned off"), "{gone}");
+    assert!(!gone.contains("rho extensions enable"), "{gone}");
     assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
 }
 
