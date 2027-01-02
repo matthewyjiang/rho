@@ -10,8 +10,10 @@
 //! complete rho release or does not answer. `scripts/install.sh` and
 //! `scripts/install.ps1` look a release up the same way.
 //!
-//! The website names no prerelease, so the newest beta is looked up in the
-//! API's list alone.
+//! The website names no prerelease, so where betas count the API names every
+//! tag of rho's in one answer, and the website says which has its files. The
+//! release list would only name what its first page reaches back to, as each
+//! rho release is listed with the ones of the crates released with it.
 
 use std::time::Duration;
 
@@ -199,7 +201,7 @@ impl Repository {
     async fn newest_tag(&self, releases: Releases) -> Result<String, LookupError> {
         match releases {
             Releases::Stable => self.latest_tag().await,
-            Releases::Beta => self.tag_from_api(Releases::Beta).await,
+            Releases::Beta => self.highest_tag().await,
         }
     }
 
@@ -216,7 +218,7 @@ impl Repository {
                 tracing::debug!(target: "rho_coding_agent::update::lookup", "GitHub's website did not answer in time")
             }
         }
-        self.tag_from_api(Releases::Stable).await
+        self.tag_from_api().await
     }
 
     /// The release marked Latest, if it is a rho release with this machine's
@@ -231,51 +233,72 @@ impl Repository {
         let Some(tag) = redirected_tag(&latest).filter(|tag| is_stable(tag)) else {
             return Ok(None);
         };
-        if let Some(archive) = self.archive {
-            let file = format!("{}/releases/download/{tag}/{archive}", self.website);
-            let (archive, checksum) = tokio::try_join!(
-                client.head(&file).send(),
-                client.head(format!("{file}.sha256")).send(),
-            )?;
-            let found =
-                |file: Response| file.status().is_redirection() || file.status().is_success();
-            if !found(archive) || !found(checksum) {
-                return Ok(None);
-            }
-        }
-        Ok(Some(tag.to_owned()))
+        Ok(self.has_files(&client, tag).await?.then(|| tag.to_owned()))
     }
 
-    /// The newest complete rho release in the API's list: the first stable
-    /// one, as it lists the newest first, or the highest version where betas
-    /// count, since one may come out after a stable release it precedes.
-    async fn tag_from_api(&self, which: Releases) -> Result<String, LookupError> {
+    /// Whether the release tagged `tag` has this machine's files, as the
+    /// website answers `client`, which follows no redirect. A draft's are
+    /// not found. Where rho publishes none, the tag is enough to build it.
+    async fn has_files(&self, client: &Client, tag: &str) -> Result<bool, LookupError> {
+        let Some(archive) = self.archive else {
+            return Ok(true);
+        };
+        let file = format!("{}/releases/download/{tag}/{archive}", self.website);
+        let (archive, checksum) = tokio::try_join!(
+            client.head(&file).send(),
+            client.head(format!("{file}.sha256")).send(),
+        )?;
+        // Anything but "not found" says nothing of the file, and would pass
+        // off an older release as the newest.
+        let found = |file: Response| match file.status() {
+            StatusCode::NOT_FOUND => Ok(false),
+            status if status.is_redirection() || status.is_success() => Ok(true),
+            _ => Err(LookupError::answered_by(&file)),
+        };
+        Ok(found(archive)? && found(checksum)?)
+    }
+
+    /// The tag of the highest version, betas included, that has this
+    /// machine's files. Not the one tagged last: a stable release may come
+    /// out after a beta of the next version.
+    async fn highest_tag(&self) -> Result<String, LookupError> {
+        let tags = format!("{}/git/matching-refs/tags/{RELEASE_TAG_PREFIX}", self.api);
+        let answer = ask_api(&client(redirect::Policy::default())?, &tags, &[]).await?;
+        let mut tags: Vec<_> = answer
+            .json::<Vec<TagRef>>()
+            .await?
+            .into_iter()
+            .filter_map(|tag| {
+                let tag = tag.name.strip_prefix("refs/tags/")?.to_owned();
+                let version = parse_version(&release_tag_to_version(&tag)?)?;
+                Some((version, tag))
+            })
+            .collect();
+        tags.sort_unstable();
+        let website = client(redirect::Policy::none())?;
+        for (_, tag) in tags.into_iter().rev() {
+            if self.has_files(&website, &tag).await? {
+                return Ok(tag);
+            }
+        }
+        Err(LookupError::NoRelease)
+    }
+
+    /// The newest complete stable rho release in the API's list, which lists
+    /// the newest first.
+    async fn tag_from_api(&self) -> Result<String, LookupError> {
         let client = client(redirect::Policy::default())?;
         let mut page = 1_usize;
         loop {
-            let answer = client
-                .get(format!("{}/releases", self.api))
-                .header(ACCEPT, "application/vnd.github+json")
-                .query(&[("per_page", RELEASES_PER_PAGE), ("page", page)])
-                .send()
-                .await?;
-            if !answer.status().is_success() {
-                return Err(LookupError::answered_by(&answer));
-            }
+            let page_query = [("per_page", RELEASES_PER_PAGE), ("page", page)];
+            let answer = ask_api(&client, &format!("{}/releases", self.api), &page_query).await?;
             let releases = answer.json::<Vec<Release>>().await?;
             let listed = releases.len();
-            let mut complete = releases
-                .into_iter()
-                .filter(|release| release.is_complete(self.archive));
-            let newest = match which {
-                Releases::Stable => {
-                    complete.find(|release| !release.prerelease && is_stable(&release.tag_name))
-                }
-                Releases::Beta => complete.max_by_key(|release| {
-                    release_tag_to_version(&release.tag_name)
-                        .and_then(|version| parse_version(&version))
-                }),
-            };
+            let newest = releases.into_iter().find(|release| {
+                !release.prerelease
+                    && is_stable(&release.tag_name)
+                    && release.is_complete(self.archive)
+            });
             if let Some(release) = newest {
                 return Ok(release.tag_name);
             }
@@ -295,6 +318,33 @@ fn client(redirects: redirect::Policy) -> reqwest::Result<Client> {
         .build()
 }
 
+/// The API's answer to `url` with `query`, unless it refused.
+async fn ask_api(
+    client: &Client,
+    url: &str,
+    query: &[(&str, usize)],
+) -> Result<Response, LookupError> {
+    let answer = client
+        .get(url)
+        .header(ACCEPT, "application/vnd.github+json")
+        .query(query)
+        .send()
+        .await?;
+    if answer.status().is_success() {
+        Ok(answer)
+    } else {
+        Err(LookupError::answered_by(&answer))
+    }
+}
+
+/// A tag in the API's answer.
+#[derive(Deserialize)]
+struct TagRef {
+    /// `refs/tags/<tag>`.
+    #[serde(rename = "ref")]
+    name: String,
+}
+
 /// A release in the API's list.
 #[derive(Deserialize)]
 struct Release {
@@ -310,12 +360,10 @@ struct Asset {
 }
 
 impl Release {
-    /// Whether this is a published rho release with `archive` and its
-    /// checksum.
+    /// Whether this is published, with `archive` and its checksum.
     fn is_complete(&self, archive: Option<&str>) -> bool {
         let has = |name: &str| self.assets.iter().any(|asset| asset.name == name);
         !self.draft
-            && release_tag_to_version(&self.tag_name).is_some()
             && archive.is_none_or(|archive| has(archive) && has(&format!("{archive}.sha256")))
     }
 }
