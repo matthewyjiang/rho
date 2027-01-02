@@ -6,10 +6,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    adapter::run::{AdapterFailed, FailedAs},
     gh::ReadError,
     model::{Batch, BranchId, FetchPlan, Found, PrDetail, PrId, PrSummary, RepoId},
     reader::Reader,
+    script::call::{CallFailed, FailedAs},
     service::{DefaultBranch, State, Trouble},
 };
 
@@ -61,7 +61,7 @@ impl Reads {
     pub(super) fn fail(&mut self, host: &str, plan: &FetchPlan, error: &ReadError) {
         match error {
             // Its message may hold what the adapter said.
-            ReadError::Adapter(AdapterFailed { kind, .. }) => {
+            ReadError::Script(CallFailed { kind, .. }) => {
                 tracing::warn!(target: "rho_coding_agent::app::pull_requests::reads", host, error = %kind, "could not read pull requests");
             }
             ReadError::NotInstalled(_)
@@ -252,7 +252,7 @@ fn answer(plan: &FetchPlan, batch: Batch) -> Reads {
 /// thing answered, as `gh` does without it.
 fn trouble(error: ReadError) -> Trouble {
     match error {
-        ReadError::Adapter(AdapterFailed {
+        ReadError::Script(CallFailed {
             kind: FailedAs::NotFound,
             message,
         }) => Trouble::Refused(message),

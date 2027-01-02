@@ -162,7 +162,7 @@ impl Shared {
         if reader.paused(now).is_some() {
             return;
         }
-        let reading = match self.forges.adapter(host).await {
+        let reading = match self.forges.script(host).await {
             Some(_) => Reading::OneByOne,
             None => Reading::Together,
         };

@@ -317,6 +317,7 @@ fn review_details(
             if old.guard != definition.guard
                 || old.runs != definition.runs
                 || old.writes != definition.writes
+                || old.git_hosts != definition.git_hosts
             {
                 DetailBlock::Warning("Permissions changed".into())
             } else {
@@ -328,7 +329,7 @@ fn review_details(
             pages::Previous::Installed(old),
         ));
         if !definition.runs.is_empty() {
-            blocks.push(DetailBlock::Warning(pages::WARNING.into()));
+            blocks.push(DetailBlock::Warning(pages::warning(definition).into()));
         }
         if definition.guard {
             blocks.push(DetailBlock::Warning(

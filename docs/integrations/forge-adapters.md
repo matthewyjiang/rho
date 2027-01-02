@@ -34,6 +34,67 @@ An edit of the entry applies to the next call. rho reads your login environment 
 
 An adapter runs in the background, with no client connected, so an adapter must never ask a question.
 
+## Git host scripts
+
+You can also connect a forge with a `.star` script instead of an adapter program. It handles the same verbs and JSON shapes as Starlark functions: `branch(ask)` and `summary(ask)` are required, while `detail`, `diff`, `status`, `resolve` and `act` are optional. Each function takes the request dictionary `ask` and returns the response as a dictionary. There is no `describe` function: put its fields under the host in `git_hosts`, leaving out `protocol` and `verbs`, which Rho fills in. The script runs the forge's own CLI, which holds your sign-in, so the script never sees a token.
+
+```python
+extension(
+    name = "Bitbucket",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Show pull requests from bitbucket.org",
+    runs = ["curl"],
+    git_hosts = {
+        "bitbucket.org": {"name": "Bitbucket", "page": "/{owner}/{repo}/pull-requests/{number}"},
+    },
+)
+
+def get(repo, path):
+    url = "https://api.bitbucket.org/2.0/repositories/%s/%s/pullrequests%s" % (quote(repo["owner"]), quote(repo["name"]), path)
+    answer = run(["curl", "--silent", "--netrc-optional", "--write-out", "%{stderr}%{http_code}", url])
+    if answer.err == "401":
+        signed_out("Add api.bitbucket.org to ~/.netrc where Rho runs.")
+    if answer.err == "404":
+        not_found("Bitbucket has no such pull request.")
+    if answer.err != "200":
+        failed("Bitbucket answered HTTP %s." % answer.err)
+    return json.decode(answer.out)
+
+def describe_pull(repo, pull):
+    states = {"OPEN": "open", "MERGED": "merged", "DECLINED": "closed", "SUPERSEDED": "closed"}
+    return {"repo": repo, "number": pull["id"], "title": pull["title"], "url": pull["links"]["html"]["href"],
+            "state": states[pull["state"]], "updated_at": pull["updated_on"], "opened_at": pull["created_on"]}
+
+def summary(ask):
+    return describe_pull(ask["repo"], get(ask["repo"], "/%d" % ask["number"]))
+
+def branch(ask):
+    found = get(ask["repo"], "?state=OPEN&pagelen=50")["values"]
+    for pull in found:
+        if pull["source"]["branch"]["name"] == ask["branch"] and pull["source"]["repository"] == pull["destination"]["repository"]:
+            return describe_pull(ask["repo"], pull)
+    return None
+```
+
+- `git_hosts`: Hosts this script handles, each with the fields of `describe`. `page` is the path of a pull request's page, so `#12` links to the right place.
+- `runs`: Programs the script may start. Rho requires the first one. They run from your home folder with only base environment variables, proxy settings, and CLI config variables.
+- `run([...])`: Starts a declared program and returns `code`, `out`, and `err`.
+- `json.decode`, `json.encode`, and `quote(text)`: Parse or format JSON, and escape one URL path part.
+- `signed_out(message)`, `not_found(message)`, and `failed(message)`: End the call and show `message` to the user.
+- Limits: 60 seconds per call and 8 MiB of output per program, the same as adapters.
+- `extension()` values must be written as literals, because Rho reads them without running the file.
+
+Check a script before turning it on:
+
+```sh
+rho forge check https://bitbucket.org/team/app/pull-requests/12 -- ./bitbucket.star
+```
+
+This needs no approval, runs the script's programs for real, and never calls `act`.
+
+The built-in scripts for Codeberg, Gitea and GitCafe are good starting points ([on GitHub](https://github.com/matthewyjiang/rho/tree/main/crates/rho/internal/rho-pull-requests/scripts)). For your own Gitea or Forgejo server, copy `gitea.star` and change the host.
+
 ## Verbs
 
 | Verb | Reads | Prints | Required |

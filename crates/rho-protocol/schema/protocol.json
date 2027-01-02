@@ -8248,6 +8248,13 @@
         "description": {
           "type": "string"
         },
+        "git_hosts": {
+          "description": "Git hosts whose pull requests Rho reads through the extension.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "guard": {
           "description": "Checks the final command and can stop it or require human approval.",
           "type": "boolean"
@@ -8301,7 +8308,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Scoped identifier, e.g. `user/rtk` or `project/rtk`.",
+          "description": "Scoped identifier, e.g. `user/rtk`, `project/rtk` or `built-in/gitea`.",
           "type": "string"
         },
         "install": {
@@ -8408,6 +8415,11 @@
             "user",
             "project"
           ],
+          "type": "string"
+        },
+        {
+          "const": "built_in",
+          "description": "It ships with Rho, which alone updates it. It can only be turned off\nand on, and a user extension of the same name takes its place.",
           "type": "string"
         },
         {
@@ -9458,6 +9470,11 @@
         {
           "const": "config",
           "description": "Its entry in `[forges]` of `config.toml`\n([`super::ConfigTable::Forges`]).",
+          "type": "string"
+        },
+        {
+          "const": "extension",
+          "description": "An extension the user turned on connects it.",
           "type": "string"
         },
         {

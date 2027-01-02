@@ -15,7 +15,19 @@ use rho_protocol::{
 use rho_sessions::extensions::permission_list;
 use uuid::Uuid;
 
-pub(super) const WARNING: &str =
+const HOST_WARNING: &str =
+    "These programs run with your permissions when Rho reads or changes pull requests. They are not sandboxed.";
+
+/// What `runs` means for this extension.
+pub(super) fn warning(definition: &ExtensionDefinition) -> &'static str {
+    if definition.git_hosts.is_empty() {
+        WARNING
+    } else {
+        HOST_WARNING
+    }
+}
+
+const WARNING: &str =
     "These programs run with your permissions before command approval. They are not sandboxed.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +171,7 @@ pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse)
             section: match item.origin {
                 ExtensionOrigin::User => Some("User".into()),
                 ExtensionOrigin::Project => Some("Project".into()),
+                ExtensionOrigin::BuiltIn => Some("Built in".into()),
                 _ => None,
             },
             selection_verb: Some(if has_actions(item) {
@@ -176,7 +189,10 @@ pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse)
         .collect();
     items.push(PickerItem {
         selection_verb: Some("add"),
-        detail: entries.is_empty().then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
+        detail: entries
+            .iter()
+            .all(|entry| entry.origin == ExtensionOrigin::BuiltIn)
+            .then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
         ..PickerItem::new("Add extension…".into(), ADD.into())
     });
     overlay(
@@ -245,6 +261,13 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         row("Can run", &definition.runs, runs),
         row("Can write to", &definition.writes, writes),
     ];
+    let old_hosts = match previous {
+        Previous::Installed(old) => Some(old.git_hosts.as_slice()),
+        _ => None,
+    };
+    if !definition.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty()) {
+        rows.insert(0, row("Connects to", &definition.git_hosts, old_hosts));
+    }
     if definition.guard || old_guard == Some(true) {
         let answer = |yes| {
             if yes {
@@ -285,7 +308,7 @@ pub(super) fn confirmation(
     }
     if !definition.runs.is_empty() {
         lines.push(String::new());
-        lines.push(WARNING.into());
+        lines.push(warning(definition).into());
     }
     if definition.guard {
         lines.push(String::new());
@@ -384,7 +407,7 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             Previous::Approval(&entry.status),
         ));
         if !definition.runs.is_empty() {
-            blocks.push(DetailBlock::Warning(WARNING.into()));
+            blocks.push(DetailBlock::Warning(warning(definition).into()));
         }
     }
     blocks.push(DetailBlock::Rule);
@@ -395,6 +418,11 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             path.to_string_lossy().escape_debug().to_string(),
             DetailTone::Normal,
         ));
+    }
+    if entry.origin == ExtensionOrigin::BuiltIn {
+        blocks.push(DetailBlock::Muted(rho_sessions::extensions::replace_hint(
+            &entry.id,
+        )));
     }
     if let Some(definition) = &entry.definition {
         fields.push(DetailField::new(

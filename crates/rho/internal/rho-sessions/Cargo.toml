@@ -18,6 +18,7 @@ rho-git = { path = "../rho-git" }
 rho-host-process = { path = "../rho-host-process" }
 rho-local-ipc = { path = "../rho-local-ipc" }
 rho-workflow = { path = "../rho-workflow" }
+rho-script = { path = "../rho-script" }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
 rho-providers = { path = "../../../rho-providers", default-features = false }
 rho-tools = { version = "2.38.1", path = "../../../rho-tools", package = "rho-agent-tools" }

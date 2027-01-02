@@ -368,12 +368,7 @@ async fn a_checkout_is_looked_up_by_commit_when_the_adapter_goes_by_commit() {
             .following(Box::new(move || {
                 Box::pin(std::future::ready(config.clone()))
             }));
-        let look = forges
-            .adapter("git.example.com")
-            .await
-            .unwrap()
-            .look()
-            .await;
+        let look = forges.script("git.example.com").await.unwrap().look().await;
         assert!(look.offers.is_some(), "{name}: it describes");
         let workspace = TempDir::new().unwrap();
         let workspace = workspace.path();

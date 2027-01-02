@@ -57,6 +57,14 @@ Only the script runs in this version. The overview flags `skills/`, `agents/` an
 
 Ask Rho to write or edit a command extension. Its built-in `rho-extension-authoring` skill checks the file and leaves the decision to enable it to you.
 
+## Built-in extensions
+
+Rho comes with extensions for Codeberg and Gitea (`gitea`) and GitCafe (`gitcafe`) to show pull requests from those hosts. They're on from the start. Turn one off with `rho extensions disable gitea` or in `/extensions` to stop reading its hosts. Built-in extensions update with Rho; `rho extensions update` leaves them alone.
+
+To use your own version, put a file with the same name in `~/.rho/extensions/`, such as `gitea.star`. It replaces the built-in one right away and stays off until you turn it on. Delete your file to return to the built-in one.
+
+To connect another host, write a [Git host script](/integrations/forge-adapters#git-host-scripts) and turn it on like any other extension. Only user extensions can connect Git hosts, not project extensions. If your extension handles a host a built-in one also connects to, Rho uses yours. An entry under `[forges]` in `config.toml` wins over both.
+
 ## Review extensions in a session
 
 Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If Rho added the extension or it has settings, Enter opens its actions. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.

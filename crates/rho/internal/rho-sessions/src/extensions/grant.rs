@@ -10,6 +10,8 @@ pub(super) struct Grant {
     pub guard: Option<String>,
     runs: Vec<String>,
     writes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    git_hosts: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +39,7 @@ impl Grant {
             guard: definition.guard.then(|| name.to_owned()),
             runs: definition.runs,
             writes: definition.writes,
+            git_hosts: definition.git_hosts,
         }
     }
 
@@ -62,7 +65,8 @@ impl Grant {
             return Status::Enabled;
         }
         let (runs, writes) = if let Ok(grant) = serde_json::from_slice::<Self>(bytes) {
-            if definition.guard != grant.guard.is_some() {
+            if definition.guard != grant.guard.is_some() || definition.git_hosts != grant.git_hosts
+            {
                 return Status::Changed;
             }
             (grant.runs, grant.writes)

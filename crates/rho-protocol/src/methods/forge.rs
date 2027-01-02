@@ -217,6 +217,8 @@ pub enum ForgeSource {
     /// Its entry in `[forges]` of `config.toml`
     /// ([`super::ConfigTable::Forges`]).
     Config,
+    /// An extension the user turned on connects it.
+    Extension,
     /// It has no entry, and `gh` holds a sign-in for it.
     SignedIn,
     /// A source a newer daemon names that this crate does not know.

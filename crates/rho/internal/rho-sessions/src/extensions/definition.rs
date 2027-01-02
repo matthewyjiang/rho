@@ -2,11 +2,12 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
+use rho_pull_requests::script::host::declared_hosts;
+use rho_script::declaration::{fields, functions, literal};
 use rho_sdk::ProcessEnvironment;
-use starlark::syntax::{
-    ast::{Argument, AstExpr, AstLiteral, Expr, Stmt},
-    AstModule,
-};
+use starlark::syntax::{ast::Expr, AstModule};
+
+const COMMAND_CALLBACKS: [&str; 3] = ["before_command", "after_command", "guard_command"];
 
 #[derive(Default)]
 pub struct Definition {
@@ -17,59 +18,25 @@ pub struct Definition {
     pub description: String,
     pub runs: Vec<String>,
     pub writes: Vec<String>,
+    /// The Git hosts it connects. Such a file handles no commands.
+    pub git_hosts: Vec<String>,
     pub(super) settings: Vec<rho_protocol::ExtensionSetting>,
-}
-
-pub(super) fn literal(expr: &AstExpr) -> Result<&str> {
-    let Expr::Literal(AstLiteral::String(value)) = &expr.node else {
-        bail!("expected a string literal in extension()")
-    };
-    Ok(&value.node)
-}
-
-pub(super) fn named_call<'a>(expr: &'a AstExpr, name: &str) -> Result<Vec<(&'a str, &'a AstExpr)>> {
-    let Expr::Call(function, args) = &expr.node else {
-        bail!("expected {name}()")
-    };
-    ensure!(
-        matches!(&function.node, Expr::Identifier(id) if id.ident == name),
-        "expected {name}()"
-    );
-    let mut seen = std::collections::HashSet::new();
-    let mut fields = Vec::new();
-    for arg in &args.args {
-        let Argument::Named(key, value) = &arg.node else {
-            bail!("{name}() takes named arguments")
-        };
-        let key = key.node.as_str();
-        ensure!(seen.insert(key), "duplicate {name} field {key}");
-        fields.push((key, value));
-    }
-    Ok(fields)
 }
 
 impl Definition {
     pub(super) fn read(ast: &AstModule) -> Result<Self> {
-        let statements = match &ast.statement().node {
-            Stmt::Statements(items) => items.as_slice(),
-            _ => std::slice::from_ref(ast.statement()),
-        };
-        let Some(Stmt::Expression(expr)) = statements.first().map(|s| &s.node) else {
-            bail!("start the file with extension()")
-        };
         let mut definition = Self {
-            guard: statements.iter().any(|stmt| {
-                matches!(&stmt.node, Stmt::Def(def) if def.name.node.ident == "guard_command")
-            }),
+            guard: functions(ast).any(|name| name == "guard_command"),
             ..Self::default()
         };
-        for (key, value) in named_call(expr, "extension")? {
+        for (key, value) in fields(ast)? {
             match key {
                 "api" => definition.api = literal(value)?.into(),
                 "name" => definition.name = literal(value)?.into(),
                 "version" => definition.version = literal(value)?.into(),
                 "description" => definition.description = literal(value)?.into(),
                 "settings" => definition.settings = super::settings::declarations(value)?,
+                "git_hosts" => definition.git_hosts = declared_hosts(ast)?,
                 "runs" | "writes" => {
                     let Expr::List(items) = &value.node else {
                         bail!("{key} must be a list of strings")
@@ -118,6 +85,16 @@ impl Definition {
             !definition.version.trim().is_empty() && !definition.name.trim().is_empty(),
             "extension() needs a name and version"
         );
+        if !definition.git_hosts.is_empty() {
+            ensure!(
+                !functions(ast).any(|name| COMMAND_CALLBACKS.contains(&name)),
+                "an extension that connects Git hosts can't also handle commands; use two files"
+            );
+            ensure!(
+                definition.settings.is_empty() && definition.writes.is_empty(),
+                "an extension that connects Git hosts can't use settings or writes yet"
+            );
+        }
         Ok(definition)
     }
 

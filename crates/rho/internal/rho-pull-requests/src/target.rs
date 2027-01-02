@@ -9,15 +9,15 @@ use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use rho_protocol::forge_adapter::WebUrl;
 
 #[cfg(doc)]
-use super::adapter::ExternalForge;
+use super::script::ScriptForge;
 use super::{
-    adapter::{run::FailedAs, too_long, web_host, Claim},
     checkout::origin,
     inbox::PullRequestError,
     model::PrId,
     model::RepoId,
     record::Link,
     registry::ForgeRegistry,
+    script::{call::FailedAs, too_long, web_host, Claim},
 };
 use rho_git::git::remote::without_user;
 
@@ -62,7 +62,7 @@ pub(super) async fn resolve(
         Claimed::Unsaid(why) => match web_host(target) {
             // rho's own forms may read it as another repository's, which a
             // link would then keep.
-            Some(host) if forges.adapter(&host).await.is_some() => Err(PullRequestError::Read(why)),
+            Some(host) if forges.script(&host).await.is_some() => Err(PullRequestError::Read(why)),
             // It names its host, so they can't read it as another forge's.
             Some(_) => {
                 let named = by_form(forges, target, workspace).await;
@@ -131,16 +131,16 @@ enum Claimed {
 }
 
 /// Asks the adapters, all at once, whether `target` is one of their forge's
-/// links or ids ([`ExternalForge::claims`]), and the `resolve` of the one
+/// links or ids ([`ScriptForge::claims`]), and the `resolve` of the one
 /// that claims it, which alone may say what it names. A URL on a trusted
 /// host is that host's own: no other adapter may claim it, so none is asked.
 async fn claimed(forges: &ForgeRegistry, target: &str) -> Result<Claimed, PullRequestError> {
     let adapters = match web_host(target) {
         Some(host) if forges.trusts(&host).await => {
-            let own = forges.adapter(&host).await;
+            let own = forges.script(&host).await;
             own.map(|adapter| (host, adapter)).into_iter().collect()
         }
-        Some(_) | None => forges.adapters().await,
+        Some(_) | None => forges.scripts().await,
     };
     let asked = adapters.iter().map(|(_, adapter)| adapter.claims(target));
     let said = join_all(asked).await;

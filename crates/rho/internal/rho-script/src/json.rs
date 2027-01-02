@@ -10,13 +10,34 @@ use std::io::{self, Write};
 use starlark::values::dict::DictRef;
 use starlark::values::list::ListRef;
 use starlark::values::tuple::TupleRef;
-use starlark::values::Value;
+use starlark::values::{Heap, Value};
+
+/// `text` as a script's own value.
+pub fn from_json_text<'v>(text: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+    let value: serde_json::Value = serde_json::from_str(text)?;
+    if has_too_large_number(&value) {
+        anyhow::bail!("the JSON has a number too large for a float");
+    }
+    Ok(heap.alloc(value))
+}
+
+/// Whether a number is too large for a float. Starlark's conversion panics on
+/// one such as `1e999`, and takes quadratic time for an integer.
+fn has_too_large_number(value: &serde_json::Value) -> bool {
+    use serde_json::Value as Json;
+    match value {
+        Json::Number(number) => number.as_f64().is_none(),
+        Json::Array(items) => items.iter().any(has_too_large_number),
+        Json::Object(fields) => fields.values().any(has_too_large_number),
+        Json::Null | Json::Bool(_) | Json::String(_) => false,
+    }
+}
 
 /// The deepest nesting `serde_json` parses, so that a script can decode what
 /// it encodes.
 const MAX_DEPTH: usize = 127;
 
-pub(crate) fn to_json_text(
+pub fn to_json_text(
     value: Value<'_>,
     max_bytes: usize,
     filter: Option<&dyn rho_sdk::tool::ToolTextFilter>,

@@ -26,8 +26,8 @@ pub enum ForgeCommand {
         /// May be repeated.
         #[arg(long = "env", value_name = "NAME[=SOURCE]")]
         env: Vec<String>,
-        /// The adapter and its arguments, as `command` in config.toml lists
-        /// them.
+        /// The adapter and its arguments (as `command` in config.toml lists
+        /// them), or a single `.star` file to check before turning it on.
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<String>,
     },

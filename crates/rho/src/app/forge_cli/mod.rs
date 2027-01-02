@@ -24,9 +24,10 @@ use crate::cli::ForgeCommand;
 use rho_host_process::user_login::UserLogin;
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_pull_requests::{
-    adapter::{
+    script::{
         answer::{self, About, Offers},
-        run::{Adapter, Ready, Verb},
+        call::{Ready, Source, Verb},
+        host::HostScript,
         too_long, web_host, Links,
     },
     url_on_adapter, PrId, GITHUB,
@@ -63,25 +64,30 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
         .filter(|named| *named != host)
         .map(str::to_owned)
         .collect();
-    let mut variables = configured_variables(&forges, &host);
-    for variable in env {
-        let (name, source) = variable.split_once('=').unwrap_or((variable, variable));
-        variables.insert(name.to_owned(), source.to_owned());
-    }
-    let config = AdapterConfig::new(command.clone(), variables).map_err(anyhow::Error::msg)?;
-    let entry_host = ForgeHost::try_from(host.clone()).map_err(anyhow::Error::msg)?;
-    let entry = ForgeConfig::Adapter(config.clone());
-    entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
-
     let login = Arc::new(UserLogin::of_this_account(
         rho_sessions::caller_context::SESSION_NAMES,
     ));
-    let adapter = Adapter::new(host, config, login);
+    let source = match command.as_slice() {
+        [file] if file.ends_with(".star") => Source::script(script(file, &host)?, login),
+        _ => {
+            let mut variables = configured_variables(&forges, &host);
+            for variable in env {
+                let (name, source) = variable.split_once('=').unwrap_or((variable, variable));
+                variables.insert(name.to_owned(), source.to_owned());
+            }
+            let config =
+                AdapterConfig::new(command.clone(), variables).map_err(anyhow::Error::msg)?;
+            let entry_host = ForgeHost::try_from(host.clone()).map_err(anyhow::Error::msg)?;
+            let entry = ForgeConfig::Adapter(config.clone());
+            entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
+            Source::program(host, config, login)
+        }
+    };
     // The adapter has a session of its own, which none of these reach:
     // dropping the check kills it.
     let (mut stops, mut closed) = (ShutdownSignals::install()?, TerminalClosed::install()?);
     let report = tokio::select! {
-        report = check(&adapter, pull_request, &others) => report,
+        report = check(&source, pull_request, &others) => report,
         signal = stops.recv() => bail!("interrupted by {}", signal?),
         () = closed.recv() => bail!("the terminal closed"),
     };
@@ -91,6 +97,15 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
         1 => bail!("the adapter has 1 problem"),
         wrong => bail!("the adapter has {wrong} problems"),
     }
+}
+
+/// What the script `file` says of `host`.
+fn script(file: &str, host: &str) -> anyhow::Result<Arc<HostScript>> {
+    let source = std::fs::read_to_string(file).with_context(|| format!("could not read {file}"))?;
+    let mut scripts = HostScript::read(file, &source)?.into_iter();
+    scripts
+        .find(|script| script.host == host)
+        .ok_or_else(|| anyhow!("{file} does not list {host} in git_hosts"))
 }
 
 /// The variables the entry of `host` in config.toml gives its adapter.
@@ -166,7 +181,7 @@ impl fmt::Display for Report {
 /// Runs what `adapter` says it answers against the pull request the person
 /// gave as `reference`. `others` are the hosts another forge serves, whose
 /// links the daemon never asks this adapter about.
-async fn check(adapter: &Adapter, reference: &str, others: &[String]) -> Report {
+async fn check(adapter: &Source, reference: &str, others: &[String]) -> Report {
     let mut report = Report::default();
     let ready = match adapter.ready().await {
         Ok(ready) => ready,
@@ -538,28 +553,24 @@ impl Check<'_> {
         read: fn(&[u8]) -> Result<T, AnswerError>,
     ) -> (Call, Option<T>) {
         let started = Instant::now();
-        let ran = self.ready.run(verb, request).await;
+        let answer = self.ready.answer(verb, request).await;
         let mut call = Call {
             name: verb.word().to_owned(),
             said: format!("answered in {} ms", started.elapsed().as_millis()),
             findings: Findings::default(),
         };
-        let ran = match ran {
-            Ok(ran) => ran,
+        let answer = match answer {
+            Ok(answer) => answer,
             Err(failed) => {
                 call.findings = wrong(failed.message);
                 return (call, None);
             }
         };
-        if let Some(refused) = ran.refusal(verb) {
-            call.findings = wrong(refused.message);
-            return (call, None);
-        }
-        if let Ok(answer) = serde_json::from_slice::<Value>(&ran.stdout) {
+        if let Ok(answer) = serde_json::from_slice::<Value>(&answer) {
             let definition = format!("{}_output", verb.word());
             call.findings = self.format.hold(&definition, &answer);
         }
-        match read(&ran.stdout) {
+        match read(&answer) {
             Ok(answer) => (call, Some(answer)),
             Err(error) => {
                 if call.findings.wrong.is_empty() {

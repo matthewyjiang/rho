@@ -9,12 +9,12 @@ use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc, time::Duration};
 use rho_sdk::SessionId;
 
 use super::{
-    adapter::run::{AdapterFailed, FailedAs},
     checkout::{Checkout, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
+    script::call::{CallFailed, FailedAs},
     service::{Detailed, Entry, Shared},
     shared_read::{shared, NotShared},
     state::{CheckTally, Gate, News, WatchState},
@@ -352,7 +352,7 @@ impl PullRequestInbox {
             if self
                 .shared
                 .forges
-                .adapter(&link.pr.repo.host)
+                .script(&link.pr.repo.host)
                 .await
                 .is_some()
             {
@@ -661,12 +661,12 @@ pub(super) fn refusal(error: DetailError, host: &str) -> PullRequestError {
             host: host.to_owned(),
         },
         DetailError::Failed(ReadError::NoForge(why)) => PullRequestError::NoForge(why),
-        DetailError::Failed(ReadError::Adapter(AdapterFailed {
+        DetailError::Failed(ReadError::Script(CallFailed {
             kind: FailedAs::NotFound,
             message,
         })) => PullRequestError::NotFound(message),
         DetailError::Failed(
-            ReadError::Failed(why) | ReadError::Adapter(AdapterFailed { message: why, .. }),
+            ReadError::Failed(why) | ReadError::Script(CallFailed { message: why, .. }),
         ) => PullRequestError::Read(why),
     }
 }

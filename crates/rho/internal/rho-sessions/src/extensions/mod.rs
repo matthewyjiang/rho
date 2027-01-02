@@ -1,5 +1,6 @@
 //! Native Rho extensions. A session selects files; each command pins the
 //! frozen modules it consulted until its result has been annotated.
+mod built_in;
 mod check;
 mod definition;
 mod engine;
@@ -14,6 +15,7 @@ mod source;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
+pub use built_in::host_scripts;
 pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Guard, Loaded, Stage, DEADLINE};
@@ -35,6 +37,12 @@ use std::{
 
 pub const GUARD_SCOPE: &str = "Reads each shell command Rho is about to run, not other tools. If it breaks or its file changes, those commands are blocked until you review it or turn it off.";
 pub const GUARD_ACTION: &str = "can stop them or ask you";
+
+/// How to use one's own version of the built-in extension `id`.
+pub fn replace_hint(id: &str) -> String {
+    let name = id.split_once('/').map_or(id, |(_, name)| name);
+    format!("To use your own version, put it at ~/.rho/extensions/{name}.star.")
+}
 
 pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     let (_, reference) = include_str!("../../../../../../docs/integrations/extensions.md")
@@ -171,6 +179,9 @@ impl Source {
             return Ok(Some(version.script.clone()));
         }
         let (ast, definition) = inventory::parse(&self.entry.path, source)?;
+        if !definition.git_hosts.is_empty() {
+            return Ok(None);
+        }
         anyhow::ensure!(
             definition.guard == self.entry.guard.is_some(),
             UnreviewedGuard
@@ -231,18 +242,10 @@ struct Deadline {
     cancelled: rho_sdk::CancellationToken,
 }
 
-// Dropping the awaiting future does not stop spawn_blocking.
-struct CancelOnDrop(rho_sdk::CancellationToken);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
 async fn bounded<T: Send + 'static>(
     work: impl FnOnce(Deadline) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let guard = CancelOnDrop(rho_sdk::CancellationToken::new());
+    let guard = rho_script::CancelOnDrop(rho_sdk::CancellationToken::new());
     let deadline = Deadline {
         until: Instant::now() + DEADLINE,
         cancelled: guard.0.clone(),

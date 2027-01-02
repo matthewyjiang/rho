@@ -21,7 +21,7 @@ use rho_pull_requests::ForgeRegistry;
 /// the pull request's host ([`ForgeRegistry::serving`]). Refuses what
 /// [`act`] does before anything runs, and fails when no forge serves the
 /// host or its program is missing. An adapter does it as
-/// `ExternalForge::act` says.
+/// `ScriptForge::act` says.
 pub(super) async fn act_by_host(
     machine: &Machine,
     caller: Caller,

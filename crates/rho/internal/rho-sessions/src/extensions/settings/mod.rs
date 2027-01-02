@@ -153,7 +153,7 @@ pub(super) fn save(entry: &Entry, params: ExtensionsSetSettingParams) -> Result<
         doc.remove(&params.key);
     }
     let text = doc.to_string();
-    let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
+    let limit = rho_script::EngineLimits::default().max_heap_bytes;
     ensure!(
         text.len() <= limit,
         "extension settings exceed {limit} bytes: {}",

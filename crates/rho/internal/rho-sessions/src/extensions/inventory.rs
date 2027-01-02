@@ -4,7 +4,7 @@ use super::{grant::Grant, Definition, Source, Status};
 use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
-use starlark::syntax::{AstModule, Dialect};
+use starlark::syntax::AstModule;
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,6 +17,8 @@ use std::{
 pub(super) enum Scope {
     User,
     Project,
+    /// Ships with Rho. Never in a [`Root`]: no folder holds one.
+    BuiltIn,
 }
 
 pub struct Entry {
@@ -30,7 +32,10 @@ pub struct Entry {
     pub pending: Vec<String>,
     pub(super) settings_path: PathBuf,
     pub settings: Option<rho_protocol::ExtensionSettings>,
+    /// What records the choice: an approval, or that a built-in one is off.
     pub(super) grant: PathBuf,
+    /// The reviewed text, or a built-in one's own.
+    pub(super) text: Option<String>,
     pub(super) guard: Option<[u8; 32]>,
     pub(super) scope: Scope,
     pub(super) revision: Option<String>,
@@ -50,11 +55,14 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     let _lock = crate::edit_lock::acquire_edit_lock(&entry.grant)?;
     if enabled {
         let reviewed = entry.revision.as_ref().context("invalid extension")?;
-        let (digest, definition) = entry.read()?;
+        let (digest, definition, _) = entry.read()?;
         ensure!(
             entry.revision_for(digest, grant_bytes(&entry.grant)?.as_deref()) == *reviewed,
             "{STALE}"
         );
+        if entry.scope == Scope::BuiltIn {
+            return super::built_in::turn_on(&entry.grant);
+        }
         rho_atomic_file::write_bytes_atomically(
             &entry.grant,
             &serde_json::to_vec(&Grant::new(
@@ -63,6 +71,8 @@ pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
                 definition,
             ))?,
         )?;
+    } else if entry.scope == Scope::BuiltIn {
+        rho_atomic_file::write_bytes_atomically(&entry.grant, b"")?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
             return Err(error.into());
@@ -88,21 +98,36 @@ impl Entry {
         }
     }
 
-    fn review(&mut self) -> Result<()> {
-        let (digest, definition) = self.read()?;
+    /// The file, unless it's part of Rho.
+    pub fn location(&self) -> Option<&Path> {
+        (self.scope != Scope::BuiltIn).then_some(&self.path)
+    }
+
+    pub(super) fn review(&mut self) -> Result<()> {
+        let (digest, definition, text) = self.read()?;
+        ensure!(
+            self.scope != Scope::Project || definition.git_hosts.is_empty(),
+            "project extensions can't connect Git hosts; put it in ~/.rho/extensions"
+        );
         self.install = super::install::recorded_source(&self.receipt, Some(digest));
         let grant = grant_bytes(&self.grant)?;
-        if let Some(bytes) = &grant {
+        if self.scope == Scope::BuiltIn {
+            self.status = match grant {
+                Some(_) => Status::Disabled,
+                None => Status::Enabled,
+            };
+        } else if let Some(bytes) = &grant {
             self.status = Grant::status(self.scope, bytes, digest, &definition);
         }
         self.revision = Some(self.revision_for(digest, grant.as_deref()));
         self.definition = Some(definition);
+        self.text = Some(text);
         self.settings = super::settings::inspect(self);
         Ok(())
     }
 
     pub(super) fn current_revision(&self) -> Result<String> {
-        let source = source(&self.path)?;
+        let source = self.source()?;
         Ok(self.revision_for(
             Sha256::digest(source.as_bytes()).into(),
             grant_bytes(&self.grant)?.as_deref(),
@@ -128,10 +153,18 @@ impl Entry {
         hex::encode(hash.finalize())
     }
 
-    fn read(&self) -> Result<([u8; 32], Definition)> {
-        let source = source(&self.path)?;
+    fn source(&self) -> Result<String> {
+        match (self.scope, &self.text) {
+            (Scope::BuiltIn, Some(text)) => Ok(text.clone()),
+            _ => source(&self.path),
+        }
+    }
+
+    fn read(&self) -> Result<([u8; 32], Definition, String)> {
+        let source = self.source()?;
         let digest = Sha256::digest(source.as_bytes()).into();
-        Ok((digest, parse(&self.path, source)?.1))
+        let definition = parse(&self.path, source.clone())?.1;
+        Ok((digest, definition, source))
     }
 }
 
@@ -139,7 +172,7 @@ pub(super) fn source(path: &Path) -> Result<String> {
     read_text(path, "source")
 }
 pub(super) fn read_text(path: &Path, kind: &str) -> Result<String> {
-    let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
+    let limit = rho_script::EngineLimits::default().max_heap_bytes;
     let mut source = String::new();
     rho_workflow::open_resolved_file(path)?
         .take(limit as u64 + 1)
@@ -152,8 +185,7 @@ pub(super) fn read_text(path: &Path, kind: &str) -> Result<String> {
     Ok(source)
 }
 pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definition)> {
-    let ast = AstModule::parse(&path.to_string_lossy(), source, &Dialect::Standard)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let ast = rho_script::parse(&path.to_string_lossy(), source)?;
     let definition = Definition::read(&ast)?;
     Ok((ast, definition))
 }
@@ -226,6 +258,7 @@ impl Scope {
         match self {
             Self::User => "user",
             Self::Project => "project",
+            Self::BuiltIn => "built-in",
         }
     }
 }
@@ -281,7 +314,7 @@ impl Root {
                         (script, Status::Invalid(reason.to_owned()))
                     }
                     Scope::Project => (script, Status::Disabled),
-                    Scope::User => match script.canonicalize() {
+                    Scope::User | Scope::BuiltIn => match script.canonicalize() {
                         Ok(resolved) => (resolved, Status::Disabled),
                         Err(error) => (
                             script,
@@ -335,6 +368,7 @@ impl Root {
             install: None,
             settings: None,
             grant: self.grant(name),
+            text: None,
             guard: None,
             scope: self.scope,
             revision: None,
@@ -410,6 +444,8 @@ fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
 }
 
 pub(super) struct Roots {
+    /// Where what people chose for the built-in extensions is kept.
+    built_in: PathBuf,
     locations: Vec<Root>,
     pub project: Option<PathBuf>,
 }
@@ -449,6 +485,7 @@ impl Roots {
             }
         }
         Self {
+            built_in: home.join("state/extensions/built-in"),
             locations: roots,
             project: project_root,
         }
@@ -463,6 +500,7 @@ impl Roots {
 
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
         let mut entries = self.candidates()?;
+        super::built_in::add(&self.built_in, &mut entries);
         for entry in &mut entries {
             if matches!(entry.status, Status::Disabled) {
                 if let Err(error) = entry.review() {
@@ -474,6 +512,7 @@ impl Roots {
                     super::install::recorded_source(&entry.receipt, /*digest*/ None);
             }
         }
+        one_extension_per_host(&mut entries);
         Ok(entries)
     }
 
@@ -528,5 +567,31 @@ impl Roots {
             }
         }
         Ok(entries.into_values().collect())
+    }
+}
+
+/// The person's own extension that is on keeps its hosts: another that names
+/// one can't be turned on. A built-in one only steps back for that host.
+fn one_extension_per_host(entries: &mut [Entry]) {
+    let mut taken = BTreeMap::<String, (String, String)>::new();
+    for on in [true, false] {
+        for entry in &mut *entries {
+            if entry.scope != Scope::User || (entry.status == Status::Enabled) != on {
+                continue;
+            }
+            let hosts = entry.definition.iter().flat_map(|d| &d.git_hosts);
+            let other = hosts
+                .clone()
+                .find_map(|host| Some((host, taken.get(host).filter(|(id, _)| *id != entry.id)?)));
+            if let Some((host, (_, name))) = other {
+                entry.status = Status::Invalid(format!(
+                    "{host} is already connected by {name}; turn it off first"
+                ));
+                entry.revision = None;
+            } else if on {
+                let owner = (entry.id.clone(), entry.name().to_owned());
+                taken.extend(hosts.map(|host| (host.clone(), owner.clone())));
+            }
+        }
     }
 }

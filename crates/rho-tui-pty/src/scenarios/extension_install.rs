@@ -44,6 +44,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             rows: 36,
             cols: 100,
         },
+        Step::Key(Key::End),
         Step::Key(Key::Enter),
         Step::WaitText {
             text: "Add: rtk",
@@ -138,6 +139,11 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("removed"),
         Step::Key(Key::Down),
         Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "EXTENSIONS",
+            timeout: SETTLE,
+        },
+        Step::Key(Key::End),
         Step::WaitText {
             text: "Extensions are small scripts",
             timeout: SETTLE,

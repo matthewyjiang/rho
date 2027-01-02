@@ -354,7 +354,7 @@ pub async fn resolve(
         Some(repo) if forges.trusts(&repo.host).await => repo,
         Some(_) | None => return Ok(Checkout::NoForge { branch }),
     };
-    if forges.adapter(&repo.host).await.is_some()
+    if forges.script(&repo.host).await.is_some()
         && default_branch(workspace).await?.as_ref() == Some(&branch)
     {
         let lookup = by_commit(forges, workspace, &repo, Some(&branch), true).await?;
@@ -386,7 +386,7 @@ async fn default_branch(workspace: &Path) -> Result<Option<String>, Unanswered> 
 
 /// The lookup with its commit of a checkout of `repo` on `branch`, or on
 /// none, when the adapter of `repo`'s host goes by commit
-/// ([`super::adapter::ExternalForge::goes_by_commit`]). Also a branch the
+/// ([`super::script::ScriptForge::goes_by_commit`]). Also a branch the
 /// forge doesn't know, such as one never pushed, has a pull request when
 /// its commit does. While an adapter hasn't said how it goes, the checkout
 /// has its commit too: the read that looks it up asks `describe` first, and
@@ -403,7 +403,7 @@ async fn by_commit(
     branch: Option<&str>,
     no_pr: bool,
 ) -> Result<Option<ByCommit>, Unanswered> {
-    let Some(adapter) = forges.adapter(&repo.host).await else {
+    let Some(adapter) = forges.script(&repo.host).await else {
         return Ok(None);
     };
     // With `no_pr` there is no lookup by name to keep, and without its commit
@@ -498,7 +498,7 @@ pub async fn held_by_files(
     if !forges.trusts(&repo.host).await {
         return Ok(None);
     }
-    if let Some(adapter) = forges.adapter(&repo.host).await {
+    if let Some(adapter) = forges.script(&repo.host).await {
         if adapter.goes_by_commit() != Some(false) {
             return Err(AskGit);
         }

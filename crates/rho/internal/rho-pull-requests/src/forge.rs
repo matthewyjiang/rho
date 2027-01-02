@@ -11,9 +11,9 @@ use rho_protocol::{
 use tokio::time::Instant;
 
 use super::{
-    adapter::ExternalForge,
     gh::ReadError,
     model::{Batch, FetchPlan, PrId, RepoId},
+    script::ScriptForge,
     target::Named,
     Changes,
 };
@@ -35,7 +35,7 @@ pub(crate) trait Forge: MachineForge + Send + Sync {
     }
 
     /// Adapter-only extensions for link resolution and checkout discovery.
-    fn adapter(self: Arc<Self>) -> Option<Arc<ExternalForge>> {
+    fn script(self: Arc<Self>) -> Option<Arc<ScriptForge>> {
         None
     }
 

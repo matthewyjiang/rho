@@ -51,6 +51,7 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     h.set_phase("installed");
     h.submit_text("/extensions")?;
     h.wait_for_text("Add extension…", SETTLE)?;
+    h.inject_key(&Key::End)?;
     h.inject_key(&Key::Enter)?;
     h.wait_for_text("Add: rtk", SETTLE)?;
     h.type_into_field("./build.star")?;

@@ -1,5 +1,7 @@
 use rho_protocol::ExtensionReview;
-use rho_sessions::extensions::{permission_list, Entry, Status, GUARD_ACTION, GUARD_SCOPE};
+use rho_sessions::extensions::{
+    permission_list, replace_hint, Entry, Status, GUARD_ACTION, GUARD_SCOPE,
+};
 use std::{
     io::{self, Write},
     path::Path,
@@ -8,9 +10,22 @@ use std::{
 const PROGRAM_WARNING: &str =
     "Declared programs run with your permissions before command approval. They are not sandboxed.";
 
+const HOST_WARNING: &str =
+    "Declared programs run with your permissions when Rho reads or changes pull requests. They are not sandboxed.";
+
+fn program_warning(git_hosts: &[String]) -> &'static str {
+    if git_hosts.is_empty() {
+        PROGRAM_WARNING
+    } else {
+        HOST_WARNING
+    }
+}
+
 fn scope(id: &str) -> &'static str {
     if id.starts_with("project/") {
         "only this project"
+    } else if id.starts_with("built-in/") {
+        "comes with Rho"
     } else {
         "all projects"
     }
@@ -49,7 +64,10 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         entry.name().escape_debug(),
         scope(&entry.id)
     )?;
-    writeln!(out, "  Location: {}", path_text(&entry.path))?;
+    match entry.location() {
+        Some(path) => writeln!(out, "  Location: {}", path_text(path))?,
+        None => writeln!(out, "  {}", replace_hint(&entry.id))?,
+    }
     if let Some(install) = &entry.install {
         provenance(out, install)?;
     }
@@ -60,13 +78,16 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         if !script.description.is_empty() {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
         }
+        if !script.git_hosts.is_empty() {
+            writeln!(out, "  Connects to: {}", permission_list(&script.git_hosts))?;
+        }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
         if script.guard {
             writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
         }
         if !script.runs.is_empty() {
-            writeln!(out, "\n  {PROGRAM_WARNING}")?;
+            writeln!(out, "\n  {}", program_warning(&script.git_hosts))?;
         }
         if script.guard {
             writeln!(out, "\n  {GUARD_SCOPE}")?;
@@ -142,14 +163,21 @@ pub(super) fn review(
         scope(&preview.id)
     )?;
     if old.is_some_and(|old| {
-        old.guard == current.guard && old.runs == current.runs && old.writes == current.writes
+        old.guard == current.guard
+            && old.git_hosts == current.git_hosts
+            && old.runs == current.runs
+            && old.writes == current.writes
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
     for (label, values, previous) in [
+        ("Connects to", &current.git_hosts, old.map(|d| &d.git_hosts)),
         ("Can run", &current.runs, old.map(|d| &d.runs)),
         ("Can write to", &current.writes, old.map(|d| &d.writes)),
     ] {
+        if label == "Connects to" && values.is_empty() && previous.is_none_or(|p| p.is_empty()) {
+            continue;
+        }
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;
@@ -168,7 +196,7 @@ pub(super) fn review(
     }
     if let Some(update) = &preview.update {
         if !current.runs.is_empty() {
-            writeln!(out, "\n  {PROGRAM_WARNING}")?;
+            writeln!(out, "\n  {}", program_warning(&current.git_hosts))?;
         }
         if current.guard {
             writeln!(out, "\n  {GUARD_SCOPE}")?;
