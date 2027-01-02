@@ -5,7 +5,7 @@ use super::{
 };
 use crate::tui::{
     panels::{Click, Paint, Panel},
-    render::{display_width, truncate_one_line},
+    render::{display_width, title_rows, truncate_one_line},
     session_states::SessionState,
     Theme,
 };
@@ -14,7 +14,7 @@ use ratatui::{
     text::{Line, Span},
     Frame,
 };
-use rho_tui_parts::{Item, Pane, Viewport};
+use rho_tui_parts::{Item, List, Pane, Viewport};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,6 +38,25 @@ impl Node {
             | SessionState::Done
             | SessionState::Watching => Group::Recent,
         }
+    }
+
+    /// Its title below the mark, left of the badge. Its rows don't depend on
+    /// the badge, which changes while the list stays as measured.
+    fn title_rows(&self, width: usize, row: Row) -> Vec<String> {
+        let room = |badge: &str| {
+            let used = inset(width, row) + 4 + display_width(badge);
+            width.saturating_sub(used)
+        };
+        // The longest badge of each.
+        match self.talk {
+            Some(_) => vec![truncate_one_line(&self.title, room("typing"))],
+            None => title_rows(&self.title, room("asks")),
+        }
+    }
+
+    /// How many lines [`Self::dock_item`] has.
+    fn dock_rows(&self, width: usize, row: Row) -> usize {
+        self.title_rows(width, row).len() + usize::from(self.talk.is_none())
     }
 
     fn dock_item(&self, width: usize, row: Row) -> Vec<Line<'static>> {
@@ -79,24 +98,25 @@ impl Node {
         } else {
             (self.time(), Theme::dim())
         };
-        let inset = 1 + (row.depth * 2).min(width / 2);
+        let inset = inset(width, row);
         let room = width.saturating_sub(inset + 3 + display_width(&badge));
-        let title = truncate_one_line(&self.title, room.saturating_sub(1));
+        let title_style = if self.here {
+            Theme::text_strong()
+        } else {
+            Theme::text()
+        };
+        let mut titles = self.title_rows(width, row).into_iter();
+        let title = titles.next().unwrap_or_default();
         let gap = room.saturating_sub(display_width(&title));
         let mut lines = vec![Line::from(vec![
             Span::raw(" ".repeat(inset)),
             Span::styled(format!("{mark} "), style),
-            Span::styled(
-                title,
-                if self.here {
-                    Theme::text_strong()
-                } else {
-                    Theme::text()
-                },
-            ),
+            Span::styled(title, title_style),
             Span::raw(" ".repeat(gap)),
             Span::styled(badge, tone),
         ])];
+        let indent = " ".repeat(inset + 2);
+        lines.extend(titles.map(|title| Line::styled(format!("{indent}{title}"), title_style)));
         if self.talk.is_none() {
             let mut number = self.pull_request_number();
             if row.children > 0 {
@@ -117,24 +137,47 @@ impl Node {
             } else {
                 format!("{project} {number}")
             };
-            lines.push(Line::styled(
-                format!("{}{}", " ".repeat(inset + 2), project),
-                Theme::dim(),
-            ));
+            lines.push(Line::styled(format!("{indent}{project}"), Theme::dim()));
         }
         lines
     }
 }
 
+fn inset(width: usize, row: Row) -> usize {
+    1 + (row.depth * 2).min(width / 2)
+}
+
 impl SessionsView {
+    /// Measures the list again after its rows or its width changed.
+    fn measure(&mut self, width: usize) {
+        if self.list_width == Some(width) {
+            return;
+        }
+        self.list_width = Some(width);
+        self.list = List::default();
+        for (at, row) in self.rows.iter().enumerate() {
+            let above = match row.heading {
+                Some(_) => 1 + usize::from(at != 0),
+                None => 0,
+            };
+            let rows = self.nodes[row.node].dock_rows(width, *row);
+            self.list.measure(above, rows);
+        }
+    }
+
     pub(super) fn list_frame(
         &mut self,
         area: Rect,
         now: Instant,
     ) -> (Viewport, Vec<Line<'static>>) {
         self.begin_ask();
+        self.measure(usize::from(area.width));
         let selected = self.selected_row();
-        let room = usize::from(area.height.saturating_sub(2));
+        let own = selected.map_or(0, |at| {
+            let row = self.rows[at];
+            self.nodes[row.node].dock_rows(usize::from(area.width), row)
+        });
+        let room = usize::from(area.height).saturating_sub(own);
         let detail = if let Some(node) = self
             .selected_node()
             .filter(|_| room > 0 && self.dialog.is_none())
