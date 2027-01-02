@@ -1,6 +1,6 @@
 //! Rewrites the 2.x files on disk to the 3.0 layout, once.
 //!
-//! 3.0 loads `config.toml` strictly, so every rho process calls
+//! 3.0 does not read 2.x keys, so every rho process calls
 //! [`upgrade_2x`] before its first load. [`migrate_2x`] decides what moves;
 //! this module reads and writes the files. Each file it rewrites is first
 //! copied beside itself as `<name>.2x.bak`, and `config.toml` is written
@@ -57,8 +57,8 @@ pub struct Upgraded {
 /// `save_secrets` stores the web-search keys 2.x kept in plaintext, given
 /// the credential store the file selects, and returns the credentials
 /// whose stored key differs and was kept. Its failure does not stop the
-/// upgrade: the keys leave `config.toml` either way, since 3.0 refuses them
-/// there.
+/// upgrade: the keys leave `config.toml` either way, since 3.0 does not
+/// read them there.
 pub fn upgrade_2x(
     config_path: &Path,
     rho_dir: &Path,

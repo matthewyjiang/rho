@@ -99,7 +99,7 @@ This separation is intentional so adding the library does not implicitly grant s
 
 ## Config migration
 
-`~/.rho/config.toml` remains application-owned. Rho reads the grouped format documented in [configuration](/configuration); since 3.0 a key in the previous flat format is a load error.
+`~/.rho/config.toml` remains application-owned. Rho reads the grouped format documented in [configuration](/configuration); at startup it moves keys in the previous flat format [to their new place](/configuration#upgrading-from-rho-2-x).
 
 The SDK does not:
 

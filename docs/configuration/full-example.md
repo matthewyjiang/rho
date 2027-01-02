@@ -132,7 +132,7 @@ review = "Review this code for correctness, security, and maintainability."
 "explain-tests" = "Explain how these tests cover the expected behavior."
 ```
 
-That is `~/.rho/config.toml`. Every setting sits in a table grouped by purpose; a key at the top level is a load error, except in a 2.x file, which Rho [rewrites at startup](/configuration#upgrading-from-rho-2-x).
+That is `~/.rho/config.toml`. Every setting sits in a table grouped by purpose; Rho moves a 2.x key it finds at the top level [into its table at startup](/configuration#upgrading-from-rho-2-x), and [ignores other unknown keys there](/configuration) with a warning.
 
 The interactive TUI keeps its own settings at the top level of `~/.rho/clients/tui.toml`:
 
