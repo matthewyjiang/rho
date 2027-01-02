@@ -11777,11 +11777,14 @@
       "description": "Result of [`HOOKS_CONFIG_SET`].",
       "properties": {
         "needs_reopen": {
-          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.",
+          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.\nAbsent from a daemon that predates it, whose open sessions all keep\nthe hooks they run.",
           "items": {
             "$ref": "#/$defs/SessionId"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",
@@ -11912,11 +11915,14 @@
       "description": "Result of [`HOOKS_FILE_SET`].",
       "properties": {
         "needs_reopen": {
-          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.",
+          "description": "The open sessions that keep the hooks they run until they are opened\nagain, as they started without this kind of hook (blocking or\nobserving). Every other one that loads the file takes what was saved\nonce its turn has ended, or at once between turns, and nothing else\nthe file holds by then, such as an edit an agent made.\nAbsent from a daemon that predates it, whose open sessions all keep\nthe hooks they run.",
           "items": {
             "$ref": "#/$defs/SessionId"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "revision": {
           "$ref": "#/$defs/ConfigRevision",

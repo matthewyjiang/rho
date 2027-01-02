@@ -1929,7 +1929,7 @@ After `rho/hooks/config/set` or `rho/hooks/file/set`, each session the daemon ha
 
 A session takes only what was saved. With `rho/hooks/config/set` that is the hooks in `changes`; with `rho/hooks/file/set` it is the whole file, but for a hook that does not load, which the session keeps as it runs it. Any other difference between the file and the hooks a session runs waits for `rho/session/hooks/reload`, so an agent's edit to the file never comes along.
 
-The answer's `needs_reopen` lists the sessions that started without that kind of hook (blocking or observing); absent, there are none. They keep the hooks they run until they are opened again, so say so: a hook that is there to stop something does not stop it there yet. A session in a project it does not trust loads none of its file, so a change to that file does not reach it. Before rho 4.0, a write changed no open session.
+The answer's `needs_reopen` lists the sessions that started without that kind of hook (blocking or observing). They keep the hooks they run until they are opened again, so say so: a hook that is there to stop something does not stop it there yet. A session in a project it does not trust loads none of its file, so a change to that file does not reach it. A daemon from before rho 4.0 leaves `needs_reopen` out, as a write there changes no open session.
 
 ### Trusting projects' hooks {#trusting-projects-hooks}
 

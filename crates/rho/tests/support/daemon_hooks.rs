@@ -357,7 +357,7 @@ async fn a_saved_hook_reaches_open_sessions_once_their_turn_has_ended() {
 
     assert_eq!(
         (taken, blocking, after),
-        (vec![], vec![session], vec!["new".to_owned()]),
+        (Some(vec![]), Some(vec![session]), vec!["new".to_owned()]),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

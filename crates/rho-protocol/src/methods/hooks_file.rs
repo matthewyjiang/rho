@@ -112,8 +112,10 @@ pub struct HooksFileSetResponse {
     /// observing). Every other one that loads the file takes what was saved
     /// once its turn has ended, or at once between turns, and nothing else
     /// the file holds by then, such as an edit an agent made.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub needs_reopen: Vec<SessionId>,
+    /// Absent from a daemon that predates it, whose open sessions all keep
+    /// the hooks they run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_reopen: Option<Vec<SessionId>>,
 }
 
 impl HooksFileSetResponse {
@@ -121,7 +123,7 @@ impl HooksFileSetResponse {
     pub fn new(revision: ConfigRevision, needs_reopen: Vec<SessionId>) -> Self {
         Self {
             revision,
-            needs_reopen,
+            needs_reopen: Some(needs_reopen),
         }
     }
 }
