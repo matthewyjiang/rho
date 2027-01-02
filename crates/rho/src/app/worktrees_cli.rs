@@ -8,8 +8,8 @@
 use std::{io::IsTerminal as _, path::PathBuf};
 
 use rho_protocol::{
-    methods, Client, DaemonFeature, WorktreeContents, WorktreeFolder, WorktreeHead,
-    WorktreeInFolder, WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
+    methods, Client, WorktreeContents, WorktreeFolder, WorktreeHead, WorktreeInFolder,
+    WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
 };
 
 use crate::cli::WorktreesCommand;
@@ -22,7 +22,7 @@ pub(super) async fn run(command: &WorktreesCommand) -> anyhow::Result<()> {
     match command {
         WorktreesCommand::Prune { dry_run } => {
             let client = connect(*dry_run, ConnectAs::Command).await?;
-            let reports = ask(&client, *dry_run, /*measure*/ false).await?;
+            let reports = prune(&client, *dry_run).await?;
             print!("{}", prune_text(&reports, *dry_run));
         }
         WorktreesCommand::Status => {
@@ -47,12 +47,14 @@ async fn connect(dry_run: bool, connect_as: ConnectAs) -> anyhow::Result<Client>
         .client)
 }
 
-/// The daemon's report of a prune, removing nothing when `dry_run`, and
-/// with each worktree's size when it does and `measure`.
-async fn ask(client: &Client, dry_run: bool, measure: bool) -> anyhow::Result<Vec<WorktreeReport>> {
+/// The daemon's report of a prune, removing nothing when `dry_run`.
+async fn prune(client: &Client, dry_run: bool) -> anyhow::Result<Vec<WorktreeReport>> {
     note_checking();
     let pruned = client
-        .request::<methods::WorktreePrune>(&WorktreePruneParams { dry_run, measure })
+        .request::<methods::WorktreePrune>(&WorktreePruneParams {
+            dry_run,
+            measure: false,
+        })
         .await?;
     Ok(pruned.worktrees)
 }
@@ -77,16 +79,8 @@ struct Row {
     within: Vec<String>,
 }
 
-/// Every folder in the worktree directory, or from a daemon that can't list
-/// them every worktree a prune checks.
+/// Every folder in the worktree directory.
 async fn rows(client: &Client) -> anyhow::Result<Vec<Row>> {
-    if !client
-        .daemon_features()
-        .contains(&DaemonFeature::WorktreeDelete)
-    {
-        let reports = ask(client, /*dry_run*/ true, /*measure*/ true).await?;
-        return Ok(reports.iter().map(Row::of_report).collect());
-    }
     note_checking();
     let listed = client
         .request::<methods::WorktreeList>(&WorktreeListParams::new(/*measure*/ true))
@@ -95,22 +89,6 @@ async fn rows(client: &Client) -> anyhow::Result<Vec<Row>> {
 }
 
 impl Row {
-    fn of_report(report: &WorktreeReport) -> Self {
-        Self {
-            bytes: report.bytes,
-            removable: report.verdict.removes(),
-            head: Some(report.worktree.branch.clone()),
-            path: report.worktree.path.clone(),
-            reason: reason(
-                &report.verdict,
-                report.detached,
-                report.stale,
-                report.job.is_some(),
-            ),
-            within: Vec::new(),
-        }
-    }
-
     fn of_folder(folder: &WorktreeFolder) -> Self {
         let row = |head, removable, reason| Self {
             bytes: folder.bytes,
@@ -247,7 +225,12 @@ fn prune_text(reports: &[WorktreeReport], dry_run: bool) -> String {
                 "{action:<12} {} {}: {}\n",
                 report.worktree.branch,
                 report.worktree.path.display(),
-                Row::of_report(report).reason
+                reason(
+                    &report.verdict,
+                    report.detached,
+                    report.stale,
+                    report.job.is_some(),
+                )
             )
         })
         .collect()
@@ -295,8 +278,7 @@ fn status_text(mut rows: Vec<Row>) -> String {
     text
 }
 
-/// A sum of sizes, some of which the daemon may not have measured, as a
-/// daemon older than `rho worktrees status` does not.
+/// A sum of sizes, some of which the daemon may not have measured.
 #[derive(Default)]
 struct Bytes {
     measured: u64,

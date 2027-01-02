@@ -3,7 +3,7 @@
 use std::io::Read as _;
 
 use rho_protocol::{
-    methods, Client, ClientError, DaemonFeature, SessionId, Trigger, TriggerList, TriggerTarget,
+    methods, Client, ClientError, SessionId, Trigger, TriggerList, TriggerTarget,
     TriggersListParams, TriggersPauseParams, TriggersRemoveParams, TriggersRunParams,
     TriggersSaveParams,
 };
@@ -52,27 +52,6 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             agent,
             permission_mode,
         } => {
-            if once.is_some() {
-                needs(
-                    client,
-                    &DaemonFeature::TriggerOnce,
-                    "does not support one-time triggers",
-                )?;
-            }
-            if daily_limit.is_some() {
-                needs(
-                    client,
-                    &DaemonFeature::TriggerDailyLimit,
-                    "keeps no trigger's own daily limit",
-                )?;
-            }
-            if agent.is_some() || permission_mode.is_some() {
-                needs(
-                    client,
-                    &DaemonFeature::TriggerAgentAndMode,
-                    "takes no agent or permission mode for a trigger",
-                )?;
-            }
             let folder = std::env::current_dir()?;
             let target = match session {
                 Some(prefix) => TriggerTarget::Session {
@@ -126,19 +105,7 @@ async fn connect() -> anyhow::Result<Client> {
     // A frontend's connection, which alone may change what runs by itself.
     let connection =
         daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
-    let client = connection.client;
-    needs(&client, &DaemonFeature::Triggers, "has no triggers")?;
-    Ok(client)
-}
-
-/// Refuses a daemon without `feature`, which then `lacks` what was asked.
-fn needs(client: &Client, feature: &DaemonFeature, lacks: &str) -> anyhow::Result<()> {
-    if !client.daemon_features().contains(feature) {
-        anyhow::bail!(
-            "the Rho that runs is older than this one and {lacks}; run `rho daemon restart` once its jobs finish, then try again"
-        );
-    }
-    Ok(())
+    Ok(connection.client)
 }
 
 async fn pause(client: &Client, name: &str, paused: bool) -> anyhow::Result<()> {

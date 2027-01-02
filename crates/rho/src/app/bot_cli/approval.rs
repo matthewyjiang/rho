@@ -30,7 +30,7 @@ pub(super) async fn set(
         .with_context(|| format!("the Rho that runs is older than this one; {RESTART}"))?;
     // Setting it anew would withdraw what waits.
     if now.required != required {
-        let bot = client.id.clone().context(RESTART)?;
+        let bot = client.id.clone();
         let params = BotChannelApprovalParams::new(bot, channel.id.clone(), now.revision, required);
         let rpc = client.rpc;
         let set = match what {
