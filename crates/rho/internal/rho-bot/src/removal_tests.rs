@@ -2,7 +2,7 @@ use std::path::Path;
 
 use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotRemoval, BotState, SecretValue};
+use rho_protocol::{BotFace, BotRemoval, SecretValue};
 use rho_sdk::SessionId;
 
 use super::{
@@ -70,8 +70,11 @@ async fn a_removal_names_all_of_its_part_until_it_is_deleted() {
         match part {
             Part::Whole => {
                 assert_eq!(
-                    bots.add(&rho_protocol::BotAddParams::new("Pip", Default::default()))
-                        .err(),
+                    bots.add(&rho_protocol::BotAddParams::new(
+                        "Pip",
+                        rho_protocol::BotFace::default()
+                    ))
+                    .err(),
                     Some(refused)
                 );
             }
@@ -84,6 +87,7 @@ async fn a_removal_names_all_of_its_part_until_it_is_deleted() {
         bots.end_removal(Ok(())).unwrap();
         assert_eq!(fake.bots().removal(), None);
         assert_eq!(bots.shown().removal_waits, None);
+        let bots = fake.bot();
         bots.add_discord(&SecretValue::new(SECRET)).await.unwrap();
     }
 }
@@ -101,7 +105,7 @@ async fn a_second_removal_joins_the_first() {
     assert_eq!(removal.sessions().count(), 3);
     assert!(removal.whole && removal.token);
     bots.end_removal(Ok(())).unwrap();
-    assert_eq!(bots.shown(), BotState::default());
+    assert_eq!((bots.shown().bot, bots.shown().removal_waits), (None, None));
 }
 
 // Covers: a sign-in or a second removal that waits without a word for a

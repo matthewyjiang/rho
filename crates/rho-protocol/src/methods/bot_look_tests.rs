@@ -44,10 +44,11 @@ fn a_future_depth_costs_only_that_bots_look() {
 #[test]
 fn add_and_set_name_the_invalid_part_of_a_look() {
     let array = json!(["bear", "metal", "#a8693f", "#ffffff", 6]);
-    let malformed = json!({"name":"Pip", "face":"chat", "look":array});
+    let malformed = json!({"bot_id":"a", "name":"Pip", "look":array});
     assert!(from_value::<BotAddParams>(malformed.clone()).is_err());
-    assert!(from_value::<BotSetParams>(malformed.clone()).is_err());
-    assert_eq!(from_value::<Bot>(malformed).unwrap().look, None);
+    assert!(from_value::<BotSetParams>(malformed).is_err());
+    let shown = json!({"name":"Pip", "face":"chat", "look":array});
+    assert_eq!(from_value::<Bot>(shown).unwrap().look, None);
 
     for (field, invalid) in [
         ("shape", json!("")),
@@ -59,7 +60,7 @@ fn add_and_set_name_the_invalid_part_of_a_look() {
         ("depth", json!(9)),
         ("depth", json!(4.5)),
     ] {
-        let mut params = json!({"name":"Pip", "face":"chat", "look":look()});
+        let mut params = json!({"bot_id":"a", "name":"Pip", "look":look()});
         params["look"][field] = invalid;
         for error in [
             from_value::<BotAddParams>(params.clone()).unwrap_err(),

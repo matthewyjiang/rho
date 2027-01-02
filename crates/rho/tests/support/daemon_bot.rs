@@ -26,7 +26,7 @@ async fn an_agents_shell_changes_no_bot() {
     assert!(!state.join("bot.json").exists());
 }
 
-// Covers: a stale command or singleton watch targets the remaining namesake;
+// Covers: a stale command targets the remaining namesake;
 // a bot put before another is back at its old place after a rename.
 // Owner: CLI and public daemon protocol across connections and restart.
 #[tokio::test]
@@ -60,15 +60,15 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     let list = || serde_json::from_slice::<BotState>(&ok(&["list", "--json"])).unwrap();
     let add = ["new", "Robin"];
     ok(&add);
-    let (legacy, mut changes) = sandbox.connect_following().await;
-    let first = legacy
+    let (client, mut changes) = sandbox.connect_following().await;
+    let first = client
         .request::<methods::BotGet>(&BotGetParams::default())
         .await
         .unwrap();
     let a = first.bots[0].id.clone();
-    assert_eq!(first.bot.as_ref().unwrap().name, "Robin");
-    let private = legacy
-        .request::<methods::BotOpen>(&BotOpenParams::default())
+    assert_eq!(first.bots[0].bot.as_ref().unwrap().name, "Robin");
+    let private = client
+        .request::<methods::BotOpen>(&BotOpenParams::new(a.clone()))
         .await
         .unwrap();
     ok(&add);
@@ -85,8 +85,8 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     assert!(!run(&["--id", "unknown", "remove", "--yes"])
         .status
         .success());
-    let opened = legacy
-        .request::<methods::BotOpen>(&BotOpenParams::default().for_bot(b.clone()))
+    let opened = client
+        .request::<methods::BotOpen>(&BotOpenParams::new(b.clone()))
         .await
         .unwrap();
     assert_ne!(private.session, opened.session);
@@ -95,18 +95,18 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
         entry.bot.as_ref().unwrap().place.clone().unwrap()
     };
     let before = Place::between(None, Some(&place(&both, &a)), b.as_str()).unwrap();
-    legacy
-        .request::<methods::BotSet>(&BotSetParams::at_place(before.clone()).for_bot(b.clone()))
+    client
+        .request::<methods::BotSet>(&BotSetParams::at_place(b.clone(), before.clone()))
         .await
         .unwrap();
-    let renamed = BotSetParams::new(Some("Finch".into()), None).for_bot(b.clone());
-    legacy.request::<methods::BotSet>(&renamed).await.unwrap();
+    let renamed = BotSetParams::new(b.clone(), Some("Finch".into()), None);
+    client.request::<methods::BotSet>(&renamed).await.unwrap();
     ok(&["--id", a.as_str(), "remove", "--yes"]);
     assert!(!run(&["--id", a.as_str(), "remove", "--yes"])
         .status
         .success());
-    let stale = BotSetParams::new(Some("wrong".into()), None);
-    assert!(legacy.request::<methods::BotSet>(&stale).await.is_err());
+    let stale = BotSetParams::new(a.clone(), Some("wrong".into()), None);
+    assert!(client.request::<methods::BotSet>(&stale).await.is_err());
     let after = list();
     let [survivor] = after.bots.as_slice() else {
         panic!("{after:?}")
@@ -121,11 +121,7 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     tokio::time::timeout(DEADLINE, async {
         while let Some(event) = changes.recv().await {
             if let DaemonNotification::BotChanged(update) = event {
-                assert!(update
-                    .bot
-                    .as_ref()
-                    .is_none_or(|bot| bot.chat.as_ref() != Some(&opened.session)));
-                if update.bots == after.bots {
+                if update == after {
                     return;
                 }
             }
@@ -136,6 +132,6 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     .expect("the surviving bot alone on the original watch");
     daemon.kill().unwrap();
     daemon.wait().unwrap();
-    let _client = sandbox.start_daemon("echo").await;
-    assert_eq!(list().bots, after.bots);
+    let _next = sandbox.start_daemon("echo").await;
+    assert_eq!(list(), after);
 }

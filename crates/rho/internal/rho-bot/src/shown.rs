@@ -2,8 +2,8 @@
 
 use rho_gateways::discord::ids::{AccountId, ApplicationId};
 use rho_protocol::{
-    Bot, BotAccount, BotApprovalSetting, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer,
-    BotState, SessionId,
+    Bot, BotAccount, BotApprovalSetting, BotChannel, BotDiscord, BotEntry, BotFolder, BotLevel,
+    BotServer, SessionId,
 };
 
 use super::{
@@ -58,7 +58,7 @@ pub(super) fn shown_account(id: AccountId, account: &Account) -> BotAccount {
 
 impl Bots {
     /// The bot as it stands.
-    pub fn shown(&self) -> BotState {
+    pub fn shown(&self) -> BotEntry {
         let state = self.state();
         let State { record, live } = &*state;
         let on_discord = |discord| self.shown_discord(discord, live);
@@ -74,7 +74,7 @@ impl Bots {
         });
         let removal_waits = record.removal.as_ref();
         let removal_waits = removal_waits.and_then(|_| live.removal_failed.clone());
-        BotState::new(bot, removal_waits)
+        BotEntry::new(self.bot_id(), bot, removal_waits)
     }
 
     fn shown_discord(&self, discord: &record::Discord, live: &Live) -> BotDiscord {

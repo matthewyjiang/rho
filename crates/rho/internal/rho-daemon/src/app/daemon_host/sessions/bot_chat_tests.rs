@@ -163,8 +163,12 @@ async fn an_unwritten_chat_is_saved_but_not_listed() {
     }
     assert!(!sessions.loaded().contains_key(&chat.id));
     assert_eq!(open().await.id, chat.id);
-    bots.set(&rho_protocol::BotSetParams::new(Some("Pop".into()), None))
-        .unwrap();
+    bots.set(&rho_protocol::BotSetParams::new(
+        bots.bot_id(),
+        Some("Pop".into()),
+        None,
+    ))
+    .unwrap();
     sessions.name_bot_chat(&bots).await;
     assert_eq!(saved_title().as_deref(), Some("Pop"));
     assert!(!looked_through_all());

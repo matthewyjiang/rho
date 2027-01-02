@@ -36,7 +36,7 @@ pub trait BotService: Send + Sync {
     }
 
     /// Handles `rho/bot/add`.
-    fn add(&self, params: BotAddParams) -> impl Future<Output = Result<BotState, RpcError>> + Send {
+    fn add(&self, params: BotAddParams) -> impl Future<Output = Result<BotEntry, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_ADD)
     }
@@ -63,7 +63,7 @@ pub trait BotService: Send + Sync {
     fn add_discord(
         &self,
         params: BotDiscordAddParams,
-    ) -> impl Future<Output = Result<BotState, RpcError>> + Send {
+    ) -> impl Future<Output = Result<BotEntry, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_DISCORD_ADD)
     }
@@ -252,16 +252,7 @@ impl BotCall {
             BOT_ADD => decode_params::<BotAdd>(params).map(Self::Add),
             BOT_SET => decode_params::<BotSet>(params).map(Self::Set),
             BOT_OPEN => decode_params::<BotOpen>(params).map(Self::Open),
-            BOT_DISCORD_ADD => {
-                let params = decode_params::<BotDiscordAdd>(params)?;
-                if params.create_only && params.bot_id.is_some() {
-                    return Err(RpcError::new(
-                        ErrorCode::InvalidParams,
-                        "choose either create_only or bot_id, not both",
-                    ));
-                }
-                Ok(Self::DiscordAdd(params))
-            }
+            BOT_DISCORD_ADD => decode_params::<BotDiscordAdd>(params).map(Self::DiscordAdd),
             BOT_REMOVAL => decode_params::<BotRemovalRead>(params).map(Self::Removal),
             BOT_DISCORD_REMOVE => {
                 decode_params::<BotDiscordRemove>(params).map(Self::DiscordRemove)

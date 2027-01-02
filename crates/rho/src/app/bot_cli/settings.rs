@@ -335,11 +335,11 @@ impl Catalog {
                 None => return Ok(()),
                 Some(Some(folder)) => {
                     let mut params = BotChannelCanReadParams::new(
+                        client.id.clone(),
                         channel,
                         folder.path.clone(),
                         /*allowed*/ false,
                     );
-                    params.bot_id = Some(client.id.clone());
                     if let Some(machine) = &folder.machine {
                         params = params.on(machine.id.clone());
                     }

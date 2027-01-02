@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
 };
 
-use rho_protocol::{BotConnection, BotState, ErrorCode, RpcError};
+use rho_protocol::{BotConnection, BotEntry, BotId, ErrorCode, RpcError};
 use rho_providers::credentials::CredentialStore;
 use tokio::sync::{watch, Notify};
 
@@ -42,10 +42,6 @@ pub type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 pub enum Refused {
     #[error("this Rho has no bot; add one with `rho bot new`")]
     NoBot,
-    #[error("choose a bot by ID; `rho bot list` shows them")]
-    ChooseBot,
-    #[error("a bot is being added; try again in a moment")]
-    Creating,
     #[error("that bot is gone or unknown; check `rho bot list`")]
     UnknownBot,
     #[error("another bot on this machine uses that Discord application")]
@@ -215,7 +211,7 @@ pub(super) struct Shared {
     pub(super) opening: tokio::sync::Mutex<()>,
     /// The questions a person answered, until the record has that.
     pub(super) deciding: Mutex<HashSet<QuestionId>>,
-    shown: watch::Sender<Arc<BotState>>,
+    shown: watch::Sender<Arc<BotEntry>>,
     pub(super) reminded: Tallies,
 }
 
@@ -408,6 +404,10 @@ impl Bots {
             Err(why) => (Record::default(), Some(why)),
         };
         let live = Live::default();
+        let id = BotId::new(identity.id.to_string());
+        let shown = Arc::new(BotEntry::new(
+            id, /*bot*/ None, /*removal_waits*/ None,
+        ));
         Self(Arc::new(Shared {
             rho_home,
             identity,
@@ -427,7 +427,7 @@ impl Bots {
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
             deciding: Mutex::default(),
-            shown: watch::Sender::default(),
+            shown: watch::Sender::new(shown),
             reminded: Tallies::default(),
         }))
     }
@@ -522,7 +522,7 @@ impl Bots {
     }
 
     /// The bot as it stands, and each later change.
-    pub fn follow(&self) -> Result<watch::Receiver<Arc<BotState>>, Refused> {
+    pub fn follow(&self) -> Result<watch::Receiver<Arc<BotEntry>>, Refused> {
         self.readable()?;
         let followed = self.0.shown.subscribe();
         self.publish();

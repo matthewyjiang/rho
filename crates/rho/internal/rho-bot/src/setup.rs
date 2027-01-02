@@ -9,7 +9,7 @@ use rho_gateways::discord::{
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
 use rho_protocol::{
-    BotAccount, BotAddParams, BotFace, BotLevel, BotLook, BotServer, BotSetParams, BotState,
+    BotAccount, BotAddParams, BotEntry, BotFace, BotLevel, BotLook, BotServer, BotSetParams,
     BotVisibleChannel, SecretValue,
 };
 
@@ -78,23 +78,17 @@ impl Bots {
     }
 
     /// Adds a bot that lives in Rho alone.
-    pub fn add(&self, params: &BotAddParams) -> Result<BotState, Refused> {
-        let face = params.look.as_ref().map_or(params.face, BotLook::face);
+    pub fn add(&self, params: &BotAddParams) -> Result<BotEntry, Refused> {
+        let look = params.drawing.look();
         let mut bot = Bot::new(
             name_of_bot(&params.name)?,
-            known(face)?,
+            known(params.drawing.face())?,
             self.id(),
             self.0.unix_ms,
         );
-        bot.look = params.look.as_ref().map(|look| serde_json::json!(look));
-        let picture = self.stage_picture(params.look.as_ref(), params.picture.as_ref())?;
+        bot.look = look.map(|look| serde_json::json!(look));
+        let picture = self.stage_picture(look, params.picture.as_ref())?;
         bot.picture = picture.as_ref().map(picture_file::Staged::id);
-        let directory = self.directory();
-        let _creating = directory
-            .as_ref()
-            .map(|d| d.creating.try_read())
-            .transpose()
-            .map_err(|_| Refused::Creating)?;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;
             if let Some(bot) = &record.bot {
@@ -163,28 +157,14 @@ impl Bots {
         }
     }
 
-    /// Signs in as the bot of `token`. That of the bot this machine has
-    /// replaces its token, and keeps its channels. A machine without a bot
-    /// gets one, called what it is on Discord.
-    pub async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
-        self.sign_in(token, /*creating*/ false, || Ok(())).await
-    }
-
-    pub(super) async fn sign_in(
-        &self,
-        token: &SecretValue,
-        creating: bool,
-        register: impl FnOnce() -> Result<(), Refused>,
-    ) -> Result<BotState, Refused> {
+    /// Signs the bot in with `token`. Another token of the app it has there
+    /// replaces the one before, and keeps its channels.
+    pub async fn add_discord(&self, token: &SecretValue) -> Result<BotEntry, Refused> {
         let _signing = self.signing().await?;
         let _uploading = self.0.uploading.lock().await;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;
-            match &record.bot {
-                Some(bot) if creating => Err(Refused::AnotherBot(bot.name.clone())),
-                None if !creating && self.0.directory.get().is_some() => Err(Refused::NoBot),
-                _ => Ok(()),
-            }
+            record.bot.as_ref().map(drop).ok_or(Refused::NoBot)
         })?;
         let token = token.expose().trim();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
@@ -213,14 +193,7 @@ impl Bots {
             .and_then(|saved| saved)
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
         let saved = self.change(|record, _| {
-            let bot = record.bot.get_or_insert_with(|| {
-                Bot::new(
-                    cleaned(&account.username),
-                    BotFace::default(),
-                    self.id(),
-                    self.0.unix_ms,
-                )
-            });
+            let bot = record.bot.as_mut().ok_or(Refused::NoBot)?;
             let discord = bot.discord.get_or_insert_with(|| Discord {
                 upload: None,
                 application: app.id,
@@ -246,7 +219,6 @@ impl Bots {
         }
         let face = saved?;
         claim.keep();
-        register()?;
         let api = Arc::new(api);
         self.state().live = Live {
             api: Some(Arc::clone(&api)),

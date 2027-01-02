@@ -138,10 +138,10 @@ async fn removing_one_bot_preserves_the_other_bots_conversations() {
     let daemon = sessions(&home, first.clone());
     let second = daemon
         .bots()
-        .create(
-            &rho_protocol::BotAddParams::new("Robin", rho_protocol::BotFace::default())
-                .additional(),
-        )
+        .create(&rho_protocol::BotAddParams::new(
+            "Robin",
+            rho_protocol::BotFace::default(),
+        ))
         .unwrap();
     fake.another_in_channel(&second).await;
     let chat = daemon.open_bot_chat(&first).await.unwrap();
@@ -169,6 +169,5 @@ async fn removing_one_bot_preserves_the_other_bots_conversations() {
         Some(talk.as_str())
     );
     assert!(restarted.bots().get(second.id()).is_err());
-    assert!(restarted.bots().single().is_err());
     assert!(fake.has_token());
 }

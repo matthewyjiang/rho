@@ -236,26 +236,26 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/triggers/pause` | `name`, `paused`, `session`? | Pauses the trigger or resumes it, and returns `{}`. |
 | `rho/triggers/run` | `name`, `text`? | Runs the trigger now, with `text` in place of its check. The result says by `kind` what came of it: `started` with the `session`, `waiting` with the one it waits for, or without one for a new session, or `nothing_new`. |
 | `rho/bot/get` | none | Returns the [bot roster](#the-bot) and subscribes the connection to `rho/bot/changed`. |
-| `rho/bot/add` | `name`, `face`, `additional`? | Creates a bot without Discord. Set `additional: true` to allow creation when a bot already exists. Returns just the new entry in `bots`. Needs the `answer` capability, as do the methods down to `rho/bot/channel/can_read`. |
-| `rho/bot/set` | `bot_id`?, `name`?, `face`?, `place`? | Changes what is given. The result has `discord_picture_failed`, a message for the person, when Discord didn't take the new face as the bot's picture. |
-| `rho/bot/open` | `bot_id`? | `session`: the bot's Rho chat, started if there is none yet or it was deleted; `folder`: the absolute path of the folder it works in. |
-| `rho/bot/removal` | `bot_id`?, `part` | What deleting the bot or a part of it would delete, to show before one of the three methods that do ([deleting the bot](#deleting-the-bot)). Deletes nothing. |
-| `rho/bot/remove` | `bot_id`? | Deletes the bot and everything Rho holds of it, and returns `{}`. |
-| `rho/bot/discord/add` | `bot_id`?, `token`, `create_only`? | Signs the chosen bot into Discord. To create a bot with its Discord name only if the roster is still empty, send `create_only: true` instead of `bot_id`. Returns just the affected entry in `bots`. A token for the same app replaces the old token; another app is refused. |
-| `rho/bot/discord/remove` | `bot_id`? | Takes the bot off Discord and deletes its token and its channels, and returns `{}`. The bot, its Rho chat and its memory stay. |
-| `rho/bot/channels` | `bot_id`? | `channels`: each channel the bot can see on its servers, with its `id`, `name` and `server`, those already added too. |
-| `rho/bot/channel/add` | `bot_id`?, `channel` | Adds a channel and returns `{}`. |
-| `rho/bot/channel/remove` | `bot_id`?, `channel` | Removes a channel, deletes its conversations and its folder, and returns `{}`. |
-| `rho/bot/channel/open` | `bot_id`?, `channel` | `session`: the session that answers in an added channel, started if there is none yet. |
-| `rho/bot/channel/writers` | `bot_id`?, `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
+| `rho/bot/add` | `name`, `face` or `look` | Creates a bot without Discord and returns its entry of the roster. Needs the `answer` capability, as do the methods down to `rho/bot/channel/can_read`. |
+| `rho/bot/set` | `bot_id`, `name`?, `face`?, `place`? | Changes what is given. The result has `discord_picture_failed`, a message for the person, when Discord didn't take the new face as the bot's picture. |
+| `rho/bot/open` | `bot_id` | `session`: the bot's Rho chat, started if there is none yet or it was deleted; `folder`: the absolute path of the folder it works in. |
+| `rho/bot/removal` | `bot_id`, `part` | What deleting the bot or a part of it would delete, to show before one of the three methods that do ([deleting the bot](#deleting-the-bot)). Deletes nothing. |
+| `rho/bot/remove` | `bot_id` | Deletes the bot and everything Rho holds of it, and returns `{}`. |
+| `rho/bot/discord/add` | `bot_id`, `token` | Signs the bot into Discord and returns its entry of the roster. A token for the same app replaces the old token; another app is refused. |
+| `rho/bot/discord/remove` | `bot_id` | Takes the bot off Discord and deletes its token and its channels, and returns `{}`. The bot, its Rho chat and its memory stay. |
+| `rho/bot/channels` | `bot_id` | `channels`: each channel the bot can see on its servers, with its `id`, `name` and `server`, those already added too. |
+| `rho/bot/channel/add` | `bot_id`, `channel` | Adds a channel and returns `{}`. |
+| `rho/bot/channel/remove` | `bot_id`, `channel` | Removes a channel, deletes its conversations and its folder, and returns `{}`. |
+| `rho/bot/channel/open` | `bot_id`, `channel` | `session`: the session that answers in an added channel, started if there is none yet. |
+| `rho/bot/channel/writers` | `bot_id`, `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
 | `rho/bot/channel/work_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating the initial decision policy. Read the new revision from the bot watch. |
 | `rho/bot/channel/post_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating whether the owner confirms each post of the Rho chat to the channel. Read the new revision from the bot watch. |
 | `rho/bot/channel/default_mode` | `bot_id`, `channel`, `mode` | Owner only. Returns `{}` after setting the mode that new work from the channel runs in: `supervised`, `allow_edits`, `auto` or `bypass`. Any other is refused. |
 | `rho/bot/channel/shell_access` | `bot_id`, `channel`, `allowed`? | Owner only. Lets the bot run commands in a channel, or no longer; without `allowed`, changes nothing. Returns `unavailable`, why this machine can't run them, or `{}` if it can. |
 | `rho/bot/channel/web_access` | `bot_id`, `channel`, `allowed` | Owner only. Lets the bot use the web in a channel, or no longer, and returns `{}`. |
-| `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | Requires the selected bot’s ID, even with one bot. `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
-| `rho/bot/channel/level` | `bot_id`?, `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
-| `rho/bot/channel/can_read` | `bot_id`?, `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |
+| `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
+| `rho/bot/channel/level` | `bot_id`, `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
+| `rho/bot/channel/can_read` | `bot_id`, `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |
 | `rho/bot/linked/folder`, `rho/bot/linked/read` | [below](#the-bot-on-linked-machines) | What the bot of a linked machine asks of this one. Only a linked machine may call them. |
 | `rho/auth/key` | `auth`, `key`, `environment` | Checks the API key with the provider of auth profile `auth`, such as `openai-api-key`, saves it, and fetches the provider's model lists ([below](#signing-in-and-out)). Returns `refreshed`, how each fetch went, absent when the provider lists no models, and, when the provider could not be asked about the key, `unchecked` with its `reason` and a `message`. |
 | `rho/auth/logout` | `auth`, `environment` | Deletes auth profile `auth`'s saved credentials ([below](#signing-in-and-out)) and returns `{}`. |
@@ -1784,9 +1784,8 @@ From then on the connection gets `rho/triggers/changed`, with the whole list, wh
 
 A daemon that advertises `bot` supports [Rho chats and optional Discord connections](/bot). Check `rho/hello` on each connection before sending a request:
 
-- With `multiple_bots`, `rho/bot/get` and every `rho/bot/changed` give the full `bots` list. An absent list means no entries. Each entry has a stable, machine-local string `id`, a `bot` (absent during deletion), and an optional `removal_waits` message. The two add methods return only the affected entry, not a replacement roster.
+- `rho/bot/get` and every `rho/bot/changed` give the full `bots` list. Each entry has a stable, machine-local string `id`, a `bot` (absent during deletion), and an optional `removal_waits` message.
 - Send the chosen `id` as `bot_id` on every request for that bot, including both the removal preview and the deletion. Keep the same ID through prompts and retries. Names can repeat. A removed ID never selects another bot.
-- Without `multiple_bots`, read the optional top-level `bot` and `removal_waits`. Never send `bot_id`, `additional` or `create_only` to an older daemon: it could ignore them. New daemons keep the original singleton view for older clients only while safe. Once another bot has been added, an older client cannot manage the survivor by omission.
 
 Each `bot` has:
 
