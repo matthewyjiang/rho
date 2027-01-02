@@ -84,23 +84,30 @@ pub(super) struct ComposerAttachmentLayout {
     pub(super) targets: Vec<AttachmentTarget>,
 }
 
-/// Remove button under screen cell (`column`, `row`) of a composer painted at
-/// `composer_area` from composer line `composer_start`.
+impl ComposerAttachmentLayout {
+    /// The first row on show in `area`. In a low one the last rows stay,
+    /// which hold the names and the buttons.
+    pub(super) fn first_row(&self, area: Rect) -> usize {
+        self.total_rows.saturating_sub(usize::from(area.height))
+    }
+}
+
+/// Remove button under screen cell (`column`, `row`) of attachments painted at
+/// `area`.
 ///
 /// A button is a target only while its label row is on screen, so a press
 /// always lands on a `✕` the user can see.
 pub(super) fn attachment_target_at(
     layout: &ComposerAttachmentLayout,
-    composer_area: Rect,
-    composer_start: usize,
+    area: Rect,
     column: u16,
     row: u16,
 ) -> Option<&AttachmentTarget> {
-    if !composer_area.contains(ratatui::layout::Position { x: column, y: row }) {
+    if !area.contains(ratatui::layout::Position { x: column, y: row }) {
         return None;
     }
-    let block_row = composer_start.saturating_add(usize::from(row - composer_area.y));
-    let block_column = column - composer_area.x;
+    let block_row = layout.first_row(area) + usize::from(row - area.y);
+    let block_column = column - area.x;
     layout
         .targets
         .iter()
@@ -317,7 +324,11 @@ fn append_image_strip(
 
 impl App {
     /// Rows reserved above composer text for attachment labels / image previews.
-    pub(super) fn composer_attachment_row_count(&self, width: usize) -> usize {
+    /// Rows the attachments want in the message box.
+    pub(super) fn attachment_rows(&self, width: usize) -> usize {
+        if !self.message_shown() {
+            return 0;
+        }
         self.composer_attachment_layout(width).total_rows
     }
 
@@ -389,57 +400,34 @@ impl App {
         }
     }
 
-    pub(super) fn composer_attachment_lines(&self, width: usize) -> Vec<Line<'static>> {
-        self.composer_attachment_layout(width).lines
-    }
-
-    pub(super) fn render_composer_images(
-        &self,
-        frame: &mut Frame<'_>,
-        composer_area: Rect,
-        width: usize,
-        composer_start: usize,
-    ) {
-        let message_shown = self.message_focused() || self.input_ui.message_below_request();
-        if composer_area.height == 0 || !message_shown {
+    pub(super) fn render_composer_images(&self, frame: &mut Frame<'_>, area: Rect) {
+        if area.height == 0 {
             return;
         }
-        let layout = self.composer_attachment_layout(width);
-        let visible_end = composer_start.saturating_add(composer_area.height as usize);
+        let layout = self.composer_attachment_layout(usize::from(area.width));
+        let first_row = layout.first_row(area);
         for placement in &layout.images {
-            if placement.row < composer_start
-                || placement.row.saturating_add(placement.height) > visible_end
-            {
-                // Composer previews stay all-or-nothing so scrolling cannot
-                // split a row of side-by-side attachments.
+            // All or nothing, so that a low window does not split a row of
+            // side-by-side attachments.
+            let Some(row) = placement.row.checked_sub(first_row) else {
                 continue;
-            }
-            let image_y = composer_area
-                .y
-                .saturating_add((placement.row - composer_start) as u16);
-            let available_height = composer_area.bottom().saturating_sub(image_y);
-            let visible_height = (placement.height as u16).min(available_height);
-            if visible_height == 0 || placement.width == 0 {
-                continue;
-            }
-            let max_width = composer_area
-                .width
-                .saturating_sub(placement.column.min(composer_area.width));
+            };
+            let max_width = area.width.saturating_sub(placement.column.min(area.width));
             let paint_width = placement.width.min(max_width);
-            if paint_width == 0 {
+            if paint_width == 0 || placement.height == 0 {
                 continue;
             }
             placement.image.render(
                 frame,
                 Rect::new(
-                    composer_area.x.saturating_add(placement.column),
-                    image_y,
+                    area.x.saturating_add(placement.column),
+                    area.y.saturating_add(row as u16),
                     paint_width,
-                    visible_height,
+                    placement.height as u16,
                 ),
             );
         }
-        self.lift_hovered_remove_button(frame, composer_area, &layout, composer_start);
+        self.lift_hovered_remove_button(frame, area, &layout);
     }
 
     /// Lift the remove button under the pointer. The button row is plain
@@ -448,26 +436,23 @@ impl App {
     fn lift_hovered_remove_button(
         &self,
         frame: &mut Frame<'_>,
-        composer_area: Rect,
+        area: Rect,
         layout: &ComposerAttachmentLayout,
-        composer_start: usize,
     ) {
         let Some(target) = self
             .last_mouse_position
             .filter(|_| self.chrome_pointer_live(frame.area()))
-            .and_then(|(column, row)| {
-                attachment_target_at(layout, composer_area, composer_start, column, row)
-            })
+            .and_then(|(column, row)| attachment_target_at(layout, area, column, row))
         else {
             return;
         };
-        // In range: the target row is on screen, inside `composer_area`.
-        let y = composer_area.y + (target.row - composer_start) as u16;
-        let x = composer_area.x.saturating_add(target.columns.start);
+        // In range: the target row is on screen, inside `area`.
+        let y = area.y + (target.row - layout.first_row(area)) as u16;
+        let x = area.x.saturating_add(target.columns.start);
         let width = target
             .columns
             .end
-            .min(composer_area.width)
+            .min(area.width)
             .saturating_sub(target.columns.start);
         frame.buffer_mut().set_style(
             Rect::new(x, y, width, 1),

@@ -421,14 +421,8 @@ impl App {
             row
         };
 
-        let attachment_rows = self.composer_attachment_row_count(composer.width as usize);
         let visible_row = row.saturating_sub(composer.y) as usize;
-        let absolute_row = layout.composer_start.saturating_add(visible_row);
-        if absolute_row < attachment_rows {
-            // Attachment labels / image previews are not part of the text buffer.
-            return None;
-        }
-        let text_row = absolute_row.saturating_sub(attachment_rows);
+        let text_row = layout.composer_start.saturating_add(visible_row);
         let width = composer.width as usize;
         let content_column =
             (column.saturating_sub(composer.x) as usize).saturating_sub(prompt_width());
@@ -447,9 +441,7 @@ impl App {
         row: u16,
     ) -> bool {
         self.message_focused()
-            && layout
-                .composer
-                .contains(ratatui::layout::Position { x: column, y: row })
+            && layout.message_contains(ratatui::layout::Position { x: column, y: row })
     }
 
     /// Load external editor output as its own undoable edit, even mid vim

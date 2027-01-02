@@ -170,36 +170,37 @@ fn only_the_remove_button_is_an_attachment_target() {
     };
     let (first, second, doc) = (button(0), button(1), button(2));
     let area = Rect::new(5, 10, 40, layout.total_rows as u16);
-    let at = |target: &AttachmentTarget, start: usize| {
-        (5 + target.columns.start, 10 + (target.row - start) as u16)
-    };
-    // (name, first visible line, pointer cell, expected attachment)
+    let at = |target: &AttachmentTarget| (5 + target.columns.start, 10 + target.row as u16);
+    // (name, pointer cell, expected attachment)
     let cases = [
-        ("first image button", 0, at(&first, 0), Some(0)),
-        ("second image button", 0, at(&second, 0), Some(1)),
-        ("document button", 0, at(&doc, 0), Some(2)),
-        ("image cell above its label", 0, (5, 10), None),
+        ("first image button", at(&first), Some(0)),
+        ("second image button", at(&second), Some(1)),
+        ("document button", at(&doc), Some(2)),
+        ("image cell above its label", (5, 10), None),
         (
             "label text left of the button",
-            0,
             (5 + first.columns.start - 2, 10 + first.row as u16),
             None,
         ),
-        (
-            "button row scrolled out of the window",
-            first.row + 1,
-            (5 + first.columns.start, 10),
-            None,
-        ),
-        ("outside the composer", 0, (4, 10 + first.row as u16), None),
+        ("outside the composer", (4, 10 + first.row as u16), None),
     ];
-    for (name, start, (column, row), expected) in cases {
+    for (name, (column, row), expected) in cases {
         assert_eq!(
-            attachment_target_at(&layout, area, start, column, row).map(|target| target.attachment),
+            attachment_target_at(&layout, area, column, row).map(|target| target.attachment),
             expected,
             "{name}"
         );
     }
+
+    // Too low for the first button's row and what is above it.
+    let hidden = first.row + 1;
+    let low = Rect::new(5, 10, 40, (layout.total_rows - hidden) as u16);
+    let at = |column: u16, row: u16| {
+        attachment_target_at(&layout, low, 5 + column, 10 + row).map(|target| target.attachment)
+    };
+    assert_eq!(at(first.columns.start, 0), None);
+    let doc_row = (doc.row - hidden) as u16;
+    assert_eq!(at(doc.columns.start, doc_row), Some(2));
 }
 
 // Covers: removing a middle attachment by index (the `✕` path) drops exactly
@@ -281,8 +282,8 @@ fn double_click_on_remove_button_removes_one_attachment() {
             .iter()
             .map(|target| {
                 (
-                    ctx.layout.composer.x + target.columns.start,
-                    ctx.layout.composer.y + (target.row - ctx.layout.composer_start) as u16,
+                    ctx.layout.attachments.x + target.columns.start,
+                    ctx.layout.attachments.y + target.row as u16,
                 )
             })
             .collect::<Vec<_>>()

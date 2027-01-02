@@ -1,8 +1,9 @@
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use super::{
     activity,
     composer_layout::content_width,
+    message_box::{area_of, MeasuredBox, Pieces, Slot},
     render::display_width,
     request_band::{first_visible_line, MESSAGE_FLOOR_ROWS},
     view_composer::ComposerFrame,
@@ -15,7 +16,7 @@ use rho_tui_parts::Scrollbar;
 /// Below this, width helpers collapse to bare glyphs such as `>` / `→`.
 pub(super) const MIN_TERMINAL_WIDTH: u16 = 10;
 
-/// Smallest height that still fits composer (1) + bottom divider (1) + statusline (2).
+/// Smallest height that still fits composer (1) + the rule below it (1) + statusline (2).
 ///
 /// Must stay aligned with [`super::statusline::StatusLine::height`].
 pub(super) const MIN_TERMINAL_HEIGHT: u16 = 4;
@@ -29,8 +30,8 @@ pub(super) fn terminal_meets_minimum(area: Rect) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BottomChrome {
     pub(super) statusline_height: usize,
-    pub(super) bottom_divider_height: usize,
-    pub(super) command_height: usize,
+    /// The rigid rows of the message box: its rules and suggestions.
+    pub(super) box_height: usize,
 }
 
 /// Allocate the fixed bottom chrome so a non-empty composer keeps at least one row.
@@ -38,24 +39,20 @@ pub(super) struct BottomChrome {
 /// Priority order (bottom-up after the composer reserve):
 /// 1. reserve one composer row when the composer has content
 /// 2. give the statusline up to its desired height from the remainder
-/// 3. place the bottom divider only when the statusline is visible and a free row remains
-/// 4. fill leftover bottom rows with command suggestions
+/// 3. give the rigid rows of the message box what is left
 pub(super) fn bottom_chrome_heights(
     height: usize,
     desired_statusline_height: usize,
     composer_line_count: usize,
-    command_line_count: usize,
+    box_rows: usize,
 ) -> BottomChrome {
     let minimum_composer_height = usize::from(composer_line_count > 0);
     let statusline_height =
         desired_statusline_height.min(height.saturating_sub(minimum_composer_height));
     let leftover = height.saturating_sub(minimum_composer_height + statusline_height);
-    let bottom_divider_height = usize::from(statusline_height > 0 && leftover > 0);
-    let command_height = command_line_count.min(leftover.saturating_sub(bottom_divider_height));
     BottomChrome {
         statusline_height,
-        bottom_divider_height,
-        command_height,
+        box_height: box_rows.min(leftover),
     }
 }
 
@@ -66,7 +63,7 @@ fn claim_rows(remaining: &mut usize, desired: usize, floor: usize) -> usize {
     granted
 }
 
-/// Heights claimed from the interactive stack above the top divider.
+/// Heights claimed from the interactive stack above the message box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct InteractiveSplit {
     /// The request band, its divider included.
@@ -100,8 +97,9 @@ struct InteractiveBudget {
 pub(super) struct ChromeRails {
     pub(super) height: usize,
     pub(super) desired_statusline_height: usize,
+    /// Rows of the message box that give way, and those that do not.
     pub(super) composer_line_count: usize,
-    pub(super) command_line_count: usize,
+    pub(super) box_rows: usize,
     pub(super) message_rows_kept: usize,
     pub(super) desired_request: usize,
     pub(super) desired_pending: usize,
@@ -115,7 +113,6 @@ pub(super) struct ChromeRails {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct InteractiveChrome {
     pub(super) bottom: BottomChrome,
-    pub(super) show_top_divider: bool,
     split: InteractiveSplit,
 }
 
@@ -131,13 +128,11 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
         rails.height,
         rails.desired_statusline_height,
         rails.composer_line_count,
-        rails.command_line_count,
+        rails.box_rows,
     );
-    let bottom_fixed_height =
-        bottom.bottom_divider_height + bottom.statusline_height + bottom.command_height;
-    let available_above_bottom = rails.height.saturating_sub(bottom_fixed_height);
-    let show_top_divider = available_above_bottom > 1 && rails.composer_line_count > 0;
-    let interactive_budget = available_above_bottom.saturating_sub(usize::from(show_top_divider));
+    let interactive_budget = rails
+        .height
+        .saturating_sub(bottom.statusline_height + bottom.box_height);
     let split = split_interactive_budget(InteractiveBudget {
         budget: interactive_budget,
         composer_lines: rails.composer_line_count,
@@ -149,11 +144,7 @@ pub(super) fn interactive_chrome(rails: ChromeRails) -> InteractiveChrome {
         desired_workflows: rails.desired_workflows,
         activity_floor: rails.activity_floor,
     });
-    InteractiveChrome {
-        bottom,
-        show_top_divider,
-        split,
-    }
+    InteractiveChrome { bottom, split }
 }
 
 /// Split the interactive budget in *allocation priority* order.
@@ -226,7 +217,7 @@ pub(super) fn visible_composer_start(
     }
 }
 
-/// Chrome bands stacked between the history panel and the top divider.
+/// Chrome bands stacked between the history panel and the message box.
 ///
 /// [`StackedBand::ORDER`] is the single source of truth for stack order:
 /// [`App::build_screen_layout`] walks it to assign rects, and every render path
@@ -300,11 +291,13 @@ pub(super) struct ScreenLayout {
     pub(super) request: Rect,
     /// The request's first line painted into `request`.
     pub(super) request_start: usize,
-    pub(super) top_divider: Rect,
-    pub(super) composer: Rect,
-    pub(super) bottom_divider: Rect,
-    pub(super) statusline: Rect,
+    /// The whole message box. What follows is inside it.
+    pub(super) message_box: Rect,
     pub(super) commands: Rect,
+    pub(super) attachments: Rect,
+    /// The text of the message, or what takes its place.
+    pub(super) composer: Rect,
+    pub(super) statusline: Rect,
     pub(super) composer_start: usize,
     pub(super) history_len: usize,
 }
@@ -332,6 +325,11 @@ impl ScreenLayout {
             .any(|below| below.is_rail() && self.band(*below).height > 0)
     }
 
+    /// Whether the message is at `position`: its text or its attachments.
+    pub(super) fn message_contains(&self, position: Position) -> bool {
+        self.composer.contains(position) || self.attachments.contains(position)
+    }
+
     /// Leftover rail cells for the live spinner after the jump chip.
     pub(super) fn activity_label_width(&self) -> Option<usize> {
         let rail = self.activity_rail?;
@@ -348,29 +346,18 @@ impl App {
         history_len: usize,
         composer: &ComposerFrame,
         request: Option<&ComposerFrame>,
+        message_box: MeasuredBox,
         chrome: InteractiveChrome,
-    ) -> ScreenLayout {
+    ) -> (ScreenLayout, Pieces) {
         let width = area.width as usize;
         let cursor_line = (composer.cursor.y as usize).min(composer.lines.len().saturating_sub(1));
         let statusline_height = chrome.bottom.statusline_height;
-        let bottom_divider_height = chrome.bottom.bottom_divider_height;
-        let command_height = chrome.bottom.command_height;
-        let show_top_divider = chrome.show_top_divider;
         let split = chrome.split;
         let history_height_without_jump = split.history;
         let content_height_without_jump = self.history_content_height(history_height_without_jump);
         let show_jump_to_bottom = content_height_without_jump > 0
             && self.visible_history_start(history_len, content_height_without_jump)
                 < history_len.saturating_sub(content_height_without_jump);
-        let visible_composer_len = split.composer;
-        let composer_start = visible_composer_start(
-            cursor_line,
-            composer.lines.len(),
-            visible_composer_len,
-            self.input_ui.composer_view_start(),
-        );
-        self.input_ui
-            .retain_composer_paint(composer_start, content_width(width));
         let history_height = split.history;
 
         let mut y = area.y;
@@ -437,22 +424,22 @@ impl App {
             request.map_or(0, |request| first_visible_line(request, request_height));
         let request = Rect::new(area.x, y, area.width, request_height as u16);
         y = y.saturating_add(request.height);
-        let top_divider = if show_top_divider {
-            let rect = Rect::new(area.x, y, area.width, 1);
-            y = y.saturating_add(1);
-            rect
-        } else {
-            Rect::new(area.x, y, area.width, 0)
-        };
-        let commands = Rect::new(area.x, y, area.width, command_height as u16);
-        y = y.saturating_add(commands.height);
-        let composer = Rect::new(area.x, y, area.width, visible_composer_len as u16);
-        y = y.saturating_add(composer.height);
-        let bottom_divider = Rect::new(area.x, y, area.width, bottom_divider_height as u16);
-        y = y.saturating_add(bottom_divider.height);
+        let box_height = chrome.bottom.box_height + split.composer;
+        let message_box_area = Rect::new(area.x, y, area.width, box_height as u16);
+        let pieces = message_box.place(message_box_area);
+        y = y.saturating_add(message_box_area.height);
+        let composer_area = area_of(&pieces, Slot::Input);
+        let composer_start = visible_composer_start(
+            cursor_line,
+            composer.lines.len(),
+            usize::from(composer_area.height),
+            self.input_ui.composer_view_start(),
+        );
+        self.input_ui
+            .retain_composer_paint(composer_start, content_width(width));
         let statusline = Rect::new(area.x, y, area.width, statusline_height as u16);
 
-        ScreenLayout {
+        let layout = ScreenLayout {
             history,
             history_content,
             history_scrollbar: Scrollbar::new(
@@ -470,14 +457,15 @@ impl App {
             request_divider,
             request,
             request_start,
-            top_divider,
-            composer,
-            bottom_divider,
+            message_box: message_box_area,
+            commands: area_of(&pieces, Slot::Suggestions),
+            attachments: area_of(&pieces, Slot::Attachments),
+            composer: composer_area,
             statusline,
-            commands,
             composer_start,
             history_len,
-        }
+        };
+        (layout, pieces)
     }
 
     pub(super) fn history_content_inset(&self) -> usize {
