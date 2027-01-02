@@ -543,7 +543,10 @@ async fn no_mcp_tool_answers_a_sessions_approval() {
     )
     .await;
     let client = sandbox.connect().await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let state = jobs
         .jobs
         .iter()

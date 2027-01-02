@@ -49,15 +49,8 @@ async fn open_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> S
 }
 
 fn child_request(sandbox: &Sandbox, parent: &SessionId) -> SessionNewParams {
-    SessionNewParams {
-        cwd: sandbox.workspace.clone(),
-        environment: sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: Some(parent.clone()),
-        grant: None,
-        worktree: false,
-    }
+    SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+        .parent(Some(parent.clone()))
 }
 
 /// Applies `change` to `session`; its options then.
@@ -89,7 +82,7 @@ async fn attached(
 /// The job of `session`'s turns, as `rho/job/list` reports it now.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -171,9 +164,7 @@ async fn sessions_a_session_starts_are_its_children_and_share_the_agent_budget()
     );
 
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: cancelled.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(cancelled.clone()))
         .await
         .unwrap();
     let withdrawn = settled_job(&sandbox, &client, &cancelled).await;
@@ -349,7 +340,7 @@ async fn a_started_session_lends_its_slot_to_the_subagents_it_waits_on() {
     sandbox.prompt_tool_call(&client, &child, &delegate).await;
     let ended = settled_job(&sandbox, &client, &child).await;
     let subagent = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -389,7 +380,7 @@ async fn a_started_sessions_model_request_waits_for_a_slot() {
             "the turn to wait for a slot while its subagent runs",
             async || {
                 let jobs = client
-                    .request::<JobList>(&JobListParams {})
+                    .request::<JobList>(&JobListParams::default())
                     .await
                     .unwrap()
                     .jobs;
@@ -475,7 +466,7 @@ async fn a_subagent_waiting_for_an_answer_gives_its_slot_back() {
     let requeued = sandbox
         .poll_until("the answered subagent to wait for the slot", async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;
@@ -616,10 +607,10 @@ model = "grok-4.6"
     .await;
     for (agent, _, model, level) in cases {
         let options = client
-            .request::<SessionNew>(&SessionNewParams {
-                agent: Some(agent.to_owned()),
-                environment: environment.iter().cloned().collect(),
-                ..child_request(&sandbox, &parent)
+            .request::<SessionNew>(&{
+                let mut request = child_request(&sandbox, &parent).agent(Some(agent.to_owned()));
+                request.environment = environment.iter().cloned().collect();
+                request
             })
             .await
             .unwrap()
@@ -847,7 +838,7 @@ async fn a_session_an_ended_subagent_starts_takes_its_owners_choice() {
     let subagent = sandbox
         .poll_until("the subagent's run to end", async || {
             client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs
@@ -893,10 +884,7 @@ async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
         let sender = sandbox.new_session(&client).await;
         let running = start_child(&sandbox, &client, &sender).await;
         let receiver = client
-            .request::<SessionNew>(&SessionNewParams {
-                setup: taking_turns(),
-                ..child_request(&sandbox, &sender)
-            })
+            .request::<SessionNew>(&child_request(&sandbox, &sender).setup(taking_turns()))
             .await
             .unwrap()
             .session;

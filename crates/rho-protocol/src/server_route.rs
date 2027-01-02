@@ -157,24 +157,22 @@ impl Connection {
                         Ok(Route::Export(call, caller.for_call()))
                     }
                     SESSION_ATTACH => {
-                        let mut query = decode_params::<SessionAttachQueried>(params)?;
+                        let mut params = decode_params::<SessionAttach>(params)?;
                         if self.knows_hooks_setting {
-                            let environment = &mut query.params.environment;
+                            let environment = &mut params.environment;
                             *environment = std::mem::take(environment).knowing_hooks_setting();
                         }
-                        declared.permit_setup(&query.params.setup)?;
-                        let request = AttachRequest::Attach(Box::new(query));
+                        declared.permit_setup(&params.setup)?;
+                        let request = AttachRequest::Attach(Box::new(params));
                         Ok(Route::Stream(StreamRequest::Attach(
                             request,
                             caller.for_call(),
                         )))
                     }
-                    SESSION_OBSERVE => {
-                        decode_params::<SessionObserveQueried>(params).map(|query| {
-                            let request = AttachRequest::Observe(query);
-                            Route::Stream(StreamRequest::Attach(request, caller.for_call()))
-                        })
-                    }
+                    SESSION_OBSERVE => decode_params::<SessionObserve>(params).map(|query| {
+                        let request = AttachRequest::Observe(query);
+                        Route::Stream(StreamRequest::Attach(request, caller.for_call()))
+                    }),
                     SESSION_DETACH => decode_params::<SessionDetach>(params).map(Route::Detach),
                     PROVIDER_SETUP => decode_params::<ProviderSetup>(params).map(|params| {
                         Route::Stream(StreamRequest::ProviderSetup(Box::new(params)))
@@ -238,7 +236,7 @@ impl Connection {
                             caller.for_call(),
                         ))
                     }
-                    JOB_LIST => decode_params::<JobListQueried>(params)
+                    JOB_LIST => decode_params::<JobList>(params)
                         .map(|query| Route::Stream(StreamRequest::Jobs(query, caller.for_call()))),
                     BROWSER_WATCH => decode_params::<BrowserWatch>(params)
                         .map(|params| Route::Stream(StreamRequest::BrowserWatch(params))),
@@ -251,8 +249,8 @@ impl Connection {
                             ServiceCall::ConfigureSession(params) => {
                                 declared.permit_change(&params.change)?
                             }
-                            ServiceCall::NewSession(query) => {
-                                declared.permit_setup(&query.params.setup)?
+                            ServiceCall::NewSession(params) => {
+                                declared.permit_setup(&params.setup)?
                             }
                             ServiceCall::ForkSession(params) => {
                                 declared.permit_setup(&params.setup)?
@@ -409,7 +407,7 @@ impl ServiceCall {
     /// daemon's hooks setting ([`HelloQuery::hooks_setting`]).
     fn know_hooks_setting(&mut self) {
         let environment = match self {
-            Self::NewSession(query) => &mut query.params.environment,
+            Self::NewSession(params) => &mut params.environment,
             Self::ForkSession(params) => &mut params.environment,
             Self::PromptSession(query) => &mut query.params.environment,
             Self::ControlAct(params) => &mut params.environment,

@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, McpSecretSet, SessionAnswer, SessionCancel, SessionMcp, SessionMcpReload,
-        SessionMcpReloadAnswered, SessionObserve,
+        SessionObserve,
     },
     Ask, Client, DaemonNotification, ErrorCode, InputAnswer, JobKind, JobListParams, JobState,
     McpSecretKind, McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue,
@@ -142,7 +142,7 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
     let session = sandbox.new_session(&client).await;
     run(&sandbox, &client, &session, bash_true()).await;
     let waiting = client
-        .request::<SessionMcpReloadAnswered>(&SessionMcpReloadParams::new(session.clone()))
+        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session.clone()))
         .await
         .unwrap();
 
@@ -161,7 +161,7 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
                 .inventory
                 .servers
                 .iter()
-                .map(|row| (row.server.status, row.missing_secrets.as_slice()))
+                .map(|row| (row.status, row.missing_secrets.as_slice()))
                 .collect::<Vec<_>>(),
             reloaded.outcome,
             reloaded
@@ -266,7 +266,10 @@ if stored["is_error"]:
     sandbox.prompt_tool_call(&client, &session, &ask).await;
     let request = sandbox
         .poll_until("the turn to ask for the secret", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let job = jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(&session) && job.state == JobState::WaitingForInput
             })?;
@@ -274,13 +277,13 @@ if stored["is_error"]:
         })
         .await;
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request: request.id,
-            answer: InputAnswer::Secret {
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            session.clone(),
+            request.id,
+            InputAnswer::Secret {
                 value: SecretValue::new(VALUE),
             },
-        })
+        ))
         .await
         .unwrap();
     let job = settled_job(&sandbox, &client, &session).await;
@@ -504,9 +507,7 @@ async fn an_agent_command_ended_while_its_servers_start_is_not_saved() {
                 return Some(stop.unwrap());
             }
             client
-                .request::<SessionCancel>(&SessionCancelParams {
-                    session: session.clone(),
-                })
+                .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
                 .await
                 .unwrap();
             std::fs::write(&go, "").unwrap();
@@ -669,7 +670,10 @@ async fn a_subagent_starts_no_configured_server_while_config_does_not_load() {
 
     // Held in its turn, so its transcript is still the live one.
     gate.reached(&sandbox).await;
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
     let child = jobs
         .jobs
         .into_iter()
@@ -678,10 +682,7 @@ async fn a_subagent_starts_no_configured_server_while_config_does_not_load() {
         .expect("the subagent runs in a session");
     let (observer, mut notifications) = sandbox.connect_following().await;
     observer
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: child.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(child.clone()))
         .await
         .unwrap();
     let told = async {

@@ -9,8 +9,8 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcpAnswered,
+        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
+        SessionCancel, SessionDelete, SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
     McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
@@ -106,14 +106,14 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
     }
     let listed = async || {
         let list = client
-            .request::<SessionBackgroundListAnswered>(&SessionBackgroundListParams {})
+            .request::<SessionBackgroundList>(&SessionBackgroundListParams {})
             .await
             .unwrap();
         list.sessions
             .into_iter()
             .filter(|listed| listed.session == session)
             .flat_map(|listed| listed.work)
-            .map(|listed| (listed.work.title, listed.work.status, listed.awaited))
+            .map(|work| (work.title, work.status, work.awaited))
             .collect::<Vec<_>>()
     };
     let outlived = listed().await;
@@ -339,9 +339,7 @@ async fn the_daemons_stop_ends_the_processes_its_sessions_started() {
     // A daemon turn waits for the background processes it started, so only
     // its cancel lets one outlive it.
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: cancelled.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(cancelled.clone()))
         .await
         .unwrap();
     let cancelled_state = settled_job(&sandbox, &client, &cancelled).await.state;
@@ -713,7 +711,7 @@ env_from_secret = ["TOKEN"]
 
     let unkeyed = run_session().await;
     let inventory = client
-        .request::<SessionMcpAnswered>(&SessionMcpParams { session: unkeyed })
+        .request::<SessionMcp>(&SessionMcpParams { session: unkeyed })
         .await
         .unwrap();
     client
@@ -729,8 +727,8 @@ env_from_secret = ["TOKEN"]
                 .iter()
                 .map(|row| {
                     (
-                        row.server.identity.as_str(),
-                        row.server.status,
+                        row.identity.as_str(),
+                        row.status,
                         row.missing_secrets.as_slice(),
                     )
                 })

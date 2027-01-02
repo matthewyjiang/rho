@@ -252,12 +252,11 @@ async fn attach_with(
     setup: SessionSetup,
 ) -> SessionAttachResponse {
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after,
-            environment: sandbox.client_environment(),
-            setup,
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(session.clone(), sandbox.client_environment())
+                .with_after(after)
+                .with_setup(setup),
+        )
         .await
         .unwrap()
 }
@@ -364,15 +363,8 @@ async fn an_upgrade_waits_for_a_session_being_opened() {
         .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
         .await;
     let (opener, mut notifications) = sandbox.connect_following().await;
-    let params = SessionNewParams {
-        cwd: sandbox.workspace.clone(),
-        environment: sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: true,
-    };
+    let params = SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+        .worktree(true);
     // Keeps the connection, which only the restart closes.
     let opening =
         tokio::spawn(async move { (opener.request::<SessionNew>(&params).await, opener) });
@@ -438,9 +430,7 @@ async fn an_upgrade_waits_for_a_sessions_background_work() {
     // A turn waits for the processes it started, so only its cancel lets
     // one outlive it.
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let cancelled = settled_job(&sandbox, &client, &session).await.state;

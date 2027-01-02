@@ -5,7 +5,7 @@ use crate::tui::daemon_failure::ask_on;
 use std::sync::Arc;
 
 use rho_protocol::{
-    methods::SessionPromptSent, ContentBlock, IdempotencyKey, PromptAuthor, SessionPromptAnswer,
+    methods::SessionPromptSent, ContentBlock, IdempotencyKey, PromptAuthor, SessionPromptResponse,
     SessionPromptSentParams,
 };
 use tokio::sync::oneshot;
@@ -199,7 +199,7 @@ impl DaemonSession {
     pub(in crate::tui) async fn prompt_sent(
         &self,
         key: IdempotencyKey,
-    ) -> anyhow::Result<Option<SessionPromptAnswer>> {
+    ) -> anyhow::Result<Option<SessionPromptResponse>> {
         let params = SessionPromptSentParams::new(self.opened_id()?, key);
         let answer = ask_on::<SessionPromptSent>(self.live_link()?.as_ref(), &params).await?;
         Ok(answer.answer)

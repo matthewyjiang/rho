@@ -428,7 +428,11 @@ impl Subagents {
     /// The sessions `parent` started, with their titles, as the daemon's
     /// job list says.
     async fn started_by(&self, parent: &v2::SessionId) -> Vec<StartedChild> {
-        match self.daemon.request::<JobList>(&JobListParams {}).await {
+        match self
+            .daemon
+            .request::<JobList>(&JobListParams::default())
+            .await
+        {
             Ok(response) => started_by(&response.jobs, &SessionId::new(parent.0.as_ref())),
             Err(error) => {
                 tracing::debug!(target: "rho_coding_agent::app::acp::v2::subagents", %error, "could not list the sessions a session started");

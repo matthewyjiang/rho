@@ -372,7 +372,7 @@ async fn question_waits_for_monitor() -> anyhow::Result<()> {
         }),
     )
     .await?;
-    let jobs = client.request::<JobList>(&JobListParams {}).await?;
+    let jobs = client.request::<JobList>(&JobListParams::default()).await?;
     let session = jobs.jobs.into_iter().find_map(|job| job.session).unwrap();
     let prompt = SessionPromptParams {
         session,

@@ -134,7 +134,10 @@ impl SessionControl {
             (Some(path), Target::Local) => Some(canonical(caller, path)?),
             (Some(path), Target::Peer(_)) => Some(elsewhere(path)?.to_path_buf()),
         };
-        let jobs = reached.read::<JobList>(&JobListParams {}).await?.jobs;
+        let jobs = reached
+            .read::<JobList>(&JobListParams::default())
+            .await?
+            .jobs;
         let writers: HashMap<JobId, SessionId> = jobs
             .iter()
             .filter_map(|job| Some((job.id.clone(), job.session.clone()?)))

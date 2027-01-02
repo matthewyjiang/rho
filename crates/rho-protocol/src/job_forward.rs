@@ -1,6 +1,6 @@
 //! What a connection's job forwarder sends (see the parent module): the
 //! jobs that changed since the last list it saw. For a client that counts
-//! the time of running turns itself ([`crate::JobListQuery::counts_turn_time`]), a
+//! the time of running turns itself ([`crate::JobListParams::counts_turn_time`]), a
 //! turn's time that grew with the wall clock is no change.
 
 use std::{

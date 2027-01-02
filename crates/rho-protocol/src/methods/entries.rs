@@ -4,19 +4,19 @@
 //! An entry is one saved display row of the session's conversation: a
 //! message, a tool result, or a card, as the session's file keeps it. A
 //! [`SESSION_EVENT`](super::SESSION_EVENT) whose
-//! [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)
+//! [`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)
 //! is set marks where the saved conversation stands in the stream: the
 //! events before it show the session's saved conversation up to and
 //! including that entry, and nothing saved after it. A client keeps the last
 //! one the stream sent. Its seq cursor ([`super::Cursor`]) dies with the
 //! stream, when the daemon unloads the session or restarts; this one does
-//! not, so an attach that sends it ([`SessionAttachQuery::after_entry`])
+//! not, so an attach that sends it ([`SessionAttachParams::after_entry`])
 //! resumes with the entries saved since instead of the whole conversation.
 //! A daemon does this once it names [`super::DaemonFeature::EntryCursors`].
 //!
 //! An attach that resets may ask for a [`ReplayWindow`]: the newest entries
 //! that fit in a byte budget, then the events since the last save. The
-//! answer names the newest entry left out ([`SessionAttachAnswer::earlier`]),
+//! answer names the newest entry left out ([`SessionAttachResponse::earlier`]),
 //! and [`SESSION_HISTORY`] sends the older ones a page at a time. A daemon
 //! does this once it names [`super::DaemonFeature::ReplayWindows`].
 //!
@@ -26,13 +26,14 @@
 //! resumed tail, a windowed reset's saved conversation, or a history page,
 //! stamps its first event with that entry.
 
-use std::{collections::BTreeSet, fmt};
+use std::{fmt, path::PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    SessionAttachParams, SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams,
+    ClientEnvironment, Cursor, JobState, SessionAttachParams, SessionAttachResponse, SessionEvent,
+    SessionId, SessionObserveParams, SessionSetup, StreamId,
 };
 use crate::display::NotificationInfo;
 
@@ -48,7 +49,7 @@ use crate::display::NotificationInfo;
 pub const SESSION_HISTORY: &str = "rho/session/history";
 
 /// One saved entry of a session's conversation, as
-/// [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)
+/// [`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)
 /// names it. Opaque, and the same on every load of the session, so a client
 /// keeps it across unloads and daemon restarts. Entries have an order, the
 /// conversation's, but their ids do not show it: compare none.
@@ -80,7 +81,7 @@ impl fmt::Display for EntryId {
 /// adds ([`super::ToolContent::Surface`]).
 /// The events since the last save, the turn in progress among them, follow
 /// whole, outside the budget. The window's first saved-conversation event
-/// carries [`SessionAttachAnswer::earlier`] as its `after_entry`.
+/// carries [`SessionAttachResponse::earlier`] as its `after_entry`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ReplayWindow {
@@ -94,80 +95,32 @@ impl ReplayWindow {
     }
 }
 
-/// What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and
-/// what that struct cannot take in a protocol minor. A daemon that reads
-/// only [`SessionAttachParams`] ignores the rest.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-///
-/// `SessionAttachParams` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`super::SESSION_ATTACH`] with this type, and a client sends
-/// it with [`super::SessionAttachQueried`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionAttachQuery {
-    #[serde(flatten)]
-    pub params: SessionAttachParams,
-    /// The last [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)
-    /// the stream sent this client (not one a [`SESSION_HISTORY`] page
-    /// carried), to resume after it when `params.after` cannot: the stream
-    /// changed, as after an unload or a daemon restart, or no longer buffers
-    /// that cursor. The daemon then answers with a
-    /// [`ReplayStart::AfterEntry`] ([`SessionAttachAnswer::start`]). An entry
-    /// the session's conversation no longer holds, as after a rewind,
-    /// resets. A daemon that does not name
-    /// [`super::DaemonFeature::EntryCursors`] ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_entry: Option<EntryId>,
-    /// Bounds a reset to the newest entries ([`ReplayWindow`]). A resume
-    /// from `after_entry` that would send more than such a reset resets this
-    /// way instead; one that would not resumes, even when the newest entry
-    /// alone is past the window. Absent, a reset replays the whole
-    /// conversation. A daemon that does not name
-    /// [`super::DaemonFeature::ReplayWindows`] ignores it, as does a session
-    /// an agent runtime ran, which saves no entries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<ReplayWindow>,
-    /// IDs of the surfaces this client still has for this session, not every
-    /// surface it has seen. On a resume the first update to a missing surface
-    /// carries it whole. An empty list means none; omit to receive updates
-    /// unchanged. Resets and older daemons ignore this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub known_surfaces: Option<BTreeSet<String>>,
-    /// Leaves large tool output out of the replay and the live events that
-    /// follow, for [`super::SESSION_TOOL_OUTPUT`] to fetch
-    /// ([`super::ToolOutputDeferral`]); absent, every item comes whole. It
-    /// holds until the client attaches or observes the session again. A
-    /// daemon that does not name [`super::DaemonFeature::DeferredToolOutput`]
-    /// ignores it, as does a session an agent runtime ran.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub defer_tool_output: Option<super::ToolOutputDeferral>,
-    /// As [`super::SessionNewQuery::unattended`], for a session this attach
-    /// reopens. One that is loaded is attached to as it is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unattended: bool,
-}
-
-impl From<SessionAttachParams> for SessionAttachQuery {
-    fn from(params: SessionAttachParams) -> Self {
-        Self::new(params)
-    }
-}
-
-impl SessionAttachQuery {
-    /// `params`, resuming from its cursor alone and replaying whole.
-    pub fn new(params: SessionAttachParams) -> Self {
+impl SessionAttachParams {
+    /// An attach that replays the session whole.
+    pub fn new(session: SessionId, environment: ClientEnvironment) -> Self {
         Self {
-            params,
+            session,
+            after: None,
+            environment,
+            setup: SessionSetup::default(),
             after_entry: None,
             window: None,
             known_surfaces: None,
             defer_tool_output: None,
             unattended: false,
         }
+    }
+
+    /// Resumes after `cursor`, the last event this client has.
+    pub fn with_after(mut self, cursor: Option<Cursor>) -> Self {
+        self.after = cursor;
+        self
+    }
+
+    /// The client's choices, if this attach reopens the session.
+    pub fn with_setup(mut self, setup: SessionSetup) -> Self {
+        self.setup = setup;
+        self
     }
 
     /// From a client that shows no warning ([`Self::unattended`]).
@@ -202,55 +155,23 @@ impl SessionAttachQuery {
     }
 }
 
-/// What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,
-/// with [`SessionAttachQuery`]'s `after_entry`, `window`, `known_surfaces` and
-/// `defer_tool_output` beside it. A
-/// session observed unloaded has no stream, so it resumes from an entry
-/// alone, and resets without one.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-///
-/// `SessionObserveParams` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes [`super::SESSION_OBSERVE`] with this type, and a client sends
-/// it with [`super::SessionObserveQueried`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionObserveQuery {
-    #[serde(flatten)]
-    pub params: SessionObserveParams,
-    /// As [`SessionAttachQuery::after_entry`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_entry: Option<EntryId>,
-    /// As [`SessionAttachQuery::window`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window: Option<ReplayWindow>,
-    /// As [`SessionAttachQuery::known_surfaces`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub known_surfaces: Option<BTreeSet<String>>,
-    /// As [`SessionAttachQuery::defer_tool_output`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub defer_tool_output: Option<super::ToolOutputDeferral>,
-}
-
-impl From<SessionObserveParams> for SessionObserveQuery {
-    fn from(params: SessionObserveParams) -> Self {
-        Self::new(params)
-    }
-}
-
-impl SessionObserveQuery {
-    /// `params`, resuming from its cursor alone and replaying whole.
-    pub fn new(params: SessionObserveParams) -> Self {
+impl SessionObserveParams {
+    /// An observe that replays the session whole.
+    pub fn new(session: SessionId) -> Self {
         Self {
-            params,
+            session,
+            after: None,
             after_entry: None,
             window: None,
             known_surfaces: None,
             defer_tool_output: None,
         }
+    }
+
+    /// Resumes after `cursor`, the last event this client has.
+    pub fn with_after(mut self, cursor: Option<Cursor>) -> Self {
+        self.after = cursor;
+        self
     }
 
     /// Resumes after `entry` when the seq cursor cannot.
@@ -279,57 +200,28 @@ impl SessionObserveQuery {
     }
 }
 
-/// What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer
-/// carries: [`SessionAttachResponse`], flat, and what that struct cannot take
-/// in a protocol minor. A client that reads only [`SessionAttachResponse`]
-/// ignores the rest.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-///
-/// `SessionAttachResponse` has only public fields and is not
-/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
-/// publishes both methods' result as this type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionAttachAnswer {
-    #[serde(flatten)]
-    pub response: SessionAttachResponse,
-    /// Set on a [`super::Replay::Tail`] that resumes from the query's
-    /// `after_entry`, not from its seq cursor; absent on every other answer.
-    /// Read both fields through [`Self::start`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resumed_after: Option<EntryId>,
-    /// Set on a [`super::Replay::Reset`] a [`ReplayWindow`] bounded, when it
-    /// left older saved entries out: those up to and including this one,
-    /// which [`SESSION_HISTORY`] pages back through from `through: earlier`.
-    /// Absent on every tail, and on a reset that starts at the session's
-    /// beginning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub earlier: Option<EntryId>,
-    /// The session's queue; absent when nothing waits, as from a daemon
-    /// that does not name [`super::DaemonFeature::PromptQueue`].
-    ///
-    /// NEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue: Option<super::SessionQueue>,
-    /// What the session runs without because a hooks file is wrong, as its
-    /// hooks report lists it ([`super::SessionHooksReport::missing`]), which
-    /// a daemon refuses during a turn. A client that shows it tells the
-    /// person at once. Empty from a daemon of an earlier minor, on an
-    /// observe of a session that is neither loaded nor written by a run
-    /// under way of a subagent or a workflow's agent, and for a run on an
-    /// external agent runtime, which runs none of Rho's hooks.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing: Vec<super::MissingHook>,
-}
-
-impl SessionAttachAnswer {
-    /// `response`, replayed from its cursor or whole.
-    pub fn new(response: SessionAttachResponse) -> Self {
+impl SessionAttachResponse {
+    /// An answer with only what every one has; the rest is set on it.
+    pub fn new(
+        stream: StreamId,
+        workspace: PathBuf,
+        replay: super::Replay,
+        replay_events: u64,
+        state: JobState,
+        options: super::SessionOptions,
+    ) -> Self {
         Self {
-            response,
+            stream,
+            workspace,
+            replay,
+            replay_events,
+            state,
+            turn: None,
+            turn_elapsed_ms: None,
+            inputs: Vec::new(),
+            title: None,
+            options,
+            background: Vec::new(),
             resumed_after: None,
             earlier: None,
             queue: None,
@@ -368,19 +260,19 @@ impl SessionAttachAnswer {
     /// kind does not take is ignored.
     pub fn start(&self) -> ReplayStart<'_> {
         ReplayStart::of(
-            self.response.replay,
+            self.replay,
             self.resumed_after.as_ref(),
             self.earlier.as_ref(),
         )
     }
 }
 
-/// What the replay after a [`SessionAttachAnswer`] starts with, and what a
+/// What the replay after a [`SessionAttachResponse`] starts with, and what a
 /// client does with the events it holds. Closed, as [`super::Replay`] is.
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): replace Replay::Tail with SessionAttachAnswer::resumed_after by a Replay variant carrying the resumed entry, and remove ReplayStart and SessionAttachAnswer::start.
+/// NEXT_MAJOR(rho-protocol): replace Replay::Tail with SessionAttachResponse::resumed_after by a Replay variant carrying the resumed entry, and remove ReplayStart and SessionAttachResponse::start.
 ///
 /// [`super::Replay`] is closed and has no variant for a resume from an
 /// entry, so the answer tells it with a field until the major; match this
@@ -426,7 +318,7 @@ impl<'a> ReplayStart<'a> {
 #[non_exhaustive]
 pub struct SessionHistoryParams {
     pub session: SessionId,
-    /// The newest entry to send: an answer's [`SessionAttachAnswer::earlier`]
+    /// The newest entry to send: an answer's [`SessionAttachResponse::earlier`]
     /// or [`SessionHistoryResponse::earlier`].
     pub through: EntryId,
     /// How many bytes of events to send, counted as [`ReplayWindow`]
@@ -436,7 +328,7 @@ pub struct SessionHistoryParams {
     /// for a message alone is sent as a [`SessionEvent::Notice`] that says
     /// so, so paging goes on past it.
     pub max_bytes: u64,
-    /// As [`SessionAttachQuery::defer_tool_output`], for the page's events.
+    /// As [`SessionAttachParams::defer_tool_output`], for the page's events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_tool_output: Option<super::ToolOutputDeferral>,
     /// Which of the page's events to send; all of them when absent.
@@ -511,20 +403,20 @@ impl SessionHistoryResponse {
 }
 
 /// One event of a [`SESSION_HISTORY`] page: what a
-/// [`super::SessionEventEnvelope`] carries of a replayed event, without the
+/// [`super::SessionEventParams`] carries of a replayed event, without the
 /// session, which the request named, or a seq, which saved entries have
 /// none of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HistoryEvent {
     pub event: SessionEvent,
-    /// As [`super::SessionEventEnvelope::at`].
+    /// As [`super::SessionEventParams::at`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<u64>,
-    /// As [`super::SessionEventEnvelope::notification`].
+    /// As [`super::SessionEventParams::notification`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notification: Option<Box<NotificationInfo>>,
-    /// As [`super::SessionEventEnvelope::after_entry`].
+    /// As [`super::SessionEventParams::after_entry`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_entry: Option<EntryId>,
     /// The saved entry that shows the event, on a page of
@@ -532,11 +424,11 @@ pub struct HistoryEvent {
     /// has the message whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryId>,
-    /// As [`super::SessionEventEnvelope::origin`].
+    /// As [`super::SessionEventParams::origin`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<super::MessageOrigin>,
     /// What the person replied or reacted to in a bot’s private chat.

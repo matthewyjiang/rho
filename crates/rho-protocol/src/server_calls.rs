@@ -18,7 +18,7 @@ use crate::{
     server_host::{Caller, HostCall, HostService as _},
     server_mcp_status::McpStatusService as _,
     server_mesh::MeshCall,
-    server_queue::{QueueCall, QueueService as _},
+    server_queue::QueueCall,
     server_skills::SkillsCall,
     server_sync::SyncCall,
     server_triggers::TriggerCall,
@@ -68,14 +68,14 @@ pub(crate) enum ServiceCall {
     Restart,
     Replace(ReplaceParams),
     /// Boxed for `clippy::large_enum_variant`: a query is the largest call.
-    NewSession(Box<SessionNewQuery>),
+    NewSession(Box<SessionNewParams>),
     ForkSession(SessionForkParams),
     PromptSession(SessionPromptQuery),
     PromptSent(SessionPromptSentParams),
-    CancelSession(SessionCancelQuery),
+    CancelSession(SessionCancelParams),
     SteerSession(SessionSteerQuery),
     UnsteerSession(SessionUnsteerParams),
-    AnswerSession(SessionAnswerQuery),
+    AnswerSession(SessionAnswerParams),
     AnswerQuestion(SessionAnswerQuestionParams),
     AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams),
     ControlAct(SessionControlActParams),
@@ -224,21 +224,18 @@ impl ServiceCall {
                 decode_params::<Restart>(params).map(|RestartParams {}| Self::Restart)
             }
             DAEMON_REPLACE => decode_params::<Replace>(params).map(Self::Replace),
-            SESSION_NEW => decode_params::<SessionNewQueried>(params)
-                .map(|query| Self::NewSession(Box::new(query))),
+            SESSION_NEW => {
+                decode_params::<SessionNew>(params).map(|params| Self::NewSession(Box::new(params)))
+            }
             SESSION_FORK => decode_params::<SessionFork>(params).map(Self::ForkSession),
             SESSION_PROMPT => {
                 decode_params::<SessionPromptQueried>(params).map(Self::PromptSession)
             }
             SESSION_PROMPT_SENT => decode_params::<SessionPromptSent>(params).map(Self::PromptSent),
-            SESSION_CANCEL => {
-                decode_params::<SessionCancelQueried>(params).map(Self::CancelSession)
-            }
+            SESSION_CANCEL => decode_params::<SessionCancel>(params).map(Self::CancelSession),
             SESSION_STEER => decode_params::<SessionSteerQueried>(params).map(Self::SteerSession),
             SESSION_UNSTEER => decode_params::<SessionUnsteer>(params).map(Self::UnsteerSession),
-            SESSION_ANSWER => {
-                decode_params::<SessionAnswerQueried>(params).map(Self::AnswerSession)
-            }
+            SESSION_ANSWER => decode_params::<SessionAnswer>(params).map(Self::AnswerSession),
             SESSION_ANSWER_QUESTION => {
                 decode_params::<SessionAnswerQuestion>(params).map(Self::AnswerQuestion)
             }
@@ -415,19 +412,13 @@ impl ServiceCall {
                 ..
             })
             | Self::PromptSent(SessionPromptSentParams { session, .. })
-            | Self::CancelSession(SessionCancelQuery {
-                params: SessionCancelParams { session },
-                ..
-            })
+            | Self::CancelSession(SessionCancelParams { session, .. })
             | Self::SteerSession(SessionSteerQuery {
                 params: SessionSteerParams { session, .. },
                 ..
             })
             | Self::UnsteerSession(SessionUnsteerParams { session, .. })
-            | Self::AnswerSession(SessionAnswerQuery {
-                params: SessionAnswerParams { session, .. },
-                ..
-            })
+            | Self::AnswerSession(SessionAnswerParams { session, .. })
             | Self::AnswerQuestion(SessionAnswerQuestionParams { session, .. })
             | Self::AnswerQuestionByAgent(SessionAnswerQuestionByAgentParams { session, .. })
             | Self::HoldSession(SessionHoldParams { session, .. })
@@ -581,24 +572,19 @@ impl ServiceCall {
                 Ok(RestartResponse {})
             }),
             Self::Replace(params) => answer::<Replace, _>(|| service.replace(params)),
-            Self::NewSession(query) => {
-                answer::<SessionNew, _>(|| service.new_session_query(*query))
-            }
+            Self::NewSession(params) => answer::<SessionNew, _>(|| service.new_session(*params)),
             Self::ForkSession(params) => answer::<SessionFork, _>(|| service.fork_session(params)),
             Self::PromptSession(mut query) => {
                 query.frontend = caller.frontend;
                 query.role = caller.role;
-                answer::<SessionPromptAnswered, _>(|| service.answer_prompt_query(query))
+                answer::<SessionPrompt, _>(|| service.answer_prompt_query(query))
             }
             Self::PromptSent(params) => {
                 answer::<SessionPromptSent, _>(|| service.prompt_sent(params))
             }
-            Self::CancelSession(SessionCancelQuery { params, turn }) => match turn {
-                Some(turn) => {
-                    answer::<SessionCancel, _>(|| service.host().queue().stop_turn(params, turn))
-                }
-                None => answer::<SessionCancel, _>(|| service.cancel_session(params)),
-            },
+            Self::CancelSession(params) => {
+                answer::<SessionCancel, _>(|| service.cancel_session(params))
+            }
             Self::SteerSession(mut query) => {
                 query.role = caller.role;
                 answer::<SessionSteer, _>(|| service.steer_session_query(query))
@@ -607,7 +593,7 @@ impl ServiceCall {
                 answer::<SessionUnsteer, _>(|| service.unsteer_session(params))
             }
             Self::AnswerSession(query) => {
-                answer::<SessionAnswer, _>(|| service.answer_session_query(query))
+                answer::<SessionAnswer, _>(|| service.answer_session(query))
             }
             Self::AnswerQuestion(params) => {
                 answer::<SessionAnswerQuestion, _>(|| service.answer_question(params))
@@ -630,9 +616,7 @@ impl ServiceCall {
             Self::InheritStartedSessions(params) => {
                 answer::<SessionStartedInherit, _>(|| service.inherit_started_sessions(params))
             }
-            Self::SessionMcp(params) => {
-                answer::<SessionMcpAnswered, _>(|| service.answer_session_mcp(params))
-            }
+            Self::SessionMcp(params) => answer::<SessionMcp, _>(|| service.session_mcp(params)),
             Self::SessionMcpCatalog(params) => {
                 answer::<SessionMcpCatalogRead, _>(|| service.session_mcp_catalog(params))
             }
@@ -643,14 +627,14 @@ impl ServiceCall {
                 answer::<SessionMcpComplete, _>(|| service.session_mcp_complete(params))
             }
             Self::SessionMcpReload(params) => {
-                answer::<SessionMcpReloadAnswered, _>(|| service.answer_session_mcp_reload(params))
+                answer::<SessionMcpReload, _>(|| service.session_mcp_reload(params))
             }
             Self::SessionProcesses(params) => {
-                answer::<SessionProcessesAnswered, _>(|| service.answer_session_processes(params))
+                answer::<SessionProcesses, _>(|| service.session_processes(params))
             }
-            Self::ListSessionBackground => answer::<SessionBackgroundListAnswered, _>(|| {
-                service.answer_session_background_list()
-            }),
+            Self::ListSessionBackground => {
+                answer::<SessionBackgroundList, _>(|| service.list_session_background())
+            }
             Self::SessionBackgroundStop(params) => {
                 answer::<SessionBackgroundStop, _>(|| service.session_background_stop(params))
             }

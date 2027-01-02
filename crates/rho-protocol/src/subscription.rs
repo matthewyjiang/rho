@@ -74,7 +74,7 @@ where
 
 /// One event of a session's stream as a subscription carries it: what a
 /// [`crate::methods::SESSION_EVENT`] notification sends of it
-/// ([`crate::SessionEventEnvelope`]) but the session.
+/// ([`crate::SessionEventParams`]) but the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StreamEvent {
@@ -85,14 +85,14 @@ pub struct StreamEvent {
     /// What the event, a card, is about, when it shows a notification.
     pub notification: Option<Box<NotificationInfo>>,
     /// The saved entry the events before it show the conversation through
-    /// ([`crate::SessionEventEnvelope::after_entry`]).
+    /// ([`crate::SessionEventParams::after_entry`]).
     pub after_entry: Option<EntryId>,
     /// Who wrote the event, a user message, when the person did not
-    /// ([`crate::SessionEventEnvelope::origin`]).
+    /// ([`crate::SessionEventParams::origin`]).
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
+    /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin.
     pub origin: Option<MessageOrigin>,
     /// What the person replied or reacted to, for a user message.
     pub about: Option<Box<crate::PromptAbout>>,

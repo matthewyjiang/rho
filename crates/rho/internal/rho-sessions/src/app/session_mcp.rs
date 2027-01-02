@@ -6,9 +6,8 @@ use std::{
 };
 
 use rho_protocol::{
-    McpToolInfo, SessionMcpCatalog, SessionMcpInventoryAnswer, SessionMcpMode, SessionMcpPrompt,
-    SessionMcpPromptArgument, SessionMcpResource, SessionMcpServer, SessionMcpServerAnswer,
-    SessionMcpStatus,
+    McpToolInfo, SessionMcpCatalog, SessionMcpInventory, SessionMcpMode, SessionMcpPrompt,
+    SessionMcpPromptArgument, SessionMcpResource, SessionMcpServer, SessionMcpStatus,
 };
 
 use crate::config::mcp::McpConfig;
@@ -81,7 +80,7 @@ impl SessionMcp {
 
     /// The inventory now, its tools marked as `config`, the user's as it is
     /// now, says.
-    pub fn snapshot(&self, config: &McpConfig) -> SessionMcpInventoryAnswer {
+    pub fn snapshot(&self, config: &McpConfig) -> SessionMcpInventory {
         let mut inventory = session_mcp_inventory(&self.report, &self.catalog, &self.config_path);
         inventory.tool_sources_loading = self
             .tool_sources
@@ -168,10 +167,10 @@ pub(crate) fn session_mcp_inventory(
     report: &McpSessionReport,
     catalog: &McpCatalog,
     config_path: &Path,
-) -> SessionMcpInventoryAnswer {
+) -> SessionMcpInventory {
     let prompts = catalog.prompts();
     let resources = catalog.resources();
-    SessionMcpInventoryAnswer::new(
+    SessionMcpInventory::new(
         config_path.to_path_buf(),
         match report.mode {
             McpLoadMode::Native => SessionMcpMode::Native,
@@ -202,10 +201,10 @@ pub(crate) fn session_mcp_inventory(
                 if resources > 0 {
                     detail.push_str(&format!("\n{resources} resource(s), available with @"));
                 }
-                let row = SessionMcpServer {
-                    identity: server.identity.clone(),
-                    enabled: server.enabled(),
-                    status: match server.status() {
+                let mut row = SessionMcpServer::new(
+                    server.identity.clone(),
+                    server.enabled(),
+                    match server.status() {
                         McpServerStatus::Connected => SessionMcpStatus::Connected,
                         McpServerStatus::Connecting => SessionMcpStatus::Connecting,
                         McpServerStatus::Disabled => SessionMcpStatus::Disabled,
@@ -216,14 +215,15 @@ pub(crate) fn session_mcp_inventory(
                         McpServerStatus::NeedsSecret => SessionMcpStatus::NeedsSecret,
                         McpServerStatus::NeedsLogin => SessionMcpStatus::NeedsLogin,
                     },
-                    tool_count: server.tool_count() as u64,
+                    server.tool_count() as u64,
                     detail,
-                    error: server
-                        .error()
-                        .filter(|error| !error.is_empty())
-                        .map(str::to_owned),
-                };
-                SessionMcpServerAnswer::new(row, server.missing_secrets().to_vec())
+                );
+                row.error = server
+                    .error()
+                    .filter(|error| !error.is_empty())
+                    .map(str::to_owned);
+                row.missing_secrets = server.missing_secrets().to_vec();
+                row
             })
             .collect(),
         /*tool_sources_loading*/ false,

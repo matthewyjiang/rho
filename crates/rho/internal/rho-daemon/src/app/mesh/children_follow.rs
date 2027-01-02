@@ -4,8 +4,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use rho_protocol::{
-    methods::JobListQueried, Client, DaemonFeature, DaemonId, FinishedJobs, JobChangedParams,
-    JobKind, JobListQuery, JobSummary, SessionId,
+    methods::JobList, Client, DaemonFeature, DaemonId, FinishedJobs, JobChangedParams, JobKind,
+    JobListParams, JobSummary, SessionId,
 };
 use serde::{Serialize, Serializer};
 use tokio::{sync::mpsc, task::JoinSet};
@@ -30,8 +30,8 @@ pub(in crate::app::mesh) fn follow(
     let client = Arc::clone(client);
     let machine = machine.clone();
     upkeep.spawn(async move {
-        let query = JobListQuery::following(FinishedJobs::Include).counting_turn_time();
-        let Some(Ok(mut list)) = ask::<JobListQueried>(&client, &query).await else {
+        let query = JobListParams::following(FinishedJobs::Include).counting_turn_time();
+        let Some(Ok(mut list)) = ask::<JobList>(&client, &query).await else {
             tracing::warn!(target: "rho_coding_agent::app::mesh::children::follow", %machine, "could not follow the jobs this machine started");
             return;
         };

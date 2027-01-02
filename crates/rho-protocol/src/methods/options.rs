@@ -308,7 +308,7 @@ pub enum SessionChange {
     /// stays for clients that predate [`super::SESSION_REWIND`].
     RewindWorkspace { checkpoint: String },
     /// Replace the options the session's runtime's agent opens it with, as
-    /// [`super::SessionNewQuery::runtime_options`] sets them: `options`
+    /// [`super::SessionNewParams::runtime_options`] sets them: `options`
     /// becomes the whole set, so an empty one leaves every option at the
     /// agent's default, and a client that changes one option sends the
     /// others the session has ([`super::SessionEvent::RuntimeOptions`]),

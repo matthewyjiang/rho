@@ -7,9 +7,9 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionNewQueried, SessionReportRead},
-    Client, ClientEnvironment, ClientError, SessionId, SessionNewParams, SessionNewQuery,
-    SessionNewResponse, SessionReport, SessionReportData, SessionReportParams, SessionSetup,
+    methods::{SessionNew, SessionReportRead},
+    Client, ClientEnvironment, ClientError, SessionId, SessionNewParams, SessionNewResponse,
+    SessionReport, SessionReportData, SessionReportParams,
 };
 
 use super::{
@@ -66,18 +66,12 @@ async fn open(
     agent: Option<&str>,
     environment: ClientEnvironment,
 ) -> Result<SessionNewResponse, ClientError> {
-    let params = SessionNewParams {
-        cwd: sandbox.workspace.clone(),
-        environment,
-        agent: agent.map(str::to_owned),
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: true,
-    };
-    let mut query = SessionNewQuery::new(params, /*runtime*/ None);
+    let params = SessionNewParams::new(sandbox.workspace.clone(), environment)
+        .agent(agent.map(str::to_owned))
+        .worktree(true);
+    let mut query = params;
     query.worktree_repos = REPOSITORIES.map(str::to_owned).to_vec();
-    client.request::<SessionNewQueried>(&query).await
+    client.request::<SessionNew>(&query).await
 }
 
 /// Has `session` run a command, for its hooks to hear of.

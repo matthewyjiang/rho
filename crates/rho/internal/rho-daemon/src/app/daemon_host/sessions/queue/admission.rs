@@ -5,7 +5,7 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 
-use rho_protocol::{ErrorCode, RpcError, SessionPromptAnswer};
+use rho_protocol::{ErrorCode, RpcError, SessionPromptResponse};
 use rho_sdk::SessionId;
 
 use super::{
@@ -27,7 +27,7 @@ impl Sessions {
         target: &rho_protocol::SessionId,
         with: OpenWith,
         mut message: Message,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         let id = parse_session(target)?;
         let command = message.content.iter().any(|block| {
             matches!(block, rho_protocol::ContentBlock::Text { text } if may_be_command(text))

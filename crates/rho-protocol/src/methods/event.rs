@@ -178,7 +178,7 @@ pub enum SessionEvent {
         turn: Option<TurnId>,
     },
     /// A user message, whole. Who wrote it, when the person did not, rides
-    /// beside it ([`super::SessionEventEnvelope::origin`]).
+    /// beside it ([`super::SessionEventParams::origin`]).
     UserMessage {
         message: MessageId,
         content: Vec<ContentBlock>,
@@ -459,7 +459,7 @@ pub enum SessionEvent {
         capabilities: Vec<super::SessionCapabilityStatus>,
     },
     /// The options the session's runtime's agent opens it with
-    /// ([`super::SessionNewQuery::runtime_options`]), by option id: every
+    /// ([`super::SessionNewParams::runtime_options`]), by option id: every
     /// one, an option left out keeping the agent's default. Every reset
     /// replay of a session of another runtime than rho's sends it right
     /// after [`Self::Engine`], and a
@@ -549,7 +549,7 @@ pub enum SessionEvent {
         error: Option<super::TurnError>,
     },
     /// The session's queue changed: all of it, replacing the last one this
-    /// stream or the attach answer ([`super::SessionAttachAnswer::queue`])
+    /// stream or the attach answer ([`super::SessionAttachResponse::queue`])
     /// gave.
     // Boxed so the largest event stays small on every queue.
     Queue(Box<super::SessionQueue>),

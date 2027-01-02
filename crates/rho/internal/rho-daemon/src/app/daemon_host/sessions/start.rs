@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use rho_protocol::{
     ErrorCode, IdleWake, MessageOrigin, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError,
-    SessionId, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
-    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
+    SessionId, SessionPromptQuery, SessionPromptResponse, SessionPromptSentParams,
+    SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -118,11 +118,10 @@ pub(super) fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
 }
 
 /// The answer to a prompt that waits in its session's queue.
-pub(super) fn queued(turn: TurnId, sent_again: bool) -> SessionPromptAnswer {
-    let response = SessionPromptResponse { turn };
+pub(super) fn queued(turn: TurnId, sent_again: bool) -> SessionPromptResponse {
     let answer = match sent_again {
-        true => SessionPromptAnswer::retry(response, /*message*/ None),
-        false => SessionPromptAnswer::new(response, /*message*/ None),
+        true => SessionPromptResponse::retry(turn, /*message*/ None),
+        false => SessionPromptResponse::new(turn, /*message*/ None),
     };
     answer.waiting()
 }
@@ -147,7 +146,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn prompt(
         &self,
         query: impl Into<SessionPromptQuery>,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         self.prompt_within(query.into(), /*limit*/ None).await
     }
 
@@ -157,7 +156,7 @@ impl Sessions {
         &self,
         query: SessionPromptQuery,
         limit: Option<&SessionLimit>,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         let answers = query.from_frontend();
         let kept = query.queue;
         let steers = query.steer;
@@ -410,7 +409,7 @@ impl Sessions {
         &self,
         sent: SentBefore,
         sent_again: bool,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         let SentBefore {
             id,
             mut start,
@@ -435,15 +434,14 @@ impl Sessions {
             // the exiting runtime dropped, never says.
             PromptStart::Pending => return Err(stopping()),
         }
-        let response = SessionPromptResponse { turn: id };
         if !sent_again {
-            return Ok(SessionPromptAnswer::new(response, message.get()));
+            return Ok(SessionPromptResponse::new(id, message.get()));
         }
         // A turn queued for capacity began before it inserted its message:
         // one sent again answers with that message, once it is in.
         tokio::select! {
             biased;
-            message = message.settled() => Ok(SessionPromptAnswer::retry(response, message)),
+            message = message.settled() => Ok(SessionPromptResponse::retry(id, message)),
             () = self.stopping.cancelled() => Err(stopping()),
         }
     }

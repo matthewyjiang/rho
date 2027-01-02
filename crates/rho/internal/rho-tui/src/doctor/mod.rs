@@ -25,7 +25,7 @@ pub use report::{
     DoctorCheck, DoctorCheckId, DoctorReport, DoctorSection, DoctorStatus, DoctorSummary,
 };
 
-use rho_protocol::SessionMcpInventoryAnswer;
+use rho_protocol::SessionMcpInventory;
 
 use crate::clipboard::ClipboardDoctorReport;
 use rho_sessions::{
@@ -50,7 +50,7 @@ pub enum DoctorMcp {
 
 impl DoctorMcp {
     /// The answer to a read of a daemon session's inventory.
-    pub(crate) fn of_inventory(inventory: Result<&SessionMcpInventoryAnswer, &str>) -> Self {
+    pub(crate) fn of_inventory(inventory: Result<&SessionMcpInventory, &str>) -> Self {
         match inventory {
             Ok(inventory) => McpSessionSummary::of_inventory(inventory).map_or_else(
                 || {

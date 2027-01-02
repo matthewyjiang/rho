@@ -24,8 +24,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use rho_protocol::{
     methods::{
-        SessionAnswer, SessionAttachQueried, SessionCancel, SessionDelete, SessionFork,
-        SessionPrompt,
+        SessionAnswer, SessionAttach, SessionCancel, SessionDelete, SessionFork, SessionPrompt,
     },
     Ask, ClientEnvironment, ContentBlock, IdleWake, InputAnswer, InputRequest, SecretAsks,
     SessionAnswerParams, SessionAttachParams, SessionCancelParams, SessionDeleteParams,
@@ -238,21 +237,16 @@ async fn open(
     .await?;
     let id = forked.session;
     let routed = daemon.route_channel(&id);
-    let attached = ask::<SessionAttachQueried>(
+    let attached = ask::<SessionAttach>(
         daemon,
-        &SessionAttachParams {
-            session: id.clone(),
-            after: None,
-            environment: ClientEnvironment::of_this_process(),
-            setup: setup.clone(),
-        }
-        .into(),
+        &SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process())
+            .with_setup(setup.clone()),
     )
     .await;
     match attached {
         Ok(answer) => {
             let fork = Fork {
-                position: StreamPosition::attached(&answer.response),
+                position: StreamPosition::attached(&answer),
                 id,
                 routed,
                 running: false,
@@ -286,13 +280,7 @@ async fn send_prompt(daemon: &Daemon, id: &SessionId, prompt: String) -> anyhow:
 }
 
 async fn cancel(daemon: &Daemon, id: &SessionId) {
-    let _ = ask::<SessionCancel>(
-        daemon,
-        &SessionCancelParams {
-            session: id.clone(),
-        },
-    )
-    .await;
+    let _ = ask::<SessionCancel>(daemon, &SessionCancelParams::new(id.clone())).await;
 }
 
 /// Deletes the fork now. One the delete misses is memory-only all the same:
@@ -417,11 +405,7 @@ async fn refuse(daemon: &Daemon, id: &SessionId, request: InputRequest) -> Optio
     // A request that closed meanwhile needs no answer.
     let _ = ask::<SessionAnswer>(
         daemon,
-        &SessionAnswerParams {
-            session: id.clone(),
-            request: request.id,
-            answer,
-        },
+        &SessionAnswerParams::new(id.clone(), request.id, answer),
     )
     .await;
     shown

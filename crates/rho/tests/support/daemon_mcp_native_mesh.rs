@@ -239,11 +239,11 @@ impl Linked {
         let request: InputRequestId = serde_json::from_value(waited["inputs"][0]["id"].clone())
             .unwrap_or_else(|_| panic!("the session to ask first, not {waited}"));
         self.b_client
-            .request::<SessionAnswer>(&SessionAnswerParams {
-                session: on_b(qualified),
+            .request::<SessionAnswer>(&SessionAnswerParams::new(
+                on_b(qualified),
                 request,
-                answer: InputAnswer::AllowOnce,
-            })
+                InputAnswer::AllowOnce,
+            ))
             .await
             .unwrap();
     }
@@ -251,10 +251,7 @@ impl Linked {
     /// The permission mode `b`'s session `session` runs in.
     async fn mode_on_b(&self, session: &SessionId) -> PermissionMode {
         self.b_client
-            .request::<SessionObserve>(&SessionObserveParams {
-                session: session.clone(),
-                after: None,
-            })
+            .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
             .await
             .unwrap()
             .options

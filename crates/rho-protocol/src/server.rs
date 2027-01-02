@@ -173,30 +173,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_NEW)
     }
 
-    /// Handles `rho/session/new` as [`Self::new_session`] does, on the
-    /// runtime the query names ([`SessionNewQuery::runtime`]). By default,
-    /// [`Self::new_session`] for a query that names none, or rho's own
-    /// loop, and [`crate::ErrorCode::InvalidParams`] for one that names
-    /// another runtime, which such a service does not run.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
-    fn new_session_query(
-        &self,
-        query: SessionNewQuery,
-    ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
-        async move {
-            match query.runtime {
-                None | Some(crate::AgentRuntime::Rho) => self.new_session(query.params).await,
-                Some(_) => Err(RpcError::new(
-                    crate::ErrorCode::InvalidParams,
-                    "this daemon runs sessions on rho's own loop alone",
-                )),
-            }
-        }
-    }
-
     /// Handles `rho/session/fork`: open a fork of a saved session and
     /// register its job.
     fn fork_session(
@@ -207,7 +183,7 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_FORK)
     }
 
-    /// Handles `rho/session/prompt` unless [`Self::answer_prompt`] is
+    /// Handles `rho/session/prompt` unless [`Self::answer_prompt_query`] is
     /// overridden: start a turn the service runs in a task of its own,
     /// resolving once the turn has begun (see [`SessionPromptResponse`]).
     /// The turn outlives the request and the connection.
@@ -219,27 +195,9 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROMPT)
     }
 
-    /// Handles `rho/session/prompt` as [`Self::prompt_session`] does, also
-    /// naming the message the prompt inserted and whether it was sent
-    /// again ([`SessionPromptAnswer`]). By default, the answer of
-    /// [`Self::prompt_session`], which names neither.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.
-    fn answer_prompt(
-        &self,
-        params: SessionPromptParams,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
-        async move {
-            let response = self.prompt_session(params).await?;
-            Ok(SessionPromptAnswer::new(response, /*message*/ None))
-        }
-    }
-
-    /// Handles `rho/session/prompt` as [`Self::answer_prompt`] does, sent by
+    /// Handles `rho/session/prompt` as [`Self::prompt_session`] does, sent by
     /// the session the query names ([`SessionPromptQuery::from`]). By
-    /// default, [`Self::answer_prompt`] with the params alone, so the
+    /// default, [`Self::prompt_session`] with the params alone, so the
     /// prompt's message reads as the person's. A service that marks who
     /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
     ///
@@ -249,8 +207,8 @@ pub trait Service: SettingsService + Send + Sync {
     fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
-        self.answer_prompt(query.params)
+    ) -> impl Future<Output = Result<SessionPromptResponse, RpcError>> + Send {
+        self.prompt_session(query.params)
     }
 
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
@@ -266,7 +224,8 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/cancel`: ask the session's turn in progress to
-    /// stop, without waiting for it to end.
+    /// stop, without waiting for it to end, or nothing once the turn it names
+    /// ([`SessionCancelParams::turn`]) ended.
     fn cancel_session(
         &self,
         params: SessionCancelParams,
@@ -316,31 +275,17 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/answer`: hand the answer to the turn that
-    /// waits for the request, if the request is still open.
+    /// waits for the request, if the request is still open and asks what
+    /// the answer's fingerprint names ([`SessionAnswerParams::fingerprint`]).
+    /// A service that does not check one refuses an answer that carries it,
+    /// and does not name [`DaemonFeature::AnswerFingerprints`] in
+    /// [`Self::features`].
     fn answer_session(
         &self,
         params: SessionAnswerParams,
     ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_ANSWER)
-    }
-
-    /// Handles `rho/session/answer` as [`Self::answer_session`] does, with
-    /// the push's fingerprint ([`SessionAnswerQuery::fingerprint`]). By
-    /// default, [`Self::answer_session`] for an answer that carries none,
-    /// and [`crate::ErrorCode::InvalidParams`] for one that does, so a
-    /// service that does not check it never takes such an answer
-    /// unchecked. A service that checks it names
-    /// [`DaemonFeature::AnswerFingerprints`] in [`Self::features`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.
-    fn answer_session_query(
-        &self,
-        query: SessionAnswerQuery,
-    ) -> impl Future<Output = Result<SessionAnswerResponse, RpcError>> + Send {
-        async move { self.answer_session(query.params_alone()?).await }
     }
 
     /// Handles `rho/session/answer_question`: hand a question's answer
@@ -395,30 +340,14 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_CONFIGURE)
     }
 
-    /// Handles `rho/session/mcp` unless [`Self::answer_session_mcp`] is
-    /// overridden: read the loaded session's MCP inventory without waiting
-    /// for a turn.
+    /// Handles `rho/session/mcp`: read the loaded session's MCP inventory
+    /// without waiting for a turn.
     fn session_mcp(
         &self,
         params: SessionMcpParams,
     ) -> impl Future<Output = Result<SessionMcpInventory, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP)
-    }
-
-    /// Handles `rho/session/mcp` as [`Self::session_mcp`] does, also saying
-    /// which stored secrets each server waits for
-    /// ([`SessionMcpInventoryAnswer`]). By default, the answer of
-    /// [`Self::session_mcp`], which says of none.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
-    fn answer_session_mcp(
-        &self,
-        params: SessionMcpParams,
-    ) -> impl Future<Output = Result<SessionMcpInventoryAnswer, RpcError>> + Send {
-        async move { Ok(self.session_mcp(params).await?.into()) }
     }
 
     /// Handles `rho/session/mcp/catalog`: list the prompts and resources the
@@ -452,10 +381,8 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MCP_COMPLETE)
     }
 
-    /// Handles `rho/session/mcp/reload` unless
-    /// [`Self::answer_session_mcp_reload`] is overridden: reconcile the
-    /// loaded session's MCP servers with the config as it is now, between
-    /// its turns.
+    /// Handles `rho/session/mcp/reload`: reconcile the loaded session's MCP
+    /// servers with the config as it is now, between its turns.
     fn session_mcp_reload(
         &self,
         params: SessionMcpReloadParams,
@@ -464,22 +391,7 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MCP_RELOAD)
     }
 
-    /// Handles `rho/session/mcp/reload` as [`Self::session_mcp_reload`]
-    /// does, its inventory also saying which stored secrets each server
-    /// waits for ([`SessionMcpReloadAnswer`]). By default, the answer of
-    /// [`Self::session_mcp_reload`], which says of none.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
-    fn answer_session_mcp_reload(
-        &self,
-        params: SessionMcpReloadParams,
-    ) -> impl Future<Output = Result<SessionMcpReloadAnswer, RpcError>> + Send {
-        async move { Ok(self.session_mcp_reload(params).await?.into()) }
-    }
-
-    /// Default for [`Self::answer_session_processes`] without display metadata.
+    /// Handles [`SESSION_PROCESSES`].
     fn session_processes(
         &self,
         _params: SessionProcessesParams,
@@ -487,34 +399,11 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_PROCESSES)
     }
 
-    /// Handles [`SESSION_PROCESSES`]. Defaults to [`Self::session_processes`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): fold answer_session_processes into session_processes.
-    fn answer_session_processes(
-        &self,
-        params: SessionProcessesParams,
-    ) -> impl Future<Output = Result<SessionProcessesAnswer, RpcError>> + Send {
-        async move { Ok(self.session_processes(params).await?.into()) }
-    }
-
-    /// Default for [`Self::answer_session_background_list`] without display metadata or wait state.
+    /// Handles [`SESSION_BACKGROUND_LIST`].
     fn list_session_background(
         &self,
     ) -> impl Future<Output = Result<SessionBackgroundListResponse, RpcError>> + Send {
         unsupported(SESSION_BACKGROUND_LIST)
-    }
-
-    /// Handles [`SESSION_BACKGROUND_LIST`]. Defaults to [`Self::list_session_background`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): fold answer_session_background_list into list_session_background.
-    fn answer_session_background_list(
-        &self,
-    ) -> impl Future<Output = Result<SessionBackgroundListAnswer, RpcError>> + Send {
-        async move { Ok(self.list_session_background().await?.into()) }
     }
 
     /// Handles [`SESSION_BACKGROUND_STOP`].
@@ -654,7 +543,10 @@ pub trait Service: SettingsService + Send + Sync {
     /// the response, then forwards the subscription's events until the
     /// publisher ends it, the client detaches or attaches the session again,
     /// or the connection ends. Events published before this resolves follow
-    /// the response.
+    /// the response. A service that reads the entry cursor, window or tool
+    /// output deferral names [`DaemonFeature::EntryCursors`],
+    /// [`DaemonFeature::ReplayWindows`] or
+    /// [`DaemonFeature::DeferredToolOutput`] in [`Self::features`].
     fn attach_session(
         &self,
         params: SessionAttachParams,
@@ -673,44 +565,6 @@ pub trait Service: SettingsService + Send + Sync {
     ) -> impl Future<Output = Result<(SessionAttachResponse, Subscription), RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_OBSERVE)
-    }
-
-    /// Handles `rho/session/attach` as [`Self::attach_session`] does, also
-    /// reading the query's entry cursor, window and tool output deferral and
-    /// saying how the replay used them ([`SessionAttachAnswer`]). By
-    /// default, [`Self::attach_session`] of the query's params, which
-    /// ignores them; a service that overrides it names
-    /// [`DaemonFeature::EntryCursors`], [`DaemonFeature::ReplayWindows`] or
-    /// [`DaemonFeature::DeferredToolOutput`], for what it reads, in
-    /// [`Self::features`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-    fn attach_session_query(
-        &self,
-        query: SessionAttachQuery,
-    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
-        async move {
-            let (response, subscription) = self.attach_session(query.params).await?;
-            Ok((SessionAttachAnswer::new(response), subscription))
-        }
-    }
-
-    /// Handles `rho/session/observe` as [`Self::observe_session`] does, as
-    /// [`Self::attach_session_query`] does for an attach.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
-    fn observe_session_query(
-        &self,
-        query: SessionObserveQuery,
-    ) -> impl Future<Output = Result<(SessionAttachAnswer, Subscription), RpcError>> + Send {
-        async move {
-            let (response, subscription) = self.observe_session(query.params).await?;
-            Ok((SessionAttachAnswer::new(response), subscription))
-        }
     }
 
     /// Answers `rho/session/history`: a page of the session's saved

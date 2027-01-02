@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    self as wire, Cursor, DetachReason, RpcError, SessionAttachAnswer, Subscription,
+    self as wire, Cursor, DetachReason, RpcError, SessionAttachResponse, Subscription,
 };
 use rho_sdk::SessionId;
 
@@ -66,7 +66,7 @@ pub(super) async fn read(
     handed_off: Option<HandedOff>,
     after: Option<&Cursor>,
     last_job: Option<&JobRecord>,
-) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+) -> Result<(SessionAttachResponse, Subscription), RpcError> {
     let feed = match engine {
         SessionEngine::Acp {
             artifacts,

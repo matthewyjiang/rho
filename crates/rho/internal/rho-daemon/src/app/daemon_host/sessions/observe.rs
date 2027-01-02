@@ -14,7 +14,7 @@
 //! run on an external agent runtime, replays what the run showed instead
 //! (see `engine_replay`).
 
-use rho_protocol::{RpcError, SessionAttachAnswer, SessionObserveQuery, Subscription};
+use rho_protocol::{RpcError, SessionAttachResponse, SessionObserveParams, Subscription};
 
 use super::{
     attach_response, engine_replay,
@@ -31,18 +31,18 @@ impl Sessions {
     /// session saved, after which the client is detached.
     pub(in crate::app::daemon_host) async fn observe(
         &self,
-        query: SessionObserveQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+        params: SessionObserveParams,
+    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         self.refuse_when_stopping()?;
-        let id = parse_session(&query.params.session)?;
+        let id = parse_session(&params.session)?;
         self.pull_request_service().opened(&id, unix_ms());
-        let after = query.params.after.as_ref();
+        let after = params.after.as_ref();
         let from = ResumeFrom {
             after,
-            entry: query.after_entry.as_ref(),
-            known_surfaces: query.known_surfaces.as_ref(),
-            window: query.window,
-            deferral: query.defer_tool_output,
+            entry: params.after_entry.as_ref(),
+            known_surfaces: params.known_surfaces.as_ref(),
+            window: params.window,
+            deferral: params.defer_tool_output,
         };
         loop {
             match self.locate(&id).await {
@@ -74,7 +74,7 @@ impl Sessions {
         &self,
         from: ResumeFrom<'_>,
         reopening: &ReopenGuard<'_>,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
+    ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
         let id = reopening.id();
         match self.read_unloaded(reopening).await? {
             Unloaded::Engine {

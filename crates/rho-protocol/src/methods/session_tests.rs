@@ -89,23 +89,23 @@ fn a_clients_environment_leaves_out_names_no_command_takes() {
 // Owner: protocol wire contract.
 #[test]
 fn an_event_envelope_adds_its_time_notification_and_origin_beside_the_params() {
-    let params = SessionEventParams {
-        session: SessionId::new("s1"),
-        seq: Seq(7),
-        event: SessionEvent::Notice {
+    let params = SessionEventParams::new(
+        SessionId::new("s1"),
+        Seq(7),
+        SessionEvent::Notice {
             text: "hello".into(),
         },
-    };
+    );
     let info = crate::display::NotificationInfo::new(
         crate::display::NotificationId::new("card-1"),
         crate::display::NotificationUrgency::Notable,
         crate::display::NotificationSubject::Other,
         Vec::new(),
     );
-    let mut timed = SessionEventEnvelope::new(params.clone());
+    let mut timed = params.clone();
     timed.at = Some(1_764_158_400_123);
     timed.notification = Some(Box::new(info));
-    let mut sent = SessionEventEnvelope::new(SessionEventParams {
+    let mut sent = SessionEventParams {
         event: SessionEvent::UserMessage {
             message: MessageId::new("m1"),
             content: vec![ContentBlock::Text {
@@ -114,16 +114,16 @@ fn an_event_envelope_adds_its_time_notification_and_origin_beside_the_params() {
             steer: None,
         },
         ..params.clone()
-    });
+    };
     sent.origin = Some(MessageOrigin::session(
         SessionId::new("s0"),
         Some("ARCTIC loader".into()),
     ));
-    let mut resumed = SessionEventEnvelope::new(sent.params.clone());
+    let mut resumed = sent.clone();
     resumed.origin = Some(MessageOrigin::rho(RhoNotice::Restart));
     let cases = [
         (
-            SessionEventEnvelope::new(params.clone()),
+            params.clone(),
             json!({
                 "session": "s1",
                 "seq": 7,
@@ -175,12 +175,8 @@ fn an_event_envelope_adds_its_time_notification_and_origin_beside_the_params() {
     for (envelope, wire) in cases {
         assert_eq!(serde_json::to_value(&envelope).unwrap(), wire);
         assert_eq!(
-            serde_json::from_value::<SessionEventEnvelope>(wire.clone()).unwrap(),
-            envelope
-        );
-        assert_eq!(
             serde_json::from_value::<SessionEventParams>(wire).unwrap(),
-            envelope.params
+            envelope
         );
     }
 }

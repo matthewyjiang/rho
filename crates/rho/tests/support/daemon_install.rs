@@ -351,9 +351,7 @@ mod unix {
         // A turn waits for the processes it started, so only its cancel
         // lets one outlive it.
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .unwrap();
         let turn = settled_job(&sandbox, &client, &session).await.state;

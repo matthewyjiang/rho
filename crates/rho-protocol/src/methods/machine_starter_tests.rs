@@ -4,9 +4,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::{
-    SessionId, SessionListDetailedResponse, SessionNewParams, SessionNewQuery, SessionSetup,
-};
+use crate::methods::{SessionId, SessionListDetailedResponse, SessionNewParams};
 
 fn node0() -> DaemonId {
     DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap()
@@ -19,15 +17,7 @@ fn node0() -> DaemonId {
 // Owner: protocol wire contract.
 #[test]
 fn a_new_session_names_the_machine_that_started_it() {
-    let params = SessionNewParams {
-        cwd: PathBuf::from("/w"),
-        environment: Default::default(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    };
+    let params = SessionNewParams::new(PathBuf::from("/w"), Default::default());
     let cases = [
         (
             Some(MachineStarter::new(node0(), Some("grok".to_owned()))),
@@ -40,7 +30,7 @@ fn a_new_session_names_the_machine_that_started_it() {
         (None, None),
     ];
     for (starter, wire) in cases {
-        let mut query = SessionNewQuery::from(params.clone());
+        let mut query = params.clone();
         if let Some(starter) = starter {
             query = query.started_by_machine(starter);
         }
@@ -48,7 +38,7 @@ fn a_new_session_names_the_machine_that_started_it() {
 
         assert_eq!(sent.get("started_by_machine"), wire.as_ref());
         assert_eq!(
-            serde_json::from_value::<SessionNewQuery>(sent).unwrap(),
+            serde_json::from_value::<SessionNewParams>(sent).unwrap(),
             query
         );
     }

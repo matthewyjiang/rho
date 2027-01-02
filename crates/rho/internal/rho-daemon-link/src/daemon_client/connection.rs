@@ -198,7 +198,7 @@ impl Daemon {
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
-            notifications.with_session_event_envelopes(),
+            notifications,
             fence_receiver,
             Arc::clone(&self.routes),
             closed.clone(),
@@ -421,27 +421,15 @@ async fn release_fences(mut fences: mpsc::UnboundedReceiver<oneshot::Sender<()>>
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
     let routes = lock(routes);
     let (session, routed) = match notification {
-        // Opted out of by the router's envelopes; kept for exhaustiveness.
         DaemonNotification::SessionEvent(params) => (
             params.session,
             Routed::Event {
                 seq: params.seq,
                 event: params.event,
-                after_entry: None,
-                origin: None,
-                about: None,
-                notification: None,
-            },
-        ),
-        DaemonNotification::SessionEventEnvelope(envelope) => (
-            envelope.params.session,
-            Routed::Event {
-                seq: envelope.params.seq,
-                event: envelope.params.event,
-                after_entry: envelope.after_entry,
-                origin: envelope.origin.map(Box::new),
-                about: envelope.about,
-                notification: envelope.notification,
+                after_entry: params.after_entry,
+                origin: params.origin.map(Box::new),
+                about: params.about,
+                notification: params.notification,
             },
         ),
         DaemonNotification::SessionDetached(params) => {

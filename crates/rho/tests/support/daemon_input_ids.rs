@@ -9,7 +9,7 @@ use std::fs;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     AskFingerprint, Client, DaemonFeature, ErrorCode, InputAnswer, InputRequestId,
-    SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionId, TurnOutcome,
+    SessionAnswerParams, SessionEvent, SessionId, TurnOutcome,
 };
 
 use super::sessions::{
@@ -72,12 +72,8 @@ async fn answer_from_push(
     answer: InputAnswer,
     fingerprint: &str,
 ) -> Result<(), Option<ErrorCode>> {
-    let params = SessionAnswerParams {
-        session: session.clone(),
-        request,
-        answer,
-    };
-    let query = SessionAnswerQuery::new(params).checked(AskFingerprint::new(fingerprint));
+    let params = SessionAnswerParams::new(session.clone(), request, answer);
+    let query = params.checked(AskFingerprint::new(fingerprint));
     answer_query(client, &query).await
 }
 

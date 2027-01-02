@@ -26,8 +26,8 @@ use futures_util::{stream::FuturesOrdered, StreamExt};
 use rho_protocol::{
     methods::{SessionConfigure, SessionPromptQueried, SessionRewind, SessionRewindPreview},
     ClientEnvironment, ContentBlock, DaemonFeature, ErrorCode, IdempotencyKey, PromptAuthor,
-    SessionChange, SessionConfigureParams, SessionId, SessionPromptAnswer, SessionPromptParams,
-    SessionPromptQuery, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    SessionChange, SessionConfigureParams, SessionId, SessionPromptParams, SessionPromptQuery,
+    SessionPromptResponse, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
     TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -89,7 +89,7 @@ pub(super) struct Prompt {
     pub(super) pinned: Pinned,
     /// The refusal of a daemon that stopped, which may still have saved it.
     pub(super) refused: Option<DaemonFailure>,
-    pub(super) result: oneshot::Sender<anyhow::Result<SessionPromptAnswer>>,
+    pub(super) result: oneshot::Sender<anyhow::Result<SessionPromptResponse>>,
 }
 
 /// The one connection a request may go on: persistent reasoning belongs to

@@ -34,7 +34,8 @@ pub struct ProcessOutputParams {
 
 /// Result of [`SESSION_PROCESSES`]: a point-in-time read, not a
 /// subscription.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionProcessesResponse {
     /// The processes still running, and those that ended whose result the
     /// session's model has not been given yet, oldest first.
@@ -45,13 +46,23 @@ pub struct SessionProcessesResponse {
     pub output: Option<ProcessOutput>,
 }
 
+impl SessionProcessesResponse {
+    pub fn new(processes: Vec<SessionProcess>, output: Option<ProcessOutput>) -> Self {
+        Self { processes, output }
+    }
+}
+
 /// One background process of a session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionProcess {
     /// The id the session's `process` tool names it by.
     pub id: String,
     /// The command line it runs.
     pub command: String,
+    /// The agent's short name for it, separate from the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub state: ProcessState,
     /// Seconds since it started; for one that ended, until it ended.
     pub elapsed_seconds: u64,
@@ -62,6 +73,26 @@ pub struct SessionProcess {
     /// Its exit code, once it ended with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    /// The tail of the last nonblank retained output line, independent of
+    /// the requested cursor. Absent when there is no such output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+}
+
+impl SessionProcess {
+    /// A process with only what every one has; the rest is set on it.
+    pub fn new(id: String, command: String, state: ProcessState, elapsed_seconds: u64) -> Self {
+        Self {
+            id,
+            command,
+            title: None,
+            state,
+            elapsed_seconds,
+            quiet_seconds: None,
+            exit_code: None,
+            preview: None,
+        }
+    }
 }
 
 /// Where a background process is. Protocol minors may add states.
@@ -121,111 +152,3 @@ pub enum ProcessStream {
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
 }
-
-/// The full answer to [`SESSION_PROCESSES`], including display metadata.
-/// Use [`super::SessionProcessesAnswered`] to read it. Older clients read
-/// [`SessionProcessesResponse`] and ignore the extra fields. Its process
-/// and output structs cannot gain fields in a minor release.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): move title and preview onto SessionProcess and remove ListedProcess, ListedProcessOutput, SessionProcessesAnswer, SessionProcessesAnswered and Service::answer_session_processes.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct SessionProcessesAnswer {
-    /// The same rows and order as [`SessionProcessesResponse::processes`].
-    pub processes: Vec<ListedProcess>,
-    /// The requested process, if known, even after it left the list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<ListedProcessOutput>,
-}
-
-impl SessionProcessesAnswer {
-    pub fn new(processes: Vec<ListedProcess>, output: Option<ListedProcessOutput>) -> Self {
-        Self { processes, output }
-    }
-}
-
-/// A process in a [`SessionProcessesAnswer`]. Older daemons send neither
-/// `title` nor `preview`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ListedProcess {
-    #[serde(flatten)]
-    pub process: SessionProcess,
-    /// The agent's short name, separate from the command.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// The tail of the last nonblank retained output line, independent of
-    /// the requested cursor. Absent when there is no such output.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview: Option<String>,
-}
-
-impl ListedProcess {
-    pub fn new(process: SessionProcess, title: Option<String>, preview: Option<String>) -> Self {
-        Self {
-            process,
-            title,
-            preview,
-        }
-    }
-}
-
-/// [`ProcessOutput`] with the same display metadata as the process list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ListedProcessOutput {
-    pub process: ListedProcess,
-    pub first_cursor: u64,
-    pub next_cursor: u64,
-    pub chunks: Vec<ProcessChunk>,
-}
-
-impl ListedProcessOutput {
-    pub fn new(
-        process: ListedProcess,
-        first_cursor: u64,
-        next_cursor: u64,
-        chunks: Vec<ProcessChunk>,
-    ) -> Self {
-        Self {
-            process,
-            first_cursor,
-            next_cursor,
-            chunks,
-        }
-    }
-}
-
-impl From<ListedProcessOutput> for ProcessOutput {
-    fn from(output: ListedProcessOutput) -> Self {
-        Self {
-            process: output.process.process,
-            first_cursor: output.first_cursor,
-            next_cursor: output.next_cursor,
-            chunks: output.chunks,
-        }
-    }
-}
-
-impl From<SessionProcessesResponse> for SessionProcessesAnswer {
-    fn from(response: SessionProcessesResponse) -> Self {
-        let listed =
-            |process| ListedProcess::new(process, /*title*/ None, /*preview*/ None);
-        let processes = response.processes.into_iter().map(listed).collect();
-        let output = response.output.map(|output| {
-            ListedProcessOutput::new(
-                listed(output.process),
-                output.first_cursor,
-                output.next_cursor,
-                output.chunks,
-            )
-        });
-        Self::new(processes, output)
-    }
-}
-
-#[cfg(test)]
-#[path = "process_tests.rs"]
-mod tests;

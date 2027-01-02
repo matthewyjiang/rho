@@ -28,7 +28,7 @@ use rho_protocol::{
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
     SessionPlaceParams, SessionPlaceResponse, SessionRenameParams, SessionRenameResponse,
-    SessionSearchParams, SessionSetup, SessionSummary,
+    SessionSearchParams, SessionSummary,
 };
 
 use super::sessions::{
@@ -65,15 +65,7 @@ async fn open_session_of(
 ) -> SessionId {
     call::<SessionNew>(
         client,
-        &SessionNewParams {
-            cwd,
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent,
-            grant: None,
-            worktree: false,
-        },
+        &SessionNewParams::new(cwd, sandbox.client_environment()).parent(parent),
     )
     .await
     .unwrap()
@@ -123,7 +115,9 @@ fn without_time(sessions: &[SessionSummary]) -> Vec<SessionSummary> {
 
 /// The sessions the daemon lists the job of.
 async fn sessions_with_jobs(client: &Client) -> HashSet<SessionId> {
-    let listed = call::<JobList>(client, &JobListParams {}).await.unwrap();
+    let listed = call::<JobList>(client, &JobListParams::default())
+        .await
+        .unwrap();
     let sessions = listed.jobs.into_iter().filter_map(|job| job.session);
     sessions.collect()
 }
@@ -134,12 +128,7 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notification
     let (client, notifications) = sandbox.connect_following().await;
     call::<SessionAttach>(
         &client,
-        &SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        },
+        &SessionAttachParams::new(session.clone(), sandbox.client_environment()),
     )
     .await
     .unwrap();
@@ -149,8 +138,8 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notification
 /// A client that follows only the jobs.
 async fn follow_jobs(sandbox: &Sandbox) -> (Client, Notifications) {
     let (client, heard) = sandbox.connect_following().await;
-    let query = rho_protocol::JobListQuery::following(rho_protocol::FinishedJobs::Include);
-    call::<rho_protocol::methods::JobListQueried>(&client, &query)
+    let query = rho_protocol::JobListParams::following(rho_protocol::FinishedJobs::Include);
+    call::<rho_protocol::methods::JobList>(&client, &query)
         .await
         .unwrap();
     (client, heard)
@@ -436,7 +425,9 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
     let request = first_request(&following.events).id;
     let run_session = sandbox
         .poll_until("the run's session", async || {
-            let jobs = call::<JobList>(&client, &JobListParams {}).await.unwrap();
+            let jobs = call::<JobList>(&client, &JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs
                 .into_iter()
                 .find(|job| job.kind == JobKind::Subagent && job.state.in_progress())?
@@ -446,15 +437,9 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
     let start = async |agent: Option<&'static str>, parent: SessionId| {
         let session = call::<SessionNew>(
             &client,
-            &SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: sandbox.client_environment(),
-                agent: agent.map(str::to_owned),
-                setup: SessionSetup::default(),
-                parent: Some(parent),
-                grant: None,
-                worktree: false,
-            },
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(agent.map(str::to_owned))
+                .parent(Some(parent)),
         )
         .await
         .unwrap()
@@ -593,7 +578,7 @@ async fn a_rename_on_the_command_line_reaches_the_daemons_clients() {
         notification => panic!("expected the session's events, got {notification:?}"),
     })
     .await;
-    let jobs = call::<JobList>(&client, &JobListParams {})
+    let jobs = call::<JobList>(&client, &JobListParams::default())
         .await
         .unwrap()
         .jobs;
@@ -847,12 +832,7 @@ async fn a_delete_detaches_a_loaded_sessions_clients_and_removes_it() {
     let jobs = sessions_with_jobs(&client).await;
     let reattached = call::<SessionAttach>(
         &client,
-        &SessionAttachParams {
-            session: deleted.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        },
+        &SessionAttachParams::new(deleted.clone(), sandbox.client_environment()),
     )
     .await
     .map(|_| ());
@@ -939,7 +919,7 @@ async fn a_delete_is_refused_while_the_turn_runs() {
             "the session has a turn in progress; delete it once the turn ends",
         ))
     );
-    call::<SessionCancel>(&client, &SessionCancelParams { session })
+    call::<SessionCancel>(&client, &SessionCancelParams::new(session))
         .await
         .unwrap();
 }

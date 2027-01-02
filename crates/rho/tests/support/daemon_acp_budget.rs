@@ -8,7 +8,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionNewQueried},
+    methods::{JobList, SessionNew},
     AnswerStop, JobListParams, JobState, SessionId, TurnOutcome,
 };
 use serde_json::{json, Value};
@@ -55,7 +55,7 @@ async fn a_started_claude_session_lends_its_slot_while_it_waits_in_a_served_call
     let client = sandbox.start_daemon("tool-call").await;
     let lead = sandbox.new_session(&client).await;
     let session = client
-        .request::<SessionNewQueried>(&on_claude_code(&sandbox, environment.clone(), Some(lead)))
+        .request::<SessionNew>(&on_claude_code(&sandbox, environment.clone(), Some(lead)))
         .await
         .expect("the started Claude Code session opens")
         .session;
@@ -78,7 +78,7 @@ async fn a_started_claude_session_lends_its_slot_while_it_waits_in_a_served_call
     fields.remove("turn");
     fields.remove("cursor");
     let child = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs

@@ -106,7 +106,7 @@ pub(super) async fn tree(
     let worker = sandbox
         .poll_until("the orchestrator to start the worker", async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;
@@ -140,7 +140,7 @@ pub(super) fn states(notices: &[String]) -> Vec<(String, String)> {
 /// `session`'s job, as `rho/job/list` lists it.
 async fn listed(client: &Client, session: &SessionId) -> JobSummary {
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs;
@@ -399,20 +399,20 @@ async fn a_question_the_lead_asks_the_person_about_shows_as_the_leads() {
         answers: [(id.to_owned(), vec![choice.to_owned()])].into(),
     };
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: lead.clone(),
-            request: InputRequestId(0),
-            answer: answer("ship", "Yes"),
-        })
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            lead.clone(),
+            InputRequestId(0),
+            answer("ship", "Yes"),
+        ))
         .await
         .unwrap();
     let after_lead = held(&sandbox, &client, &worker, |held| held == [None]).await;
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: worker.clone(),
-            request: InputRequestId(0),
-            answer: answer("color", "Red"),
-        })
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            worker.clone(),
+            InputRequestId(0),
+            answer("color", "Red"),
+        ))
         .await
         .unwrap();
     let lead_notices = notified_times(&sandbox, &client, &lead, 2).await;

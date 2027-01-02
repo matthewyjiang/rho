@@ -282,12 +282,10 @@ impl Attacher for Daemon {
         Box::pin(async move {
             let link = self.link().await.map_err(daemon::unreachable)?;
             refuse_unapplied_system_prompt(&link, setup)?;
-            let params = SessionAttachParams {
-                session: session.clone(),
-                after: after.cloned(),
-                environment: ClientEnvironment::of_this_process(),
-                setup: setup.clone(),
-            };
+            let params =
+                SessionAttachParams::new(session.clone(), ClientEnvironment::of_this_process())
+                    .with_after(after.cloned())
+                    .with_setup(setup.clone());
             link.request::<SessionAttach>(&params)
                 .await
                 .map_err(|error| daemon::daemon_error(&error))
@@ -619,15 +617,11 @@ impl Adapter {
         let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         refuse_unapplied_system_prompt(&link, &setup)?;
         let created = link
-            .request::<SessionNew>(&SessionNewParams {
-                cwd,
-                environment: ClientEnvironment::of_this_process(),
-                agent: self.launch.agent.clone(),
-                setup: setup.clone(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            })
+            .request::<SessionNew>(
+                &SessionNewParams::new(cwd, ClientEnvironment::of_this_process())
+                    .agent(self.launch.agent.clone())
+                    .setup(setup.clone()),
+            )
             .await
             .map_err(|error| daemon::daemon_error(&error))?;
         self.open(created.session, setup, Show::Skip).await
@@ -953,9 +947,7 @@ impl Adapter {
         let Some(link) = self.daemon.current().await else {
             return;
         };
-        let params = SessionCancelParams {
-            session: live.id.clone(),
-        };
+        let params = SessionCancelParams::new(live.id.clone());
         if let Err(error) = link.request::<SessionCancel>(&params).await {
             tracing::warn!(target: "rho_coding_agent::app::acp::sessions", %error, "could not cancel an ACP session's turn");
         }

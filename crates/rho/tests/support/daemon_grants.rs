@@ -8,12 +8,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{
-        JobList, SessionAttach, SessionDelete, SessionNew, SessionNewQueried, SessionPrompt,
-    },
+    methods::{JobList, SessionAttach, SessionDelete, SessionNew, SessionPrompt},
     Client, ClientEnvironment, ContentBlock, DeleteWork, ErrorCode, GrantAccess, GrantWorkspaces,
     JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionDeleteParams,
-    SessionGrant, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
+    SessionGrant, SessionId, SessionNewParams, SessionPromptParams,
 };
 use serde_json::{json, Value};
 
@@ -22,7 +20,7 @@ use super::sessions::{settled_job, Sandbox, UNLOAD_SOON};
 /// The job of `session`'s turns.
 async fn job_of(client: &Client, session: &SessionId) -> JobSummary {
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -41,15 +39,11 @@ async fn open(
     grant: Option<SessionGrant>,
 ) -> SessionId {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: parent.cloned(),
-            grant,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .parent(parent.cloned())
+                .grant(grant),
+        )
         .await
         .unwrap()
         .session
@@ -196,12 +190,10 @@ async fn a_reopened_sessions_job_holds_the_grant_it_reopened_under() {
     // Kept attached, so the session stays loaded while its job is read.
     let (person, _notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let reopened = job_of(&client, &session).await.grant;
@@ -343,12 +335,10 @@ async fn a_reopened_child_session_keeps_its_limit() {
     // Kept attached, so the session stays loaded while its job is read.
     let (person, notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: child.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            child.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let reopened = job_of(&client, &child).await.grant;
@@ -408,7 +398,10 @@ async fn a_session_whose_files_were_away_keeps_its_limit() {
         .unwrap_err();
     sandbox
         .poll_until("the job to leave the list", async || {
-            let listed = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let listed = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let gone = listed
                 .jobs
                 .iter()
@@ -419,12 +412,10 @@ async fn a_session_whose_files_were_away_keeps_its_limit() {
     std::fs::rename(&away, &files).unwrap();
     let (person, _notifications) = sandbox.connect_following().await;
     person
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: child.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            child.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
 
@@ -457,20 +448,14 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         ..limited_to_the_workspace(&sandbox, 0)
     };
     let open_in = |parent: Option<SessionId>, grant: Option<SessionGrant>, mode| {
-        let query = SessionNewQuery::from(SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent,
-            grant,
-            worktree: false,
-        })
-        .permission_mode(mode);
+        let query = SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+            .parent(parent)
+            .grant(grant)
+            .permission_mode(mode);
         let client = &client;
         async move {
             client
-                .request::<SessionNewQueried>(&query)
+                .request::<SessionNew>(&query)
                 .await
                 .map(|opened| opened.options.permission_mode.current)
                 .map_err(|error| error.error_code())
@@ -513,7 +498,7 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         open_in(Some(parent), /*grant*/ None, PermissionMode::Bypass).await,
     ];
     let jobs = client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -545,13 +530,14 @@ async fn a_plan_cap_takes_effect_before_checking_default_auto() {
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("tool-call").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            grant: Some(SessionGrant {
-                max_permission_mode: Some(PermissionMode::Plan),
-                ..limited_to_the_workspace(&sandbox, 0)
-            }),
-            ..sandbox.new_session_params(sandbox.client_environment())
-        })
+        .request::<SessionNew>(
+            &sandbox
+                .new_session_params(sandbox.client_environment())
+                .grant(Some(SessionGrant {
+                    max_permission_mode: Some(PermissionMode::Plan),
+                    ..limited_to_the_workspace(&sandbox, 0)
+                })),
+        )
         .await
         .unwrap();
     assert_eq!(opened.options.permission_mode.current, PermissionMode::Plan);

@@ -398,15 +398,6 @@ impl rho_protocol::QueueService for Machine {
             .send_now(&params.session, &params.turn)
             .await
     }
-
-    async fn stop_turn(
-        &self,
-        params: rho_protocol::SessionCancelParams,
-        turn: rho_protocol::TurnId,
-    ) -> Result<rho_protocol::SessionCancelResponse, RpcError> {
-        let query = rho_protocol::SessionCancelQuery::of_turn(params, turn);
-        self.sessions()?.cancel(query).await
-    }
 }
 
 /// Who asks for one queued message: the session it names, else a person's

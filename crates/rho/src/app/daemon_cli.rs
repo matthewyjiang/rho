@@ -202,7 +202,10 @@ async fn status(paths: &DaemonPaths, json: bool) -> anyhow::Result<()> {
         // Only what is still on disk: the daemon removed the merged ones,
         // and a person may have removed others. A list the daemon cannot
         // give drops the row, not the status.
-        let worktrees: Vec<_> = match client.request::<methods::JobList>(&JobListParams {}).await {
+        let worktrees: Vec<_> = match client
+            .request::<methods::JobList>(&JobListParams::default())
+            .await
+        {
             Ok(jobs) => jobs
                 .jobs
                 .into_iter()

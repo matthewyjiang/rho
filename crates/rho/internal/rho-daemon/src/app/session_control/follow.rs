@@ -22,8 +22,7 @@ use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
     ContentBlock, Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
-    SessionEvent, SessionEventEnvelope, SessionId, SessionObserveParams, StreamId, TurnId,
-    TurnOutcome,
+    SessionEvent, SessionId, SessionObserveParams, StreamId, TurnId, TurnOutcome,
 };
 
 use serde::{Deserialize, Serialize};
@@ -107,8 +106,7 @@ struct Attached {
     observer: Observer,
     session: SessionId,
     response: SessionAttachResponse,
-    /// Whether an event read so far is a message its person wrote; only a
-    /// linked machine's events tell.
+    /// Whether an event read so far is a message its person wrote.
     person_wrote: bool,
 }
 
@@ -118,10 +116,7 @@ impl Attached {
         session: &SessionId,
         after: Option<Cursor>,
     ) -> Result<Self, ControlError> {
-        let params = SessionObserveParams {
-            session: session.clone(),
-            after,
-        };
+        let params = SessionObserveParams::new(session.clone()).with_after(after);
         let (observer, response) = match via {
             Via::Own(connect) => {
                 let connection = match connect {
@@ -169,18 +164,10 @@ impl Attached {
                 Observer::Link { route, .. } => route.recv().await,
             };
             match notification {
-                // A link's come with who wrote a message.
-                Some(DaemonNotification::SessionEventEnvelope(SessionEventEnvelope {
-                    params,
-                    origin,
-                    ..
-                })) if params.session == self.session => {
-                    self.person_wrote |= origin.is_none() && is_a_message(&params.event);
-                    return Notice::Event(params.seq, params.event);
-                }
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
+                    self.person_wrote |= params.origin.is_none() && is_a_message(&params.event);
                     return Notice::Event(params.seq, params.event);
                 }
                 Some(DaemonNotification::SessionDetached(params))

@@ -98,7 +98,7 @@ error_codes! {
         /// The agent a new or reopened session would run as is defined on
         /// another runtime than rho's and is not that runtime's built-in
         /// one: only the `agent` tool runs it. Open the session with
-        /// [`crate::SessionNewQuery::runtime`] and no `agent` instead. `data` is a
+        /// [`crate::SessionNewParams::runtime`] and no `agent` instead. `data` is a
         /// [`crate::AgentNotForSessions`] naming the agent and its runtime.
         AgentNotForSessions = -32034 => crate::AgentNotForSessions,
         /// No agent of the id a `rho/agents/*` request names loads for the
@@ -184,7 +184,7 @@ error_codes! {
         EnvironmentOverride = -32013 => crate::EnvironmentOverride,
         /// The session's open input request with that id asks something
         /// other than the answer's fingerprint names
-        /// ([`crate::SessionAnswerQuery::fingerprint`]), so the daemon took
+        /// ([`crate::SessionAnswerParams::fingerprint`]), so the daemon took
         /// nothing and left the request open: the notification the
         /// fingerprint came from is about another request. Show the
         /// session's open requests instead.
@@ -289,7 +289,7 @@ error_codes! {
         /// daemon changed nothing. Either a `model` change
         /// ([`crate::SessionChange::Model`]) would hand the session off to
         /// a runtime that takes no mode at least as strict as the
-        /// session's, or a new session ([`crate::SessionNewQuery`]) asked
+        /// session's, or a new session ([`crate::SessionNewParams`]) asked
         /// to open in a mode its runtime does not take, or its config's
         /// mode when it asked for none, and opened nothing. A handoff to a
         /// runtime that takes a stricter mode gets the closest one instead,

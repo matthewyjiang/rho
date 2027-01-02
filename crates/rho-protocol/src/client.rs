@@ -57,31 +57,13 @@ pub struct Client {
 /// discard them.
 pub struct Notifications {
     receiver: mpsc::UnboundedReceiver<DaemonNotification>,
-    /// Whether [`Notifications::with_session_event_envelopes`] opted in.
-    envelopes: bool,
 }
 
 /// One notification from the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DaemonNotification {
-    /// A session event, without its time, notification, entry and the
-    /// origin of a user message. Yielded unless
-    /// the [`Notifications`] opted into [`Self::SessionEventEnvelope`].
     SessionEvent(SessionEventParams),
-    /// A session event with its time, the typed notification of a card,
-    /// its saved entry and who wrote a user message the person did not
-    /// ([`SessionEventEnvelope`]), yielded in place of
-    /// [`Self::SessionEvent`] once
-    /// [`Notifications::with_session_event_envelopes`] opts in.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): yield the event's time, notification and after_entry in DaemonNotification::SessionEvent, and remove DaemonNotification::SessionEventEnvelope and Notifications::with_session_event_envelopes.
-    ///
-    /// [`Self::SessionEvent`] holds [`SessionEventParams`], which has only
-    /// public fields, so it cannot carry them in a minor.
-    SessionEventEnvelope(SessionEventEnvelope),
     SessionDetached(SessionDetachedParams),
     LoginPrompt(AuthLoginPromptParams),
     LoginFinished(AuthLoginFinishedParams),
@@ -90,7 +72,7 @@ pub enum DaemonNotification {
     /// the models.
     ModelsChanged(ModelList),
     /// `rho/job/changed`: what changed in the jobs, for a connection that
-    /// follows the job list ([`crate::JobListQuery::following`]); apply it with
+    /// follows the job list ([`crate::JobListParams::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
     /// The detailed session list changed: its linked sessions, or a mark or
@@ -504,10 +486,7 @@ impl Client {
         if let Some(mismatch) = VersionMismatch::between(hello.protocol, PROTOCOL_VERSION) {
             return Hello::Failed(ClientError::VersionMismatch(mismatch));
         }
-        let notifications = Notifications {
-            receiver,
-            envelopes: false,
-        };
+        let notifications = Notifications { receiver };
         Hello::Accepted(self, notifications, hello)
     }
 
@@ -623,27 +602,10 @@ impl Client {
 }
 
 impl Notifications {
-    /// These notifications, yielding each `rho/session/event` as
-    /// [`DaemonNotification::SessionEventEnvelope`], with when the event
-    /// happened, the typed notification of a card, its saved entry and the
-    /// origin of a user message, instead of
-    /// [`DaemonNotification::SessionEvent`]. The wire is the same either
-    /// way: the daemon always sends them beside the event.
-    pub fn with_session_event_envelopes(mut self) -> Self {
-        self.envelopes = true;
-        self
-    }
-
     /// The next notification, or `None` once the connection has closed and
     /// every notification it delivered was taken.
     pub async fn recv(&mut self) -> Option<DaemonNotification> {
-        let notification = self.receiver.recv().await?;
-        Some(match notification {
-            DaemonNotification::SessionEventEnvelope(envelope) if !self.envelopes => {
-                DaemonNotification::SessionEvent(envelope.params)
-            }
-            notification => notification,
-        })
+        self.receiver.recv().await
     }
 }
 
@@ -860,13 +822,11 @@ fn follow_compression<R: AsyncRead + Unpin>(
 }
 
 /// Decodes a notification this crate knows; a known one with params that
-/// do not match is a daemon bug, which closes the connection. A session
-/// event decodes whole, as the daemon sends it ([`SessionEventEnvelope`]);
-/// [`Notifications::recv`] drops what a client did not opt into.
+/// do not match is a daemon bug, which closes the connection.
 fn decode(notification: jsonrpc::Notification) -> Result<DaemonNotification, ParseError> {
     let jsonrpc::Notification { method, params } = notification;
     if method == SESSION_EVENT {
-        decode_value::<SessionEventEnvelope>(params).map(DaemonNotification::SessionEventEnvelope)
+        decode_params::<SessionEventNotification>(params).map(DaemonNotification::SessionEvent)
     } else if method == SESSION_DETACHED {
         decode_params::<SessionDetachedNotification>(params)
             .map(DaemonNotification::SessionDetached)

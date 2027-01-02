@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::SessionNewParams;
 use rho_protocol::{BotLevel, SessionCapability};
-use rho_protocol::{SessionNewParams, SessionNewQuery};
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
@@ -609,15 +609,8 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     // An ordinary session does name the server, so the config is read.
     let work = home.join("work");
     std::fs::create_dir(&work).unwrap();
-    let query = SessionNewQuery::from(SessionNewParams {
-        cwd: work,
-        environment: Default::default(),
-        agent: None,
-        setup: wire::SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    });
+    let query =
+        SessionNewParams::new(work, Default::default()).setup(wire::SessionSetup::default());
     let ordinary = Box::pin(sessions.open_new_for(query, Opener::Client));
     let ordinary = parse_session(&ordinary.await.unwrap().session).unwrap();
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();

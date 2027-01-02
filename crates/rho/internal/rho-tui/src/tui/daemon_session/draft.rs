@@ -146,15 +146,12 @@ impl DaemonSession {
         {
             setup.model = picked.clone();
         }
-        let mut params = SessionNewParams {
-            cwd: self.launch.cwd.clone(),
-            environment: ClientEnvironment::of_this_process(),
-            agent: self.launch.agent.clone(),
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        };
+        let mut params = SessionNewParams::new(
+            self.launch.cwd.clone(),
+            ClientEnvironment::of_this_process(),
+        )
+        .agent(self.launch.agent.clone())
+        .setup(setup);
         let mut created = open_new(&link, &mut params, picked).await;
         // A carried model the daemon does not take: the config's.
         if let Err(refused) = &created {

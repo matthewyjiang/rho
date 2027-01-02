@@ -4,9 +4,9 @@
 
 use crate::tui::daemon_failure::ask_on;
 use rho_protocol::{
-    methods::{SessionAnswer, SessionCancelQueried, SessionHold, SessionSurfaceAction},
+    methods::{SessionAnswer, SessionCancel, SessionHold, SessionSurfaceAction},
     ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
-    SessionCancelQuery, SessionHoldParams, SessionSurfaceActionParams, TurnId,
+    SessionHoldParams, SessionSurfaceActionParams, TurnId,
 };
 
 use super::{DaemonSession, Following, LOST};
@@ -22,13 +22,9 @@ impl DaemonSession {
         let (Ok(link), Ok(session)) = (self.live_link(), self.opened_id()) else {
             return Ok(());
         };
-        let params = SessionCancelParams { session };
-        ask_on::<SessionCancelQueried>(
+        ask_on::<SessionCancel>(
             &link,
-            &match self.shown_turn() {
-                Some(turn) => SessionCancelQuery::of_turn(params, turn),
-                None => params.into(),
-            },
+            &SessionCancelParams::new(session).of_turn(self.shown_turn()),
         )
         .await?;
         if let Following::Attached(attachment) = &mut self.following {
@@ -60,11 +56,7 @@ impl DaemonSession {
             return;
         };
         attachment.events.answering(id);
-        let params = SessionAnswerParams {
-            session: attachment.id.clone(),
-            request: id,
-            answer,
-        };
+        let params = SessionAnswerParams::new(attachment.id.clone(), id, answer);
         let answered = match self.live_link() {
             Ok(link) => ask_on::<SessionAnswer>(&link, &params).await.map_err(Some),
             Err(_) => Err(None),

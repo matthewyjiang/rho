@@ -718,14 +718,14 @@ async fn discard_only_takes_effect_at_eviction() {
     history
         .load(&child.id)
         .observe(&[super::super::background_history::Sighting::new(
-            wire::BackgroundWork {
-                item: wire::BackgroundItem::Process {
+            wire::BackgroundWork::new(
+                wire::BackgroundItem::Process {
                     id: "finished".into(),
                 },
-                title: "finished".into(),
-                status: wire::BackgroundStatus::Completed,
-                exit_code: Some(0),
-            },
+                "finished".into(),
+                wire::BackgroundStatus::Completed,
+            )
+            .with_exit_code(Some(0)),
             std::time::Instant::now(),
         )]);
     let marker = marker(&sessions, &session);

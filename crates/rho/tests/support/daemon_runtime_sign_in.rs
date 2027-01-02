@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{RuntimeSignInStatus, SessionNewQueried},
+    methods::{RuntimeSignInStatus, SessionNew},
     AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, RuntimeSignInState,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionEvent, SessionNewQuery,
+    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionEvent, SessionNewParams,
     TurnErrorKind, TurnOutcome,
 };
 use serde_json::{json, Value};
@@ -192,11 +192,11 @@ async fn a_client_is_told_whether_a_runtime_is_signed_in() {
 async fn failure(
     sandbox: &Sandbox,
     client: &Client,
-    query: &SessionNewQuery,
+    query: &SessionNewParams,
     environment: &ClientEnvironment,
 ) -> (TurnErrorKind, String) {
     let session = client
-        .request::<SessionNewQueried>(query)
+        .request::<SessionNew>(query)
         .await
         .expect("the agent's session opens")
         .session;

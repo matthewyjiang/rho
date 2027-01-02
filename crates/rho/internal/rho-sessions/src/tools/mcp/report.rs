@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rho_protocol::{
-    McpSecretSlot, McpSeenOutcome, SessionMcpInventoryAnswer, SessionMcpMode,
-    SessionMcpServerAnswer, SessionMcpStatus,
+    McpSecretSlot, McpSeenOutcome, SessionMcpInventory, SessionMcpMode, SessionMcpStatus,
 };
 use serde::Serialize;
 
@@ -742,7 +741,7 @@ impl McpSessionSummary {
 
     /// Summarizes a daemon session's inventory. `None` when the daemon
     /// sends a mode this client does not know.
-    pub fn of_inventory(inventory: &SessionMcpInventoryAnswer) -> Option<Self> {
+    pub fn of_inventory(inventory: &SessionMcpInventory) -> Option<Self> {
         let mode = match inventory.mode {
             SessionMcpMode::Native => McpLoadMode::Native,
             SessionMcpMode::UnsupportedAgent => McpLoadMode::UnsupportedAgent,
@@ -750,7 +749,7 @@ impl McpSessionSummary {
             _ => return None,
         };
         let mut summary = Self::empty(mode);
-        for SessionMcpServerAnswer { server, .. } in &inventory.servers {
+        for server in &inventory.servers {
             let status = match server.status {
                 SessionMcpStatus::Connected => McpServerStatus::Connected,
                 SessionMcpStatus::Connecting => McpServerStatus::Connecting,

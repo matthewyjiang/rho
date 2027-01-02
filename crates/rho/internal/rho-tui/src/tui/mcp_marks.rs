@@ -7,9 +7,7 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use rho_protocol::{
-    McpToolInfo, SessionMcpInventoryAnswer, SessionMcpReloadOutcome, SessionMcpServerAnswer,
-};
+use rho_protocol::{McpToolInfo, SessionMcpInventory, SessionMcpReloadOutcome, SessionMcpServer};
 use serde_json::{json, Value};
 
 use super::{
@@ -29,7 +27,7 @@ const TOOL_ROW: &str = "tool:";
 /// The session's MCP servers as `/mcp` shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct McpServers {
-    pub(super) inventory: SessionMcpInventoryAnswer,
+    pub(super) inventory: SessionMcpInventory,
     /// The servers the user's config marks whole, which the marks of their
     /// tools don't tell from each one marked.
     pub(super) marked_whole: BTreeSet<String>,
@@ -160,7 +158,7 @@ impl McpServers {
             .inventory
             .servers
             .iter_mut()
-            .filter(|server| server.server.identity == identity)
+            .filter(|server| server.identity == identity)
             .flat_map(|server| server.tools.iter_mut().flatten());
         for tool in tools {
             match mark {
@@ -179,7 +177,7 @@ impl McpServers {
         self.inventory
             .servers
             .iter()
-            .find(|server| server.server.identity == identity)
+            .find(|server| server.identity == identity)
             .and_then(tools)
     }
 
@@ -350,22 +348,22 @@ fn count_tools(count: usize) -> String {
 
 /// Whether every tool of `server` is marked, so the user may have marked it
 /// whole.
-pub(super) fn all_marked(server: &SessionMcpServerAnswer) -> bool {
+pub(super) fn all_marked(server: &SessionMcpServer) -> bool {
     tools(server).is_some_and(|tools| tools.iter().all(|tool| tool.read_only == Some(true)))
 }
 
 /// The tools of `server`, when it has some to show.
-pub(super) fn tools(server: &SessionMcpServerAnswer) -> Option<&[McpToolInfo]> {
+pub(super) fn tools(server: &SessionMcpServer) -> Option<&[McpToolInfo]> {
     server.tools.as_deref().filter(|tools| !tools.is_empty())
 }
 
 /// What the servers' list says of the tools of `server`, such as `15 tools ·
 /// 12 only read`.
-pub(super) fn summary(server: &SessionMcpServerAnswer) -> Option<String> {
+pub(super) fn summary(server: &SessionMcpServer) -> Option<String> {
     let tools = tools(server)?;
     let count = count_tools(tools.len());
     if !can_mark(tools) {
-        return Some(if from_plugin(&server.server.identity) {
+        return Some(if from_plugin(&server.identity) {
             format!("{count} · from a plugin")
         } else {
             count

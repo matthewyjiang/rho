@@ -309,18 +309,14 @@ async fn news_waits_for_the_first_choice_of_hooks_trust() {
     let (mut daemon, client) = sandbox.spawn_daemon(daemon, &UNLOAD_SOON).await;
     let environment = hooked.environment("opened", Some("1"));
     let session = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: environment.clone(),
-            agent: None,
-            setup: SessionSetup {
-                idle_wake: IdleWake::Turn,
-                ..SessionSetup::default()
-            },
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment.clone()).setup(
+                SessionSetup {
+                    idle_wake: IdleWake::Turn,
+                    ..SessionSetup::default()
+                },
+            ),
+        )
         .await
         .unwrap()
         .session;

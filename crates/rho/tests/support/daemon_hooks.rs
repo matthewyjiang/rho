@@ -6,12 +6,11 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, SessionAttachQueried, SessionHooksReload, SessionNew, SessionObserveQueried,
-        SessionReportRead,
+        JobList, SessionAttach, SessionHooksReload, SessionNew, SessionObserve, SessionReportRead,
     },
     Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
     SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
-    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams, SessionSetup,
+    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams,
 };
 use serde_json::json;
 
@@ -188,27 +187,17 @@ async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody
 
     let persons = sandbox.new_session(&client).await;
     let started = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(persons.clone()),
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .parent(Some(persons.clone())),
+        )
         .await
         .expect("it opens as its starter did")
         .session;
     let wrong = [missing(&persons).await, missing(&started).await];
-    let attach = SessionAttachParams {
-        session: persons.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    };
+    let attach = SessionAttachParams::new(persons.clone(), sandbox.client_environment());
     let attached = client
-        .request::<SessionAttachQueried>(&attach.into())
+        .request::<SessionAttach>(&attach)
         .await
         .expect("a person attaches");
     let refused = detach(&sandbox, "fixed", &["hello"]);
@@ -274,7 +263,10 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
     sandbox.prompt_tool_call(&client, &session, &delegate).await;
     let run = sandbox
         .poll_until("the run's stream to open", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let run = (jobs.jobs.into_iter())
                 .find(|job| job.kind == JobKind::Subagent && job.live.is_some())?;
             run.session
@@ -283,14 +275,8 @@ async fn an_observer_is_told_of_a_missing_blocking_hook() {
 
     let mut missing = Vec::new();
     for session in [session, run] {
-        let params = SessionObserveParams {
-            session,
-            after: None,
-        };
-        let observed = client
-            .request::<SessionObserveQueried>(&params.into())
-            .await
-            .unwrap();
+        let params = SessionObserveParams::new(session);
+        let observed = client.request::<SessionObserve>(&params).await.unwrap();
         let hooks = observed.missing.into_iter();
         missing.push(hooks.map(|hook| hook.hook).collect::<Vec<_>>());
     }

@@ -205,9 +205,7 @@ async fn a_message_for_the_turn_under_way_is_given_back_once() {
     live.leave().await;
     drop(sender);
     other
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     settled_job(&sandbox, &other, &session).await;

@@ -9,10 +9,10 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionCancel, SessionNewQueried, SessionPrompt},
+    methods::{SessionCancel, SessionNew, SessionPrompt},
     Client, ContentBlock, ErrorCode, JobState, ModelRef, PermissionMode, SessionCancelParams,
-    SessionChange, SessionEvent, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams,
-    SessionSetup, SystemPrompt, SystemPromptMode,
+    SessionChange, SessionEvent, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
+    SystemPrompt, SystemPromptMode,
 };
 use serde_json::{json, Value};
 
@@ -394,24 +394,15 @@ async fn a_switch_that_can_never_be_is_refused_behind_a_turn_at_work() {
                 .collect();
         }
         let (_daemon, client) = daemon_in(&stage, "tool-call").await;
-        let opening = SessionNewQuery::new(
-            SessionNewParams {
-                cwd: stage.sandbox.workspace.clone(),
-                environment: stage.environment.clone(),
-                agent: None,
-                setup: SessionSetup {
+        let opening =
+            SessionNewParams::new(stage.sandbox.workspace.clone(), stage.environment.clone())
+                .setup(SessionSetup {
                     system_prompt: system_prompt
                         .map(|text| SystemPrompt::new(SystemPromptMode::Append, text)),
                     ..taking_turns()
-                },
-                parent: None,
-                grant: None,
-                worktree: false,
-            },
-            /*runtime*/ None,
-        );
+                });
         let session = client
-            .request::<SessionNewQueried>(&opening)
+            .request::<SessionNew>(&opening)
             .await
             .unwrap()
             .session;
@@ -564,9 +555,7 @@ async fn a_stop_during_the_switch_ends_the_turn_for_good() {
             .await;
         std::fs::remove_file(outage(&stage)).unwrap();
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .expect("the session stops");
     });

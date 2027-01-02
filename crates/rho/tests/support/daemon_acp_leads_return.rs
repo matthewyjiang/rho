@@ -128,9 +128,9 @@ async fn a_session_on_claude_code_goes_back_to_rho() {
                     stage.environment.clone(),
                     /*parent*/ None,
                 );
-                opening.params.setup = taking_turns();
+                opening.setup = taking_turns();
                 client
-                    .request::<rho_protocol::methods::SessionNewQueried>(&opening)
+                    .request::<rho_protocol::methods::SessionNew>(&opening)
                     .await
                     .unwrap()
                     .session
@@ -323,7 +323,9 @@ async fn a_workers_report_reaches_a_lead_that_goes_back_once() {
         sandbox
             .poll_until("the worker to report", async || {
                 let jobs = client
-                    .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams {})
+                    .request::<rho_protocol::methods::JobList>(
+                        &rho_protocol::JobListParams::default(),
+                    )
                     .await
                     .unwrap()
                     .jobs;
@@ -395,9 +397,7 @@ async fn a_session_that_can_not_go_back_stays_on_claude_code() {
             })
             .await;
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .expect("the session stops");
     });

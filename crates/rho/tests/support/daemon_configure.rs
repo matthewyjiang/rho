@@ -12,7 +12,7 @@ use rho_protocol::{
     Client, ClientError, CommandKind, DaemonNotification, ErrorCode, Notifications, PermissionMode,
     ReasoningLevel, ReasoningOptions, RpcError, SessionAttachParams, SessionCancelParams,
     SessionChange, SessionConfigureParams, SessionDeleteParams, SessionDetachParams, SessionEvent,
-    SessionId, SessionNewParams, SessionOptions, SessionSetup, TurnOutcome,
+    SessionId, SessionNewParams, SessionOptions, TurnOutcome,
 };
 use serde_json::Value;
 
@@ -111,10 +111,11 @@ async fn a_lead_uses_the_configured_reasoning_until_the_session_chooses_another(
     std::fs::write(path, config.to_string()).unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            agent: Some("lead".into()),
-            ..sandbox.new_session_params(sandbox.client_environment())
-        })
+        .request::<SessionNew>(
+            &sandbox
+                .new_session_params(sandbox.client_environment())
+                .agent(Some("lead".into())),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -146,15 +147,10 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("inspect").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (session, before) = (opened.session, opened.options);
@@ -174,12 +170,10 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     assert!(!agents.is_empty(), "the menu lists the workspace's agents");
     let (watcher, mut notifications) = sandbox.connect_following().await;
     let attached = watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     assert_eq!(attached.options, before);
@@ -273,15 +267,10 @@ async fn a_model_change_runs_the_session_on_the_auth_it_names() {
     let client = sandbox.start_daemon("inspect").await;
     // The session runs on `xai-oauth`; its client also holds an xAI key.
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: with_xai_key(&sandbox),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            with_xai_key(&sandbox),
+        ))
         .await
         .unwrap();
     let on_auth = |auth: &str| SessionChange::Model {
@@ -382,12 +371,10 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
     let session = sandbox.new_session(&client).await;
     let (watcher, mut notifications) = sandbox.connect_following().await;
     let before = watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap()
         .options;
@@ -431,9 +418,7 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
             })
             .await;
         client
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
             .await
             .unwrap();
         // The turn's end is told under the lock a prompt starts its turn
@@ -463,7 +448,7 @@ async fn a_change_sent_during_a_turn_applies_at_its_end_before_the_next_turn() {
     .await;
     assert_eq!(seen, [Seen::Options(Box::new(expected)), Seen::Prompt]);
     client
-        .request::<SessionCancel>(&SessionCancelParams { session })
+        .request::<SessionCancel>(&SessionCancelParams::new(session))
         .await
         .unwrap();
 }
@@ -480,12 +465,7 @@ async fn a_change_outlasts_the_idle_unload() {
     let session = sandbox.new_session(&client).await;
     // Followed, so the unload keeps the session until the changes applied.
     let (watcher, _) = sandbox.connect_following().await;
-    let attach = SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    };
+    let attach = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     watcher.request::<SessionAttach>(&attach).await.unwrap();
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();
@@ -543,7 +523,7 @@ async fn a_change_outlasts_the_idle_unload() {
 // Owner: daemon session settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_requires_a_classifier_even_as_the_default() {
-    use rho_protocol::{methods::SessionNewQueried, SessionNewQuery};
+    use rho_protocol::methods::SessionNew;
 
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("auto");
@@ -552,9 +532,10 @@ async fn auto_requires_a_classifier_even_as_the_default() {
         .try_new_session(&client, sandbox.client_environment())
         .await
         .unwrap_err();
-    let query = SessionNewQuery::from(sandbox.new_session_params(sandbox.client_environment()))
+    let query = sandbox
+        .new_session_params(sandbox.client_environment())
         .permission_mode(PermissionMode::Supervised);
-    let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
+    let opened = client.request::<SessionNew>(&query).await.unwrap();
     assert_eq!(
         opened.options.permission_mode.current,
         PermissionMode::Supervised

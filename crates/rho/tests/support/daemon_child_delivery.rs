@@ -127,7 +127,10 @@ fn delivered_after(sandbox: &Sandbox, session: &SessionId, header: &str) -> Vec<
 async fn child_of(sandbox: &Sandbox, client: &Client, parent: &JobSummary) -> JobSummary {
     sandbox
         .poll_until("the child's job", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs
                 .into_iter()
                 .find(|job| job.parent.as_ref() == Some(&parent.id))
@@ -139,7 +142,10 @@ async fn child_of(sandbox: &Sandbox, client: &Client, parent: &JobSummary) -> Jo
 async fn job_of(sandbox: &Sandbox, client: &Client, session: &SessionId) -> JobSummary {
     sandbox
         .poll_until("the parent's job", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs
                 .into_iter()
                 .find(|job| job.session.as_ref() == Some(session))

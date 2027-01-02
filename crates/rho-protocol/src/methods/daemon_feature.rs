@@ -17,7 +17,7 @@ pub enum DaemonFeature {
     GuestHost,
     /// It knows a [`super::SessionPromptParams::idempotency_key`] for as
     /// long as the prompt's message is saved, and answers a prompt sent
-    /// again with its key with [`super::SessionPromptAnswer::sent_again`]
+    /// again with its key with [`super::SessionPromptResponse::sent_again`]
     /// set and the first prompt's message, and it serves
     /// [`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the
     /// latest turn's key, and answers a prompt sent again as one that
@@ -35,7 +35,7 @@ pub enum DaemonFeature {
     /// saying why, and answers [`super::DAEMON_REPLACE`] with
     /// [`crate::ErrorCode::MethodNotFound`].
     StoppingNotice,
-    /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
+    /// It reads [`super::JobListParams`] for [`super::JOB_LIST`]: it follows
     /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
     /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
@@ -65,13 +65,13 @@ pub enum DaemonFeature {
     /// [`crate::ErrorCode::MethodNotFound`].
     HostFs,
     /// It marks where a session's saved conversation stands in its stream
-    /// ([`super::SessionEventEnvelope::after_entry`]) and resumes an attach
+    /// ([`super::SessionEventParams::after_entry`]) and resumes an attach
     /// or observe from such an entry
-    /// ([`super::SessionAttachQuery::after_entry`]). An earlier daemon
+    /// ([`super::SessionAttachParams::after_entry`]). An earlier daemon
     /// stamps no event and ignores the field.
     EntryCursors,
     /// It bounds a reset to the newest saved entries
-    /// ([`super::SessionAttachQuery::window`]) and serves
+    /// ([`super::SessionAttachParams::window`]) and serves
     /// [`super::SESSION_HISTORY`]. An earlier daemon ignores the field,
     /// replays whole, and answers [`super::SESSION_HISTORY`] with
     /// [`crate::ErrorCode::MethodNotFound`].
@@ -174,7 +174,7 @@ pub enum DaemonFeature {
     /// It reads [`super::SessionPromptQuery::from`] and
     /// [`super::SessionSteerQuery::from`], and marks each user message
     /// another session sent, or rho wrote, with
-    /// [`super::SessionEventEnvelope::origin`] and
+    /// [`super::SessionEventParams::origin`] and
     /// [`super::HistoryEvent::origin`], live and on replay. An earlier daemon
     /// ignores `from` and marks no message, so every user message looks like
     /// the person's.
@@ -249,7 +249,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     GrantUpdates,
-    /// It takes [`super::SessionNewQuery::started_by_machine`] from a
+    /// It takes [`super::SessionNewParams::started_by_machine`] from a
     /// linked machine that starts a session with no session of its own, as
     /// an outside agent's call there does, and reports it as
     /// [`super::JobSummary::started_by_machine`] and
@@ -292,7 +292,7 @@ pub enum DaemonFeature {
     /// tells one that does by this name until then.
     McpStatus,
     /// It opens a session of another runtime than rho's with the options
-    /// [`super::SessionNewQuery::runtime_options`] names, takes
+    /// [`super::SessionNewParams::runtime_options`] names, takes
     /// [`super::SessionChange::RuntimeOptions`], sends
     /// [`super::SessionEvent::RuntimeOptions`], and lists each runtime's
     /// options in [`super::RuntimeInfo::options`]. An earlier daemon
@@ -370,7 +370,7 @@ pub enum DaemonFeature {
     /// NEXT_MAJOR(rho-protocol): drop the RuntimeDefaults gate once every daemon supports the table.
     RuntimeDefaults,
     /// It opens a session in the permission mode
-    /// [`super::SessionNewQuery::permission_mode`] asks for.
+    /// [`super::SessionNewParams::permission_mode`] asks for.
     ///
     /// # Next major
     ///
@@ -381,7 +381,7 @@ pub enum DaemonFeature {
     /// name until then.
     NewSessionPermissionMode,
     /// It checks the fingerprint an answer echoes
-    /// ([`super::SessionAnswerQuery::fingerprint`]) against the open
+    /// ([`super::SessionAnswerParams::fingerprint`]) against the open
     /// request, refusing a mismatch as
     /// [`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores
     /// the field and takes the answer unchecked, so a client sends an
@@ -599,7 +599,7 @@ pub enum DaemonFeature {
     /// It adds a worktree for a session whose `cwd` is in no repository but
     /// holds some: one of each repository named, on one branch, under one
     /// folder the session works in
-    /// ([`super::SessionNewQuery::worktree_repos`]). An
+    /// ([`super::SessionNewParams::worktree_repos`]). An
     /// earlier daemon refuses such a `cwd` with
     /// [`crate::ErrorCode::SessionOpenFailed`] and ignores
     /// `worktree_repos`, so a client offers a worktree for a folder of

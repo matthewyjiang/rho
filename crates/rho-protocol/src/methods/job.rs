@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{InputRequest, ModelRef, SessionActivity, SessionId};
 
-/// List every job the daemon knows, and with [`JobListQuery::following`]
+/// List every job the daemon knows, and with [`JobListParams::following`]
 /// subscribe this connection to [`JOB_CHANGED`].
 pub const JOB_LIST: &str = "rho/job/list";
 /// Notification: jobs a following [`JOB_LIST`] answered this connection
@@ -177,7 +177,7 @@ pub struct JobSummary {
     pub parent: Option<JobId>,
     /// The session of another machine that started this one's session, for
     /// a [`JobKind::Session`] job a linked machine started through session
-    /// control ([`super::SessionNewQuery::started_by`]); `parent` is then
+    /// control ([`super::SessionNewParams::started_by`]); `parent` is then
     /// `None`. Absent for every other job.
     ///
     /// NEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address.
@@ -186,7 +186,7 @@ pub struct JobSummary {
     /// The linked machine that started this one's session with no session
     /// of its own, for a [`JobKind::Session`] job an outside agent there
     /// started through session control
-    /// ([`super::SessionNewQuery::started_by_machine`]); `parent` and
+    /// ([`super::SessionNewParams::started_by_machine`]); `parent` and
     /// `parent_address` are then `None`. Absent for every other job.
     ///
     /// NEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine.
@@ -562,28 +562,12 @@ pub enum Budget {
     Unknown,
 }
 
-/// Params of [`JOB_LIST`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobListParams {}
-
-/// Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and
-/// whether to follow the list. Send it with
-/// [`crate::methods::JobListQueried`]. A daemon without
+/// Params of [`JOB_LIST`]. A daemon without
 /// [`super::DaemonFeature::JobChanges`] ignores every field and answers
 /// every job once.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.
-///
-/// [`JobListParams`] is a public struct with no private field, so a minor
-/// cannot add fields to it; until the major, send this through
-/// [`crate::methods::JobListQueried`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct JobListQuery {
-    #[serde(flatten)]
-    pub params: JobListParams,
+pub struct JobListParams {
     /// Subscribe this connection to [`JOB_CHANGED`] for the jobs the
     /// answer lists, replacing an earlier follow, until the connection
     /// ends.
@@ -612,12 +596,11 @@ pub struct JobListQuery {
     pub sessions: Vec<SessionId>,
 }
 
-impl JobListQuery {
+impl JobListParams {
     /// A query that follows the list, listing finished jobs as `finished`
     /// says.
     pub fn following(finished: FinishedJobs) -> Self {
         Self {
-            params: JobListParams {},
             follow: true,
             finished: Some(finished),
             counts_turn_time: false,
@@ -636,7 +619,6 @@ impl JobListQuery {
     /// `finished` says.
     pub fn once(finished: FinishedJobs) -> Self {
         Self {
-            params: JobListParams {},
             follow: false,
             finished: Some(finished),
             counts_turn_time: false,
@@ -745,7 +727,7 @@ impl JobListResponse {
 pub struct JobChangedParams {
     /// Each job that is new or changed, whole. A job that is still under
     /// way changes as its [`JobLive::turn_elapsed_ms`] does, unless the
-    /// client counts that time itself ([`JobListQuery::counts_turn_time`]).
+    /// client counts that time itself ([`JobListParams::counts_turn_time`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<JobSummary>,
     /// Each listed job the daemon no longer keeps.

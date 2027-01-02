@@ -3,7 +3,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionNewQueried, SessionSteerQueried, SessionUnsteer},
+    methods::{SessionNew, SessionSteerQueried, SessionUnsteer},
     ContentBlock, ErrorCode, InputAnswer, PermissionMode, SessionCapability, SessionEvent,
     SessionId, SessionSteerParams, SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
 };
@@ -148,7 +148,7 @@ async fn a_steer_joins_an_antigravity_turn_as_its_second_prompt() {
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let session = client
-        .request::<SessionNewQueried>(&on_antigravity(
+        .request::<SessionNew>(&on_antigravity(
             &sandbox,
             environment.clone(),
             /*parent*/ None,

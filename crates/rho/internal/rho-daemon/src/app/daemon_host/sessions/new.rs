@@ -14,7 +14,7 @@ use rho_protocol::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
     },
-    ErrorCode, RpcError, SessionNewParams, SessionNewQuery, SessionNewResponse,
+    ErrorCode, RpcError, SessionNewParams, SessionNewResponse,
 };
 use rho_sdk::SessionId;
 
@@ -291,20 +291,20 @@ impl Sessions {
     /// the stack under it, which overflowed the daemon's worker stack.
     pub(in crate::app::daemon_host) fn open_new(
         &self,
-        query: SessionNewQuery,
+        params: SessionNewParams,
     ) -> Pin<Box<dyn Future<Output = Result<SessionNewResponse, RpcError>> + Send + '_>> {
-        Box::pin(self.open_new_for(query, Opener::Client))
+        Box::pin(self.open_new_for(params, Opener::Client))
     }
 
     /// [`Self::open_new`], for `opener`. A session that opens under a
     /// grant's mode cap is held to it ([`Self::hold_to_cap`]).
     pub(in crate::app::daemon_host) async fn open_new_for(
         &self,
-        query: SessionNewQuery,
+        params: SessionNewParams,
         opener: Opener,
     ) -> Result<SessionNewResponse, RpcError> {
         let is_linked = matches!(opener, Opener::LinkedMachine(_));
-        match self.try_open_new(query, opener).await {
+        match self.try_open_new(params, opener).await {
             Err(NotOpened::NeedsPrograms(needs)) if is_linked => {
                 tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::new", error = %needs, "opened no session for a linked machine");
                 let read_on = ReadOn::Linked {
@@ -320,7 +320,7 @@ impl Sessions {
     /// [`Self::open_new_for`], telling why it did not open.
     pub(super) async fn try_open_new(
         &self,
-        query: SessionNewQuery,
+        params: SessionNewParams,
         opener: Opener,
     ) -> Result<SessionNewResponse, NotOpened> {
         let (started_by, started_by_machine) = match &opener {
@@ -332,24 +332,21 @@ impl Sessions {
             | Opener::ApprovedWork
             | Opener::Bot(..) => (None, None),
         };
-        let SessionNewQuery {
-            params:
-                SessionNewParams {
-                    cwd,
-                    environment,
-                    agent,
-                    setup,
-                    parent,
-                    grant,
-                    worktree,
-                },
+        let SessionNewParams {
+            cwd,
+            environment,
+            agent,
+            setup,
+            parent,
+            grant,
+            worktree,
             runtime,
             runtime_options,
             permission_mode,
             worktree_repos: repos,
             unattended,
             ..
-        } = query;
+        } = params;
         if !worktree && !repos.is_empty() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,

@@ -20,7 +20,6 @@ use rho_protocol::{
     AuthListParams, AuthLoginCancelParams, AuthLoginFinishedParams, AuthLoginParams, AuthStatus,
     Client, ClientEnvironment, DaemonNotification, ErrorCode, LoginFlow, LoginId, LoginOutcome,
     LoginPrompt, Notifications, SessionAttachParams, SessionNewParams, SessionOptions,
-    SessionSetup,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use serde_json::Value;
@@ -217,26 +216,19 @@ async fn a_relayed_login_signs_in_a_running_session() {
     let sandbox = Sandbox::new();
     let client = start_daemon(&sandbox).await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (session, before) = (opened.session, opened.options);
     let (watcher, mut events) = sandbox.connect_following().await;
     watcher
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (login_client, mut notifications) = sandbox.connect_following().await;
@@ -300,26 +292,19 @@ async fn a_login_moves_a_session_that_named_no_auth_to_it() {
         .unwrap();
         let client = start_daemon(&sandbox).await;
         let session = client
-            .request::<SessionNew>(&SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: sandbox.client_environment(),
-                agent: agent.map(str::to_owned),
-                setup: SessionSetup::default(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            })
+            .request::<SessionNew>(
+                &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                    .agent(agent.map(str::to_owned)),
+            )
             .await
             .unwrap()
             .session;
         let (watcher, mut events) = sandbox.connect_following().await;
         let attached = watcher
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: sandbox.client_environment(),
-                setup: SessionSetup::default(),
-            })
+            .request::<SessionAttach>(&SessionAttachParams::new(
+                session.clone(),
+                sandbox.client_environment(),
+            ))
             .await
             .unwrap();
         let (login_client, mut notifications) = sandbox.connect_following().await;

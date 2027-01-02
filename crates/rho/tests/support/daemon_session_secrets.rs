@@ -82,7 +82,10 @@ async fn waiting_ask(
 ) -> rho_protocol::InputRequest {
     sandbox
         .poll_until("the turn to ask for the secret", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             let job = jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(session) && job.state == JobState::WaitingForInput
             })?;
@@ -126,13 +129,13 @@ async fn a_given_secret_reaches_commands_for_the_turn_and_nothing_else() {
         .await;
     let request = waiting_ask(&sandbox, &client, &session).await;
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: session.clone(),
-            request: request.id,
-            answer: InputAnswer::Secret {
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            session.clone(),
+            request.id,
+            InputAnswer::Secret {
                 value: SecretValue::new(VALUE),
             },
-        })
+        ))
         .await
         .unwrap();
     settled_job(&sandbox, &client, &session).await;

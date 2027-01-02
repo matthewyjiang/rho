@@ -5,7 +5,7 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionList, SessionNewQueried},
+    methods::{SessionList, SessionNew},
     ClientError, ModelRef, SessionChange, SessionId, SessionListParams, SessionSetup,
 };
 use serde_json::{json, Value};
@@ -59,13 +59,13 @@ async fn a_claude_leads_added_directories_come_back_on_every_reopen() {
         .spawn_daemon(sandbox.rho("tool-call"), &UNLOAD_SOON)
         .await;
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
-    opening.params.agent = Some("lead".to_owned());
-    opening.params.setup = SessionSetup {
+    opening.agent = Some("lead".to_owned());
+    opening.setup = SessionSetup {
         additional_directories: dirs.to_vec(),
         ..SessionSetup::default()
     };
     let opened = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the lead opens with directories");
     let session = opened.session;
@@ -160,9 +160,9 @@ async fn antigravity_is_refused_added_directories() {
     let client = sandbox.start_daemon("tool-call").await;
     let mut opening = on_antigravity(&sandbox, environment, /*parent*/ None);
     let extra: &Path = sandbox.workspace.parent().unwrap();
-    opening.params.setup.additional_directories = vec![extra.join("extra")];
+    opening.setup.additional_directories = vec![extra.join("extra")];
     std::fs::create_dir_all(extra.join("extra")).unwrap();
-    let refused = match client.request::<SessionNewQueried>(&opening).await {
+    let refused = match client.request::<SessionNew>(&opening).await {
         Err(ClientError::Rpc { error, .. }) => error.message,
         other => panic!("the open is refused, got {other:?}"),
     };

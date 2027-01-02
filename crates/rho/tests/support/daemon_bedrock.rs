@@ -136,7 +136,10 @@ async fn what_the_aws_cli_prints_as_an_error_reaches_nobody() {
     prompt(&client, &session, environment).await;
     let job = sandbox
         .poll_until("the turn to end", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(&session)
                     && !matches!(

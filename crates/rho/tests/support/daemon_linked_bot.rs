@@ -4,11 +4,11 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{BotLinkedFolderAsked, SessionNewQueried, SessionPromptQueried},
+    methods::{BotLinkedFolderAsked, SessionNew, SessionPromptQueried},
     BotAsker, BotChannelName, BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedWork,
     BotWorkFor, Client, ContentBlock, DiscordMessage, ErrorCode, MachineStarter, MessageOrigin,
-    PermissionMode, PromptAuthor, SessionAddress, SessionId, SessionNewParams, SessionNewQuery,
-    SessionPromptParams, SessionPromptQuery, SessionSetup,
+    PermissionMode, PromptAuthor, SessionAddress, SessionId, SessionNewParams, SessionPromptParams,
+    SessionPromptQuery,
 };
 
 use super::{
@@ -56,20 +56,12 @@ async fn only_the_link_that_started_a_session_marks_its_work_approved() {
     let here_client = here.start_daemon("fixed").await;
     let (_bridge, linked) = as_linked(&there, &person, &here, &here_client).await;
     let here_id = here_client.daemon_identity().unwrap().id.clone();
-    let new = SessionNewQuery::new(
-        SessionNewParams {
-            cwd: there.workspace.canonicalize().unwrap(),
-            environment: there.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        },
-        /*runtime*/ None,
+    let new = SessionNewParams::new(
+        there.workspace.canonicalize().unwrap(),
+        there.client_environment(),
     )
     .started_by_machine(MachineStarter::new(here_id.clone(), /*via*/ None));
-    let started = linked.request::<SessionNewQueried>(&new).await.unwrap();
+    let started = linked.request::<SessionNew>(&new).await.unwrap();
     let started = started.session;
     let theirs = there.new_session(&person).await;
 
@@ -152,21 +144,11 @@ auth = "xai-oauth"
             panic!("the folder is refused");
         };
         assert_eq!(allowed.work, BotLinkedWork::Possible { mode: runs_in });
-        let mut new = SessionNewQuery::new(
-            SessionNewParams {
-                cwd: folder.clone(),
-                environment: Default::default(),
-                agent: None,
-                setup: SessionSetup::default(),
-                parent: None,
-                grant: None,
-                worktree: true,
-            },
-            /*runtime*/ None,
-        )
-        .started_by_machine(MachineStarter::new(here_id.clone(), /*via*/ None));
+        let mut new = SessionNewParams::new(folder.clone(), Default::default())
+            .worktree(true)
+            .started_by_machine(MachineStarter::new(here_id.clone(), /*via*/ None));
         new.permission_mode = Some(runs_in);
-        let opened = linked.request::<SessionNewQueried>(&new).await.unwrap();
+        let opened = linked.request::<SessionNew>(&new).await.unwrap();
         assert_eq!(opened.options.permission_mode.current, runs_in);
     }
 }

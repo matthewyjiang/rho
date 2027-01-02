@@ -81,20 +81,19 @@ fn a_mark_changes_only_the_list_of_marks() {
 }
 
 fn server(tools: Vec<McpToolInfo>, whole: bool) -> McpServers {
-    let server = SessionMcpServer {
-        identity: "tracker".into(),
-        enabled: true,
-        status: SessionMcpStatus::Connected,
-        tool_count: tools.len() as u64,
-        detail: String::new(),
-        error: None,
-    };
-    let answer = SessionMcpServerAnswer::from(server).with_tools(tools);
+    let mut server = SessionMcpServer::new(
+        "tracker".into(),
+        /*enabled*/ true,
+        SessionMcpStatus::Connected,
+        tools.len() as u64,
+        String::new(),
+    );
+    server.tools = Some(tools);
     McpServers {
-        inventory: SessionMcpInventoryAnswer::new(
+        inventory: SessionMcpInventory::new(
             "config.toml".into(),
             SessionMcpMode::Native,
-            vec![answer],
+            vec![server],
             /*tool_sources_loading*/ false,
         ),
         marked_whole: whole.then(|| "tracker".to_owned()).into_iter().collect(),

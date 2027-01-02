@@ -1,6 +1,6 @@
 //! Where a replay's events pass each saved entry, so a client can resume
 //! after one once the stream that sent it is gone
-//! ([`rho_protocol::SessionEventEnvelope::after_entry`]).
+//! ([`rho_protocol::SessionEventParams::after_entry`]).
 //!
 //! An entry is a saved display row, named by where it was saved: the same on
 //! every load. A boundary sits between two of a replay's events where the

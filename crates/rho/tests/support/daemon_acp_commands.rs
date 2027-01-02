@@ -212,15 +212,14 @@ async fn a_restart_resends_a_command_alone_and_no_context_twice() {
         // As the terminal reattaches, taking the daemon's turns.
         let client = sandbox.connect().await;
         client
-            .request::<SessionAttach>(&SessionAttachParams {
-                session: session.clone(),
-                after: None,
-                environment: environment.clone(),
-                setup: SessionSetup {
-                    idle_wake: IdleWake::Turn,
-                    ..SessionSetup::default()
-                },
-            })
+            .request::<SessionAttach>(
+                &SessionAttachParams::new(session.clone(), environment.clone()).with_setup(
+                    SessionSetup {
+                        idle_wake: IdleWake::Turn,
+                        ..SessionSetup::default()
+                    },
+                ),
+            )
             .await
             .unwrap();
         settled_job(&sandbox, &client, &session).await;

@@ -185,12 +185,10 @@ async fn a_change_is_saved_and_reaches_readers_and_a_loaded_sessions_next_turn()
     let session = sandbox.new_session(&client).await;
     let (follower, mut events) = sandbox.connect_following().await;
     follower
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     sandbox.prompt(&client, &session).await.unwrap();
@@ -522,12 +520,10 @@ async fn start_on_custom_host(sandbox: &Sandbox, provider: &str, host: &Scripted
 async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notifications) {
     let (follower, events) = sandbox.connect_following().await;
     follower
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     (follower, events)
@@ -566,12 +562,10 @@ async fn a_codemode_change_reaches_a_loaded_sessions_next_turn() {
     let session = sandbox.new_session(&client).await;
     let (follower, mut events) = sandbox.connect_following().await;
     follower
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     sandbox.prompt(&client, &session).await.unwrap();

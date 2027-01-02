@@ -11,15 +11,15 @@ use std::path::PathBuf;
 use rho_protocol::{
     methods::{
         DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshGrantUpdate,
-        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew,
-        SessionNewQueried, Status, MESH_GRANT_UPDATE,
+        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
+        MESH_GRANT_UPDATE,
     },
     AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
     DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
     LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
     MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
     MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
-    SessionId, SessionNewParams, SessionNewQuery, SessionSetup, StatusParams,
+    SessionId, SessionNewParams, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -688,15 +688,7 @@ fn refused<T>(result: Result<T, rho_protocol::ClientError>) -> Result<(), Option
 
 /// A new session in `cwd`, with `sandbox`'s environment.
 fn new_session(cwd: PathBuf, sandbox: &Sandbox) -> SessionNewParams {
-    SessionNewParams {
-        cwd,
-        environment: sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    }
+    SessionNewParams::new(cwd, sandbox.client_environment())
 }
 
 // Covers: once linked, the machine with no bridge reaches the other's with
@@ -732,15 +724,14 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         peer.request::<DevicePair>(&DevicePairParams::unnamed())
             .await,
     );
-    let jobs = refused(peer.request::<JobList>(&JobListParams {}).await);
+    let jobs = refused(peer.request::<JobList>(&JobListParams::default()).await);
     let outside = refused(
         peer.request::<SessionNew>(&new_session(std::env::temp_dir(), &there.sandbox))
             .await,
     );
     let asked_above = refused(
-        peer.request::<SessionNewQueried>(
-            &SessionNewQuery::from(new_session(workspace.clone(), &there.sandbox))
-                .permission_mode(PermissionMode::Bypass),
+        peer.request::<SessionNew>(
+            &new_session(workspace.clone(), &there.sandbox).permission_mode(PermissionMode::Bypass),
         )
         .await,
     );
@@ -820,10 +811,9 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
         .await;
     let mut asked = Vec::new();
     for mode in [PermissionMode::AllowEdits, PermissionMode::Plan] {
-        let query = SessionNewQuery::from(new_session(workspace.clone(), &there.sandbox))
-            .permission_mode(mode);
+        let query = new_session(workspace.clone(), &there.sandbox).permission_mode(mode);
         asked.push(
-            peer.request::<SessionNewQueried>(&query)
+            peer.request::<SessionNew>(&query)
                 .await
                 .map(|opened| opened.options.permission_mode.current)
                 .map_err(|error| error.error_code()),
@@ -832,10 +822,9 @@ async fn a_linked_machine_controls_sessions_within_its_grant() {
     // The grant and the default both allow Auto. Missing setup is an
     // open failure, not a request above the linked machine's limit.
     there.sandbox.set_permission_mode("bypass");
-    let auto = SessionNewQuery::from(new_session(workspace.clone(), &there.sandbox))
-        .permission_mode(PermissionMode::Auto);
+    let auto = new_session(workspace.clone(), &there.sandbox).permission_mode(PermissionMode::Auto);
     assert_eq!(
-        refused(peer.request::<SessionNewQueried>(&auto).await),
+        refused(peer.request::<SessionNew>(&auto).await),
         Err(Some(ErrorCode::SessionOpenFailed))
     );
     machines
@@ -887,10 +876,10 @@ async fn a_refused_mode_leaves_nothing_of_the_session_a_linked_machine_asked_for
         connect_over_bridge(&machines.address, &machines.here.dial_token(), "peer").await;
     let mut params = new_session(workspace, there);
     params.worktree = true;
-    let mut query = SessionNewQuery::from(params).permission_mode(PermissionMode::AllowEdits);
+    let mut query = params.permission_mode(PermissionMode::AllowEdits);
     query.worktree_repos = vec!["api".to_owned(), "web".to_owned()];
 
-    let asked = refused(peer.request::<SessionNewQueried>(&query).await);
+    let asked = refused(peer.request::<SessionNew>(&query).await);
 
     // The root is there only once a worktree was made in it.
     let home = there.isolated.rho_home();

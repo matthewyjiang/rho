@@ -4,9 +4,7 @@ use std::sync::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    self as wire, methods::SessionAttachQueried, SessionEvent, SessionEventEnvelope,
-};
+use rho_protocol::{self as wire, methods::SessionAttach, SessionEvent, SessionEventParams};
 use rho_sdk::{
     model::{ContentBlock, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ToolCall},
     provider::{ModelProvider, ProviderFuture, ProviderTurnContext},
@@ -65,8 +63,8 @@ impl ModelProvider for PausedReply {
     }
 }
 
-async fn next(events: &mut wire::Notifications) -> SessionEventEnvelope {
-    let Some(wire::DaemonNotification::SessionEventEnvelope(event)) = events.recv().await else {
+async fn next(events: &mut wire::Notifications) -> SessionEventParams {
+    let Some(wire::DaemonNotification::SessionEvent(event)) = events.recv().await else {
         panic!("expected a session event")
     };
     event
@@ -90,17 +88,9 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
     let provider = Arc::new(PausedReply::default());
     let session = load_on(&sessions, &root, Load::Saved, provider.clone()).await;
     let (client, mut events) = connected(&sessions).await;
-    let mut query = wire::SessionAttachQuery::from(wire::SessionAttachParams {
-        session: session_to_wire(session.id.clone()),
-        environment: Default::default(),
-        setup: Default::default(),
-        after: None,
-    });
-    let first = client
-        .request::<SessionAttachQueried>(&query)
-        .await
-        .unwrap()
-        .response;
+    let mut query =
+        wire::SessionAttachParams::new(session_to_wire(session.id.clone()), Default::default());
+    let first = client.request::<SessionAttach>(&query).await.unwrap();
     for _ in 0..first.replay_events {
         next(&mut events).await;
     }
@@ -108,7 +98,7 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
         let mut live = Vec::new();
         loop {
             let event = next(&mut events).await;
-            let paused = text(&event.params.event) == Some("reply 4");
+            let paused = text(&event.event) == Some("reply 4");
             assert_eq!(event.after_entry, None);
             live.push(event);
             if paused {
@@ -117,29 +107,23 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
         }
         assert_eq!(
             live.iter()
-                .filter_map(|e| text(&e.params.event))
+                .filter_map(|e| text(&e.event))
                 .collect::<Vec<_>>(),
             ["reply 1", "reply 2", "reply 3", "reply 4"]
         );
         query.window = Some(wire::ReplayWindow::new(1));
-        query.params.after = Some(wire::Cursor {
+        query.after = Some(wire::Cursor {
             stream: first.stream,
-            seq: live[0].params.seq,
+            seq: live[0].seq,
         });
-        let resumed = client
-            .request::<SessionAttachQueried>(&query)
-            .await
-            .unwrap();
-        assert_eq!(resumed.response.replay, wire::Replay::Tail);
-        assert_eq!(resumed.response.replay_events, (live.len() - 1) as u64);
+        let resumed = client.request::<SessionAttach>(&query).await.unwrap();
+        assert_eq!(resumed.replay, wire::Replay::Tail);
+        assert_eq!(resumed.replay_events, (live.len() - 1) as u64);
         for expected in &live[1..] {
             assert_eq!(&next(&mut events).await, expected);
         }
-        query.params.after = None;
-        let reset = client
-            .request::<SessionAttachQueried>(&query)
-            .await
-            .unwrap();
+        query.after = None;
+        let reset = client.request::<SessionAttach>(&query).await.unwrap();
         let earlier = reset
             .earlier
             .expect("older steps are pageable before the turn ends");
@@ -149,9 +133,9 @@ async fn a_running_turn_pages_saved_steps_but_resumes_every_live_event() {
             .unwrap()
             .render();
         let mut replies = Vec::new();
-        for _ in 0..reset.response.replay_events {
+        for _ in 0..reset.replay_events {
             let event = next(&mut events).await;
-            replies.extend(text(&event.params.event).map(str::to_owned));
+            replies.extend(text(&event.event).map(str::to_owned));
         }
         assert_eq!(
             page.events

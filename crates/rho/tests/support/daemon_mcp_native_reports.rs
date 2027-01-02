@@ -84,7 +84,7 @@ async fn children(
     sandbox
         .poll_until_seeing(wanted, seen, async || {
             let jobs = client
-                .request::<JobList>(&JobListParams {})
+                .request::<JobList>(&JobListParams::default())
                 .await
                 .unwrap()
                 .jobs;
@@ -109,15 +109,11 @@ async fn children(
 /// client opens one.
 pub(super) async fn new_lead(sandbox: &Sandbox, client: &Client) -> SessionNewResponse {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: Some("lead".into()),
-            setup: taking_turns(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(Some("lead".into()))
+                .setup(taking_turns()),
+        )
         .await
         .unwrap()
 }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use rho_protocol::{
     self as wire, BuildId, Client, ClientHello, ClientInfo, DaemonInfo, DaemonStatus, RestartCost,
-    RpcError, Service, SessionConfigureParams, SessionConfigureResponse, SessionPromptAnswer,
-    SessionPromptQuery, SessionSteerQuery, SessionSteerResponse, SettingsService,
+    RpcError, Service, SessionConfigureParams, SessionConfigureResponse, SessionPromptQuery,
+    SessionPromptResponse, SessionSteerQuery, SessionSteerResponse, SettingsService,
 };
 
 use super::Sessions;
@@ -42,17 +42,17 @@ impl Service for Serving {
         unreachable!("the test lists no jobs")
     }
 
-    async fn attach_session_query(
+    async fn attach_session(
         &self,
-        query: wire::SessionAttachQuery,
-    ) -> Result<(wire::SessionAttachAnswer, wire::Subscription), RpcError> {
-        self.0.attach(query).await
+        params: wire::SessionAttachParams,
+    ) -> Result<(wire::SessionAttachResponse, wire::Subscription), RpcError> {
+        self.0.attach(params).await
     }
 
     async fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         self.0.prompt(query).await
     }
 
@@ -98,5 +98,5 @@ pub(super) async fn connected(sessions: &Arc<Sessions>) -> (Client, wire::Notifi
         version: "0".into(),
     });
     let (client, events, _) = Client::handshake(stream, hello).await.unwrap();
-    (client, events.with_session_event_envelopes())
+    (client, events)
 }

@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, Ask, BotLevel, DaemonId, DaemonIdentity, InputAnswer, InputRequestId,
-    QuestionAnswer, SessionAnswerParams, SessionAnswerQuery,
+    QuestionAnswer, SessionAnswerParams,
 };
 use tempfile::TempDir;
 
@@ -76,12 +76,8 @@ impl Asking {
     async fn answers(&self, session: &LoadedSession, answer: InputAnswer) -> Result<(), String> {
         let open = open(session);
         let request = open.first().map_or(InputRequestId(0), |(id, _)| *id);
-        let params = SessionAnswerParams {
-            session: session_to_wire(session.id.clone()),
-            request,
-            answer,
-        };
-        let answered = self.sessions.answer(SessionAnswerQuery::from(params)).await;
+        let params = SessionAnswerParams::new(session_to_wire(session.id.clone()), request, answer);
+        let answered = self.sessions.answer(params).await;
         answered.map(drop).map_err(|error| error.message)
     }
 }

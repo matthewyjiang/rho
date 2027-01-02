@@ -6,9 +6,9 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttach, SessionNewQueried, SessionSteer},
+    methods::{SessionAttach, SessionNew, SessionSteer},
     AgentRuntime, Ask, Client, InputAnswer, InputAsker, JobState, PermissionMode, PromptedBy,
-    SessionAttachParams, SessionChange, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
+    SessionAttachParams, SessionChange, SessionEvent, SessionId, SessionNewParams,
     SessionSteerParams,
 };
 use serde_json::{json, Value};
@@ -399,12 +399,10 @@ async fn a_claude_lead_and_its_worker_go_on_across_a_restart() {
 
     stage.script(2, vec![prompts(&worker, "Carry on."), end()]);
     client
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: lead.clone(),
-            after: None,
-            environment: stage.environment.clone(),
-            setup: taking_turns(),
-        })
+        .request::<SessionAttach>(
+            &SessionAttachParams::new(lead.clone(), stage.environment.clone())
+                .with_setup(taking_turns()),
+        )
         .await
         .unwrap_or_else(|error| panic!("the lead reopens: {error}\n{}", stage.log()));
     let interrupted = stage.prompt_of(&stage.sandbox.workspace, 2).await;
@@ -652,18 +650,11 @@ async fn a_claude_worker_reports_to_a_lead_on_rhos_loop() {
     let client = sandbox.start_daemon("tool-call").await;
     let folder = stage.folder("worker-work");
     let lead = client
-        .request::<SessionNewQueried>(&SessionNewQuery::new(
-            SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: stage.environment.clone(),
-                agent: Some("lead".to_owned()),
-                setup: taking_turns(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            },
-            /*runtime*/ None,
-        ))
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), stage.environment.clone())
+                .agent(Some("lead".to_owned()))
+                .setup(taking_turns()),
+        )
         .await
         .expect("the lead opens on rho's loop")
         .session;

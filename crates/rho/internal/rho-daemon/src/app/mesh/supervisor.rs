@@ -793,9 +793,7 @@ impl Links {
         self.0.read_paths.notify_one();
         // A failed subscription ends upkeep so redial obtains a fresh snapshot.
         let jobs = super::children::follow(&mut upkeep, id, &client);
-        halves
-            .asking
-            .spawn(routes.serve(notifications.with_session_event_envelopes(), jobs));
+        halves.asking.spawn(routes.serve(notifications, jobs));
         upkeep.spawn({
             let (links, id) = (self.clone(), id.clone());
             async move { links.ping(&id, live_id, &client).await }

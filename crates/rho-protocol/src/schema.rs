@@ -218,8 +218,8 @@ impl Visitor for Publisher {
         self.methods.insert(M::NAME.to_owned(), schema);
     }
 
-    fn notification<N: Notification, Wire: JsonSchema>(&mut self) {
-        let schema = json!({ "params": self.generator.subschema_for::<Wire>().to_value() });
+    fn notification<N: Notification>(&mut self) {
+        let schema = json!({ "params": self.generator.subschema_for::<N::Params>().to_value() });
         self.notifications.insert(N::NAME.to_owned(), schema);
     }
 }

@@ -125,7 +125,7 @@ async fn a_delegated_claude_runs_own_subagent_is_its_child_job() {
         // daemon reads all the run told before recording how it ended), so
         // one listing after it ended has every child it will have.
         let listed = client
-            .request::<JobList>(&JobListParams {})
+            .request::<JobList>(&JobListParams::default())
             .await
             .unwrap()
             .jobs;
@@ -528,7 +528,7 @@ async fn an_antigravity_child_uses_rhos_tools() {
 async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     use super::acp_sessions::{on_antigravity, prompt};
     use rho_protocol::{
-        methods::{SessionNewQueried, SessionObserve},
+        methods::{SessionNew, SessionObserve},
         SessionObserveParams,
     };
 
@@ -538,7 +538,7 @@ async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     let client = sandbox.start_daemon("tool-call").await;
     let opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the session opens on Antigravity")
         .session;
@@ -548,10 +548,7 @@ async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     })
     .await;
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: explorer.session.unwrap(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(explorer.session.unwrap()))
         .await
         .unwrap();
     let model = observed.options.model.current;

@@ -445,11 +445,11 @@ impl Service for DaemonHost {
         Ok(ReplaceResponse::default())
     }
 
-    async fn new_session_query(
+    async fn new_session(
         &self,
-        query: rho_protocol::SessionNewQuery,
+        params: rho_protocol::SessionNewParams,
     ) -> Result<SessionNewResponse, RpcError> {
-        self.sessions.open_new(query).await
+        self.sessions.open_new(params).await
     }
 
     async fn list_runtimes(
@@ -473,17 +473,10 @@ impl Service for DaemonHost {
         self.sessions.fork(params).await
     }
 
-    async fn answer_prompt(
-        &self,
-        params: SessionPromptParams,
-    ) -> Result<SessionPromptAnswer, RpcError> {
-        self.sessions.prompt(params).await
-    }
-
     async fn answer_prompt_query(
         &self,
         query: rho_protocol::SessionPromptQuery,
-    ) -> Result<SessionPromptAnswer, RpcError> {
+    ) -> Result<SessionPromptResponse, RpcError> {
         self.sessions.prompt(query).await
     }
 
@@ -516,7 +509,7 @@ impl Service for DaemonHost {
         &self,
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        self.sessions.cancel(params.into()).await
+        self.sessions.cancel(params).await
     }
 
     async fn steer_session_query(
@@ -533,11 +526,11 @@ impl Service for DaemonHost {
         self.sessions.unsteer(params).await
     }
 
-    async fn answer_session_query(
+    async fn answer_session(
         &self,
-        query: rho_protocol::SessionAnswerQuery,
+        params: rho_protocol::SessionAnswerParams,
     ) -> Result<SessionAnswerResponse, RpcError> {
-        self.sessions.answer(query).await
+        self.sessions.answer(params).await
     }
 
     async fn answer_question(
@@ -568,16 +561,16 @@ impl Service for DaemonHost {
         self.sessions.hold(params).await
     }
 
-    async fn answer_session_processes(
+    async fn session_processes(
         &self,
         params: rho_protocol::SessionProcessesParams,
-    ) -> Result<rho_protocol::SessionProcessesAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionProcessesResponse, RpcError> {
         self.sessions.processes(params).await
     }
 
-    async fn answer_session_background_list(
+    async fn list_session_background(
         &self,
-    ) -> Result<rho_protocol::SessionBackgroundListAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionBackgroundListResponse, RpcError> {
         Ok(self.sessions.background_list())
     }
 
@@ -630,10 +623,10 @@ impl Service for DaemonHost {
         self.sessions.pull_request_unlink(params, unix_ms()).await
     }
 
-    async fn answer_session_mcp(
+    async fn session_mcp(
         &self,
         params: rho_protocol::SessionMcpParams,
-    ) -> Result<rho_protocol::SessionMcpInventoryAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionMcpInventory, RpcError> {
         self.sessions.mcp(params).await
     }
 
@@ -658,10 +651,10 @@ impl Service for DaemonHost {
         self.sessions.mcp_complete(params).await
     }
 
-    async fn answer_session_mcp_reload(
+    async fn session_mcp_reload(
         &self,
         params: rho_protocol::SessionMcpReloadParams,
-    ) -> Result<rho_protocol::SessionMcpReloadAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionMcpReloadResponse, RpcError> {
         self.sessions.reload_mcp(params).await
     }
 
@@ -725,30 +718,14 @@ impl Service for DaemonHost {
         &self,
         params: SessionAttachParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let (answer, subscription) = self.sessions.attach(params.into()).await?;
-        Ok((answer.response, subscription))
-    }
-
-    async fn attach_session_query(
-        &self,
-        query: SessionAttachQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.sessions.attach(query).await
+        self.sessions.attach(params).await
     }
 
     async fn observe_session(
         &self,
         params: SessionObserveParams,
     ) -> Result<(SessionAttachResponse, Subscription), RpcError> {
-        let (answer, subscription) = self.sessions.observe(params.into()).await?;
-        Ok((answer.response, subscription))
-    }
-
-    async fn observe_session_query(
-        &self,
-        query: SessionObserveQuery,
-    ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
-        self.sessions.observe(query).await
+        self.sessions.observe(params).await
     }
 
     async fn session_history(

@@ -2,7 +2,7 @@
 //! session control, or rho itself. Session control names the sender on its
 //! prompt ([`SessionPromptQuery::from`]) and steer
 //! ([`super::SessionSteerQuery::from`]), and the daemon sends the origin
-//! beside the message's event ([`super::SessionEventEnvelope::origin`],
+//! beside the message's event ([`super::SessionEventParams::origin`],
 //! [`super::HistoryEvent::origin`]), so a client can show such a message as
 //! what it is rather than as the person's own.
 
@@ -218,7 +218,7 @@ pub struct SessionPromptQuery {
     /// it. `params.author` still decides whether the daemon saves and shows
     /// the prompt as a user message; `from` decides whose message it is.
     /// The daemon saves it with the message, marks the message with it
-    /// ([`super::SessionEventEnvelope::origin`]), and tells the model which
+    /// ([`super::SessionEventParams::origin`]), and tells the model which
     /// session wrote the message. It takes it as said, as it takes
     /// [`super::SessionNewParams::parent`], so nothing it grants rests on
     /// it. A prompt from [`super::PromptAuthor::Client`] saves no message,
@@ -243,7 +243,7 @@ pub struct SessionPromptQuery {
     /// Keep the prompt when the session has a turn under way, instead of
     /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
     /// it in the session's queue ([`super::SessionQueue`]) before it
-    /// answers, with [`super::SessionPromptAnswer::queued`] set. In a
+    /// answers, with [`super::SessionPromptResponse::queued`] set. In a
     /// session with no turn under way, nor a setting still to apply, its
     /// turn starts at once. A daemon that does not name
     /// [`super::DaemonFeature::PromptQueue`] ignores it.
@@ -271,7 +271,7 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
-    /// As [`super::SessionNewQuery::unattended`], for a session this prompt
+    /// As [`super::SessionNewParams::unattended`], for a session this prompt
     /// reopens. One that is loaded runs as it is, and one another session
     /// prompts follows that session instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

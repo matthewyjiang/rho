@@ -117,7 +117,7 @@ fn ends(lines: &[Value]) -> (Value, Value) {
 /// The job of `session`'s turns.
 async fn job_of(client: &rho_protocol::Client, session: &SessionId) -> rho_protocol::JobSummary {
     client
-        .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams {})
+        .request::<rho_protocol::methods::JobList>(&rho_protocol::JobListParams::default())
         .await
         .unwrap()
         .jobs
@@ -266,9 +266,7 @@ async fn attach_follows_a_turn_and_detaches_on_ctrl_c() {
     let mut follower = Attach::spawn(&sandbox, "delay", &[session.as_str(), "--output", "jsonl"]);
     follower.read_until(is_event).await;
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     let (status, lines) = follower.finish().await;
@@ -464,7 +462,10 @@ async fn attach_follows_a_subagent_run() {
     // it has read that from the run, which it does on a task of its own.
     let run = sandbox
         .poll_until("the daemon to follow the run", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs
                 .into_iter()
                 .find(|job| job.parent.as_ref() == Some(&parent_job))

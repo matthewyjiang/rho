@@ -35,18 +35,15 @@ pub(super) async fn open(
     let named = ("RHO_SESSION_ID".to_owned(), "someone".to_owned());
     let environment = environment.chain([named]).collect();
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: None,
-            setup: SessionSetup {
-                idle_wake: IdleWake::Turn,
-                ..SessionSetup::default()
-            },
-            parent: parent.cloned(),
-            grant,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .setup(SessionSetup {
+                    idle_wake: IdleWake::Turn,
+                    ..SessionSetup::default()
+                })
+                .parent(parent.cloned())
+                .grant(grant),
+        )
         .await
         .unwrap()
         .session

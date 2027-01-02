@@ -463,9 +463,7 @@ impl SessionControl {
     /// Cancels the session's turn in progress, if any.
     async fn cancel(&self, at: &Routed) -> Result<NamedSessionResult, ControlError> {
         self.reached(&at.target)?
-            .request::<SessionCancel>(&SessionCancelParams {
-                session: at.session.clone(),
-            })
+            .request::<SessionCancel>(&SessionCancelParams::new(at.session.clone()))
             .await?;
         Ok(NamedSessionResult {
             session: at.shown(),

@@ -76,7 +76,7 @@ pub use script_surfaces::{ScriptSurface, ScriptSurfaceState, ScriptSurfaces};
 pub use tools::{Link, LinkSources};
 
 /// A wire event, with what a client is sent beside it
-/// ([`rho_protocol::SessionEventEnvelope`]): when it happened, in unix
+/// ([`rho_protocol::SessionEventParams`]): when it happened, in unix
 /// milliseconds, the typed notification of a card that shows one, the
 /// saved entry the events before it show the conversation through, and who
 /// wrote a user message the person did not. A

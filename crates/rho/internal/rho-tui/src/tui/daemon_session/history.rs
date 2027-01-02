@@ -4,7 +4,6 @@ use std::{future::Future, pin::Pin};
 
 use super::{
     DaemonEvents, DaemonLaunch, DaemonSession, DaemonView, Following, SessionAttachParams,
-    SessionAttachQuery,
 };
 use crate::tui::{daemon_failure::ask_on, TerminalScreen};
 use rho_protocol::{
@@ -17,8 +16,8 @@ use rho_protocol::{
 const PAGE_BYTES: u64 = 64 * 1024;
 
 impl DaemonLaunch {
-    pub(super) fn attach_query(&self, params: SessionAttachParams) -> SessionAttachQuery {
-        let query = SessionAttachQuery::new(params);
+    pub(super) fn attach_query(&self, params: SessionAttachParams) -> SessionAttachParams {
+        let query = params;
         match self.screen {
             TerminalScreen::Alternate => query.with_window(ReplayWindow::new(PAGE_BYTES)),
             // Native scrollback cannot prepend rows or tell us when to fetch them.

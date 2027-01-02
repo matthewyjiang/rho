@@ -6,9 +6,9 @@ use std::sync::PoisonError;
 
 use rho_protocol::{
     ErrorCode, RpcError, SessionId, SessionMcpCatalog, SessionMcpCatalogParams,
-    SessionMcpCompleteParams, SessionMcpCompleteResponse, SessionMcpInventoryAnswer,
-    SessionMcpParams, SessionMcpResourceContent, SessionMcpResourceParams,
-    SessionMcpResourceResponse, MAX_LINE_BYTES,
+    SessionMcpCompleteParams, SessionMcpCompleteResponse, SessionMcpInventory, SessionMcpParams,
+    SessionMcpResourceContent, SessionMcpResourceParams, SessionMcpResourceResponse,
+    MAX_LINE_BYTES,
 };
 
 use super::Sessions;
@@ -26,7 +26,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn mcp(
         &self,
         params: SessionMcpParams,
-    ) -> Result<SessionMcpInventoryAnswer, RpcError> {
+    ) -> Result<SessionMcpInventory, RpcError> {
         let mcp = self.loaded_mcp(&params.session).await?;
         Ok(mcp.snapshot(&self.mcp_config().await))
     }

@@ -3,10 +3,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttachQueried, SessionPromptQueried},
+    methods::{SessionAttach, SessionPromptQueried},
     Client, ContentBlock, DaemonNotification, IdempotencyKey, Notifications, QueuedMessage,
-    SessionAttachParams, SessionAttachQuery, SessionEvent, SessionId, SessionPromptParams,
-    SessionPromptQuery, SessionQueue, TurnId,
+    SessionAttachParams, SessionEvent, SessionId, SessionPromptParams, SessionPromptQuery,
+    SessionQueue, TurnId,
 };
 
 use super::sessions::{settled_job, Sandbox, DEADLINE};
@@ -28,7 +28,7 @@ pub(super) async fn send(client: &Client, query: SessionPromptQuery) -> (TurnId,
         .request::<SessionPromptQueried>(&query)
         .await
         .unwrap();
-    (answer.response.turn, answer.queued)
+    (answer.turn, answer.queued)
 }
 
 /// The prompt `text` of `session`, under itself as its key.
@@ -67,25 +67,20 @@ pub(super) async fn attached(
 async fn follow(
     sandbox: &Sandbox,
     session: &SessionId,
-    with: impl FnOnce(SessionAttachQuery) -> SessionAttachQuery,
+    with: impl FnOnce(SessionAttachParams) -> SessionAttachParams,
 ) -> (
     Option<SessionQueue>,
     Vec<SessionEvent>,
     (Client, Notifications),
 ) {
     let (client, mut notifications) = sandbox.connect_following().await;
-    let params = SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: Default::default(),
-    };
+    let params = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     let answer = client
-        .request::<SessionAttachQueried>(&with(params.into()))
+        .request::<SessionAttach>(&with(params))
         .await
         .unwrap();
     let mut events = Vec::new();
-    for _ in 0..answer.response.replay_events {
+    for _ in 0..answer.replay_events {
         let replayed = tokio::time::timeout(DEADLINE, notifications.recv())
             .await
             .expect("the daemon sends the whole replay");
@@ -216,9 +211,7 @@ async fn messages_sent_during_a_turn_run_after_it_and_wait_after_a_cancel() {
         removals.push(removed.unwrap().outcome);
     }
     client
-        .request::<SessionCancel>(&SessionCancelParams {
-            session: session.clone(),
-        })
+        .request::<SessionCancel>(&SessionCancelParams::new(session.clone()))
         .await
         .unwrap();
     settled_job(&sandbox, &client, &session).await;
@@ -332,8 +325,8 @@ async fn a_session_tells_once_that_its_queue_did_not_read() {
     };
 
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
-    follow(&sandbox, &session, SessionAttachQuery::unattended).await;
-    let (_, after_nobody, _) = follow(&sandbox, &session, SessionAttachQuery::unattended).await;
+    follow(&sandbox, &session, SessionAttachParams::unattended).await;
+    let (_, after_nobody, _) = follow(&sandbox, &session, SessionAttachParams::unattended).await;
     let (_, _, (_person, mut hears)) = follow(&sandbox, &session, |attach| attach).await;
     let told = loop {
         let heard = tokio::time::timeout(DEADLINE, hears.recv()).await;

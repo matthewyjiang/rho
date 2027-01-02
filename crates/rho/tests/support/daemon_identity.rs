@@ -13,7 +13,7 @@ use rho_protocol::{
     methods::{JobList, SessionNew, SessionObserve, SessionPrompt},
     Client, ClientEnvironment, ClientError, ContentBlock, DaemonNotification, ErrorCode, JobKind,
     JobListParams, JobState, ProjectTrustMismatch, SessionEvent, SessionEventParams, SessionId,
-    SessionNewParams, SessionObserveParams, SessionPromptParams, SessionSetup,
+    SessionNewParams, SessionObserveParams, SessionPromptParams,
 };
 use serde_json::json;
 
@@ -129,15 +129,10 @@ async fn new_session(
     environment: ClientEnvironment,
 ) -> Result<SessionId, Option<ErrorCode>> {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: agent.map(str::to_owned),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .agent(agent.map(str::to_owned)),
+        )
         .await
         .map(|opened| opened.session)
         .map_err(|error| match error {
@@ -305,10 +300,7 @@ async fn a_prompt_refused_for_its_trust_leaves_the_session_and_its_viewers_alone
 
     let refused = prompt_as(&client, &session, "hello", sandbox.client_environment()).await;
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await
         .map(|observed| observed.state)
         .map_err(|error| error.to_string());
@@ -412,10 +404,7 @@ async fn an_unloaded_session_replays_as_the_agent_it_was_saved_as() {
 async fn observed_agent(sandbox: &Sandbox, session: &SessionId) -> Result<Option<String>, String> {
     let (observer, mut notifications) = sandbox.connect_following().await;
     let observed = observer
-        .request::<SessionObserve>(&SessionObserveParams {
-            session: session.clone(),
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session.clone()))
         .await
         .map_err(|error| error.to_string())?;
     let mut agent = None;
@@ -476,7 +465,10 @@ async fn an_observed_subagent_session_names_its_agent() {
     let run = async |followed: bool| {
         sandbox
             .poll_until("the run's stream to open or close", async || {
-                let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+                let jobs = client
+                    .request::<JobList>(&JobListParams::default())
+                    .await
+                    .unwrap();
                 jobs.jobs.into_iter().find(|job| {
                     job.kind == JobKind::Subagent
                         && job.live.is_some() == followed
@@ -633,10 +625,7 @@ async fn an_unloaded_session_replays_without_its_clients_key() {
     let client = sandbox.connect().await;
 
     let observed = client
-        .request::<SessionObserve>(&SessionObserveParams {
-            session,
-            after: None,
-        })
+        .request::<SessionObserve>(&SessionObserveParams::new(session))
         .await;
 
     assert_eq!(

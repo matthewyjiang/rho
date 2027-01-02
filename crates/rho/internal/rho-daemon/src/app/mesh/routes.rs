@@ -119,7 +119,7 @@ impl SessionRoutes {
                     continue;
                 }
                 let session = match &notification {
-                    DaemonNotification::SessionEventEnvelope(event) => &event.params.session,
+                    DaemonNotification::SessionEvent(event) => &event.session,
                     DaemonNotification::SessionDetached(params) => &params.session,
                     // Nothing here asks for any other.
                     _ => continue,

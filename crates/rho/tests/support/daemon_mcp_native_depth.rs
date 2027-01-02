@@ -18,7 +18,7 @@ use crate::mcp::Sandbox;
 async fn started_by(client: &Client, parent: &SessionId) -> Vec<(SessionId, Option<u32>)> {
     let parent = job_of(client, parent).await.id;
     client
-        .request::<JobList>(&JobListParams {})
+        .request::<JobList>(&JobListParams::default())
         .await
         .unwrap()
         .jobs

@@ -65,15 +65,11 @@ async fn ran(sandbox: &Sandbox, client: &Client, name: &str) -> SessionId {
 
 /// Attaches to `session` as a client that takes the daemon's turns.
 async fn attach(sandbox: &Sandbox, client: &Client, session: SessionId) -> SessionAttachResponse {
-    let params = SessionAttachParams {
-        session,
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup {
+    let params =
+        SessionAttachParams::new(session, sandbox.client_environment()).with_setup(SessionSetup {
             idle_wake: IdleWake::Turn,
             ..SessionSetup::default()
-        },
-    };
+        });
     client.request::<SessionAttach>(&params).await.unwrap()
 }
 
@@ -114,9 +110,7 @@ async fn limit_while(
     call: &Value,
 ) -> Option<PermissionMode> {
     let run = waiting(sandbox, client, name, session, call).await;
-    let params = SessionCancelParams {
-        session: session.clone(),
-    };
+    let params = SessionCancelParams::new(session.clone());
     client.request::<SessionCancel>(&params).await.unwrap();
     settled_job(sandbox, client, session).await;
     run.mode_limit

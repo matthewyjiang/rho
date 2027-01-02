@@ -18,7 +18,7 @@ use rho_protocol::{
     AgentsFileGetResponse, AgentsFileSetParams, AgentsListParams, AgentsListResponse,
     AgentsModelSetParams, Client, ClientEnvironment, ClientError, ConfigGetParams, ConfigNamespace,
     ConfigRevision, DaemonNotification, ErrorCode, ModelSelection, ReasoningLevel,
-    SessionAttachParams, SessionEvent, SessionSetup, SettingKey,
+    SessionAttachParams, SessionEvent, SettingKey,
 };
 
 use super::sessions::{Sandbox, DEADLINE};
@@ -345,12 +345,10 @@ async fn a_client_edits_and_deletes_its_own_agent_files() {
     let session = sandbox.new_session(&client).await;
     let (follower, mut events) = sandbox.connect_following().await;
     follower
-        .request::<SessionAttach>(&SessionAttachParams {
-            session: session.clone(),
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+        .request::<SessionAttach>(&SessionAttachParams::new(
+            session.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
 

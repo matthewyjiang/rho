@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionAnswer, SessionAttach, SessionNew},
     InputAnswer, InputRequestId, JobState, SessionAnswerParams, SessionAttachParams, SessionId,
-    SessionNewParams, SessionSetup,
+    SessionNewParams,
 };
 use serde_json::json;
 
@@ -72,12 +72,10 @@ async fn a_lead_opens_with_its_projects() {
     }
     sandbox.wait_unloaded(&session, /*times*/ 1).await;
     let reopened = client
-        .request::<SessionAttach>(&SessionAttachParams {
+        .request::<SessionAttach>(&SessionAttachParams::new(
             session,
-            after: None,
-            environment: sandbox.client_environment(),
-            setup: SessionSetup::default(),
-        })
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     assert_eq!(reopened.options.added_dirs, projects.to_vec());
@@ -146,15 +144,10 @@ async fn a_lead_starts_no_lead_in_its_own_folder() {
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     // It takes no daemon turns, so no notice of a turn's end follows a result.
     let lead = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: Some("lead".into()),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(Some("lead".into())),
+        )
         .await
         .unwrap()
         .session;
@@ -217,11 +210,11 @@ async fn a_denied_lead_leaves_no_folder() {
     let asked = stopped(&host, &agent).await;
     let request: InputRequestId = serde_json::from_value(asked["inputs"][0]["id"].clone()).unwrap();
     client
-        .request::<SessionAnswer>(&SessionAnswerParams {
-            session: agent.clone(),
+        .request::<SessionAnswer>(&SessionAnswerParams::new(
+            agent.clone(),
             request,
-            answer: InputAnswer::Deny { reason: None },
-        })
+            InputAnswer::Deny { reason: None },
+        ))
         .await
         .unwrap();
     let job = settled_job(&sandbox, &client, &agent).await;

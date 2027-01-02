@@ -131,7 +131,10 @@ mode = "off"
         Ok(self
             .sandbox
             .poll_until("the turn to end", async || {
-                let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+                let jobs = client
+                    .request::<JobList>(&JobListParams::default())
+                    .await
+                    .unwrap();
                 let job = jobs
                     .jobs
                     .into_iter()

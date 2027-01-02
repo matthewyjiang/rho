@@ -42,15 +42,10 @@ async fn new_session_auth(sandbox: &Sandbox, client: &Client, asked: Option<&str
         }));
     }
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .setup(setup),
+        )
         .await
         .unwrap()
         .options
@@ -177,12 +172,7 @@ async fn a_reopened_session_starts_on_the_auth_with_credentials() {
     // Saved, so the unload has a file to reopen.
     sandbox.prompt(&client, &session).await.unwrap();
     settled_job(&sandbox, &client, &session).await;
-    let attach = SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    };
+    let attach = SessionAttachParams::new(session.clone(), sandbox.client_environment());
     let (watcher, _) = sandbox.connect_following().await;
     watcher.request::<SessionAttach>(&attach).await.unwrap();
     watcher

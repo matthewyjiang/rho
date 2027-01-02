@@ -63,11 +63,11 @@ pub trait LinkedService: Send + Sync {
         ready(true)
     }
 
-    /// [`crate::Service::new_session_query`], for `peer`.
+    /// [`crate::Service::new_session`], for `peer`.
     fn new_session(
         &self,
         peer: &DaemonIdentity,
-        query: SessionNewQuery,
+        query: SessionNewParams,
     ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
         let _ = query;
         refused(peer, SESSION_NEW)
@@ -78,7 +78,7 @@ pub trait LinkedService: Send + Sync {
         &self,
         peer: &DaemonIdentity,
         query: SessionPromptQuery,
-    ) -> impl Future<Output = Result<SessionPromptAnswer, RpcError>> + Send {
+    ) -> impl Future<Output = Result<SessionPromptResponse, RpcError>> + Send {
         let _ = query;
         refused(peer, SESSION_PROMPT)
     }
@@ -240,7 +240,7 @@ impl ServiceCall {
         ControlFlow::Break(match self {
             Self::NewSession(query) => answer::<SessionNew, _>(|| linked.new_session(peer, *query)),
             Self::PromptSession(query) => {
-                answer::<SessionPromptAnswered, _>(|| linked.prompt(peer, query))
+                answer::<SessionPrompt, _>(|| linked.prompt(peer, query))
             }
             Self::SteerSession(query) => answer::<SessionSteer, _>(|| linked.steer(peer, query)),
             Self::MarkSession(SessionMarkParams {

@@ -311,7 +311,7 @@
       "description": "How an agent's definition picks its model."
     },
     "AgentNotForSessions": {
-      "description": "The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the\nagent a session would run as, whose definition names another runtime\nthan rho's. Open the session with [`super::SessionNewQuery::runtime`]\nset to `runtime` instead, which runs that runtime's built-in agent.",
+      "description": "The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the\nagent a session would run as, whose definition names another runtime\nthan rho's. Open the session with [`super::SessionNewParams::runtime`]\nset to `runtime` instead, which runs that runtime's built-in agent.",
       "properties": {
         "agent": {
           "description": "The agent, by id.",
@@ -1451,6 +1451,13 @@
     "BackgroundWork": {
       "description": "One piece of a session's background work, as\n[`super::SessionEvent::Background`] lists it.",
       "properties": {
+        "awaited": {
+          "description": "Whether the session waits on it between turns: once it finishes,\nthe daemon or the session's host starts a turn that gives the model\nits result, so while it runs the session does not settle\n([`super::SessionActivity`]), unless its results are held\n([`SESSION_BACKGROUND_HOLD`]). A process started as a service is\nnever awaited: it neither wakes the session nor holds a turn open.\nNor is the work of a session whose prompts hold until their work\nfinishes ([`super::IdleWake::Never`]), which waits on nothing\nbetween turns. Tasks and workflow runs are, and subagents the\ndaemon's turns deliver. So a client that shows sessions from the\njob list tells one whose work it waits on from one that only keeps\na server running. Only [`SESSION_BACKGROUND_LIST`] tells it, and\nnot when the daemon can't tell.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "exit_code": {
           "description": "A process's exit code, once it exited with one.",
           "format": "int32",
@@ -1461,6 +1468,13 @@
         },
         "item": {
           "$ref": "#/$defs/BackgroundItem"
+        },
+        "process_title": {
+          "description": "A process's short name from the agent, not its command\n([`Self::title`]). Only [`SESSION_BACKGROUND_LIST`] and\n[`SESSION_BACKGROUND_ENDED`] tell it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "status": {
           "$ref": "#/$defs/BackgroundStatus"
@@ -6338,7 +6352,7 @@
         },
         {
           "const": "prompt_retries",
-          "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptAnswer::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
+          "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptResponse::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
           "type": "string"
         },
         {
@@ -6353,7 +6367,7 @@
         },
         {
           "const": "job_changes",
-          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
+          "description": "It reads [`super::JobListParams`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
           "type": "string"
         },
         {
@@ -6383,12 +6397,12 @@
         },
         {
           "const": "entry_cursors",
-          "description": "It marks where a session's saved conversation stands in its stream\n([`super::SessionEventEnvelope::after_entry`]) and resumes an attach\nor observe from such an entry\n([`super::SessionAttachQuery::after_entry`]). An earlier daemon\nstamps no event and ignores the field.",
+          "description": "It marks where a session's saved conversation stands in its stream\n([`super::SessionEventParams::after_entry`]) and resumes an attach\nor observe from such an entry\n([`super::SessionAttachParams::after_entry`]). An earlier daemon\nstamps no event and ignores the field.",
           "type": "string"
         },
         {
           "const": "replay_windows",
-          "description": "It bounds a reset to the newest saved entries\n([`super::SessionAttachQuery::window`]) and serves\n[`super::SESSION_HISTORY`]. An earlier daemon ignores the field,\nreplays whole, and answers [`super::SESSION_HISTORY`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It bounds a reset to the newest saved entries\n([`super::SessionAttachParams::window`]) and serves\n[`super::SESSION_HISTORY`]. An earlier daemon ignores the field,\nreplays whole, and answers [`super::SESSION_HISTORY`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -6483,7 +6497,7 @@
         },
         {
           "const": "message_origins",
-          "description": "It reads [`super::SessionPromptQuery::from`] and\n[`super::SessionSteerQuery::from`], and marks each user message\nanother session sent, or rho wrote, with\n[`super::SessionEventEnvelope::origin`] and\n[`super::HistoryEvent::origin`], live and on replay. An earlier daemon\nignores `from` and marks no message, so every user message looks like\nthe person's.",
+          "description": "It reads [`super::SessionPromptQuery::from`] and\n[`super::SessionSteerQuery::from`], and marks each user message\nanother session sent, or rho wrote, with\n[`super::SessionEventParams::origin`] and\n[`super::HistoryEvent::origin`], live and on replay. An earlier daemon\nignores `from` and marks no message, so every user message looks like\nthe person's.",
           "type": "string"
         },
         {
@@ -6518,7 +6532,7 @@
         },
         {
           "const": "machine_starter",
-          "description": "It takes [`super::SessionNewQuery::started_by_machine`] from a\nlinked machine that starts a session with no session of its own, as\nan outside agent's call there does, and reports it as\n[`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]; it lists the\nsessions its own outside agents started on linked machines in\n[`super::SessionListDetailedResponse::remote_by_holder`]. An earlier\ndaemon ignores the field, so a machine sends it only to a daemon\nthat names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.\n\nA daemon of an earlier minor ignores the field, so a machine tells\none that takes it by this name until then.",
+          "description": "It takes [`super::SessionNewParams::started_by_machine`] from a\nlinked machine that starts a session with no session of its own, as\nan outside agent's call there does, and reports it as\n[`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]; it lists the\nsessions its own outside agents started on linked machines in\n[`super::SessionListDetailedResponse::remote_by_holder`]. An earlier\ndaemon ignores the field, so a machine sends it only to a daemon\nthat names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.\n\nA daemon of an earlier minor ignores the field, so a machine tells\none that takes it by this name until then.",
           "type": "string"
         },
         {
@@ -6533,7 +6547,7 @@
         },
         {
           "const": "runtime_options",
-          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewQuery::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists each runtime's\noptions in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
+          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewParams::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists each runtime's\noptions in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
           "type": "string"
         },
         {
@@ -6563,12 +6577,12 @@
         },
         {
           "const": "new_session_permission_mode",
-          "description": "It opens a session in the permission mode\n[`super::SessionNewQuery::permission_mode`] asks for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.\n\nA daemon of an earlier minor ignores the field and opens the session\nin its config's mode, so a client tells one that takes it by this\nname until then.",
+          "description": "It opens a session in the permission mode\n[`super::SessionNewParams::permission_mode`] asks for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.\n\nA daemon of an earlier minor ignores the field and opens the session\nin its config's mode, so a client tells one that takes it by this\nname until then.",
           "type": "string"
         },
         {
           "const": "answer_fingerprints",
-          "description": "It checks the fingerprint an answer echoes\n([`super::SessionAnswerQuery::fingerprint`]) against the open\nrequest, refusing a mismatch as\n[`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores\nthe field and takes the answer unchecked, so a client sends an\nanswer from a push notification only on a connection whose hello\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AnswerFingerprints feature gate; every daemon checks an answer's fingerprint.\n\nA daemon of an earlier minor takes a fingerprinted answer unchecked,\nso a client tells one that checks it by this name until then.",
+          "description": "It checks the fingerprint an answer echoes\n([`super::SessionAnswerParams::fingerprint`]) against the open\nrequest, refusing a mismatch as\n[`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores\nthe field and takes the answer unchecked, so a client sends an\nanswer from a push notification only on a connection whose hello\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AnswerFingerprints feature gate; every daemon checks an answer's fingerprint.\n\nA daemon of an earlier minor takes a fingerprinted answer unchecked,\nso a client tells one that checks it by this name until then.",
           "type": "string"
         },
         {
@@ -6673,7 +6687,7 @@
         },
         {
           "const": "repo_worktrees",
-          "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewQuery::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
+          "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewParams::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
           "type": "string"
         },
         {
@@ -7856,6 +7870,13 @@
     "EndedBackgroundWork": {
       "description": "One piece of a session's ended background work: as the session's\nbackground work listed it last, and when it ran.",
       "properties": {
+        "awaited": {
+          "description": "Whether the session waits on it between turns: once it finishes,\nthe daemon or the session's host starts a turn that gives the model\nits result, so while it runs the session does not settle\n([`super::SessionActivity`]), unless its results are held\n([`SESSION_BACKGROUND_HOLD`]). A process started as a service is\nnever awaited: it neither wakes the session nor holds a turn open.\nNor is the work of a session whose prompts hold until their work\nfinishes ([`super::IdleWake::Never`]), which waits on nothing\nbetween turns. Tasks and workflow runs are, and subagents the\ndaemon's turns deliver. So a client that shows sessions from the\njob list tells one whose work it waits on from one that only keeps\na server running. Only [`SESSION_BACKGROUND_LIST`] tells it, and\nnot when the daemon can't tell.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "ended_at": {
           "description": "Unix time, in seconds, when the daemon saw it end. Absent for\n[`BackgroundStatus::Lost`] work, whose end it never saw.",
           "format": "uint64",
@@ -7877,7 +7898,7 @@
           "$ref": "#/$defs/BackgroundItem"
         },
         "process_title": {
-          "description": "A process's short name from the agent, not its command ([`BackgroundWork::title`]).",
+          "description": "A process's short name from the agent, not its command\n([`Self::title`]). Only [`SESSION_BACKGROUND_LIST`] and\n[`SESSION_BACKGROUND_ENDED`] tell it.",
           "type": [
             "string",
             "null"
@@ -7923,7 +7944,7 @@
       "type": "object"
     },
     "EntryId": {
-      "description": "One saved entry of a session's conversation, as\n[`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)\nnames it. Opaque, and the same on every load of the session, so a client\nkeeps it across unloads and daemon restarts. Entries have an order, the\nconversation's, but their ids do not show it: compare none.",
+      "description": "One saved entry of a session's conversation, as\n[`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)\nnames it. Opaque, and the same on every load of the session, so a client\nkeeps it across unloads and daemon restarts. Entries have an order, the\nconversation's, but their ids do not show it: compare none.",
       "type": "string"
     },
     "EnvironmentOverride": {
@@ -11066,7 +11087,7 @@
       "type": "object"
     },
     "HistoryEvent": {
-      "description": "One event of a [`SESSION_HISTORY`] page: what a\n[`super::SessionEventEnvelope`] carries of a replayed event, without the\nsession, which the request named, or a seq, which saved entries have\nnone of.",
+      "description": "One event of a [`SESSION_HISTORY`] page: what a\n[`super::SessionEventParams`] carries of a replayed event, without the\nsession, which the request named, or a seq, which saved entries have\nnone of.",
       "properties": {
         "about": {
           "anyOf": [
@@ -11088,10 +11109,10 @@
               "type": "null"
             }
           ],
-          "description": "As [`super::SessionEventEnvelope::after_entry`]."
+          "description": "As [`super::SessionEventParams::after_entry`]."
         },
         "at": {
-          "description": "As [`super::SessionEventEnvelope::at`].",
+          "description": "As [`super::SessionEventParams::at`].",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -11122,7 +11143,7 @@
               "type": "null"
             }
           ],
-          "description": "As [`super::SessionEventEnvelope::notification`]."
+          "description": "As [`super::SessionEventParams::notification`]."
         },
         "origin": {
           "anyOf": [
@@ -11133,7 +11154,7 @@
               "type": "null"
             }
           ],
-          "description": "As [`super::SessionEventEnvelope::origin`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin."
+          "description": "As [`super::SessionEventParams::origin`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin."
         }
       },
       "required": [
@@ -13035,7 +13056,7 @@
       "description": "Params of [`JOB_CHANGED`]: what changed in the jobs the connection's\nfollowing [`JOB_LIST`] lists since its answer or the last notification.\nThe daemon sends one when a job is added, moves or is forgotten, about\nevery half second while a job's `live` state changes, and none when\nnothing changed.",
       "properties": {
         "jobs": {
-          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does, unless the\nclient counts that time itself ([`JobListQuery::counts_turn_time`]).",
+          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does, unless the\nclient counts that time itself ([`JobListParams::counts_turn_time`]).",
           "items": {
             "$ref": "#/$defs/JobSummary"
           },
@@ -13080,8 +13101,8 @@
       ],
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
-    "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+    "JobListParams": {
+      "description": "Params of [`JOB_LIST`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.",
       "properties": {
         "counts_turn_time": {
           "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
@@ -13345,7 +13366,7 @@
               "type": "null"
             }
           ],
-          "description": "The session of another machine that started this one's session, for\na [`JobKind::Session`] job a linked machine started through session\ncontrol ([`super::SessionNewQuery::started_by`]); `parent` is then\n`None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address."
+          "description": "The session of another machine that started this one's session, for\na [`JobKind::Session`] job a linked machine started through session\ncontrol ([`super::SessionNewParams::started_by`]); `parent` is then\n`None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address."
         },
         "prompted_by": {
           "anyOf": [
@@ -13409,7 +13430,7 @@
               "type": "null"
             }
           ],
-          "description": "The linked machine that started this one's session with no session\nof its own, for a [`JobKind::Session`] job an outside agent there\nstarted through session control\n([`super::SessionNewQuery::started_by_machine`]); `parent` and\n`parent_address` are then `None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine."
+          "description": "The linked machine that started this one's session with no session\nof its own, for a [`JobKind::Session`] job an outside agent there\nstarted through session control\n([`super::SessionNewParams::started_by_machine`]); `parent` and\n`parent_address` are then `None`. Absent for every other job.\n\nNEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine."
         },
         "state": {
           "$ref": "#/$defs/JobState"
@@ -14445,49 +14466,6 @@
       ],
       "type": "object"
     },
-    "ListedBackgroundWork": {
-      "description": "One piece of a session's background work, [`BackgroundWork`] flat, with\nits optional process name and whether the session waits on it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
-      "properties": {
-        "awaited": {
-          "description": "Whether the session waits on it between turns: once it finishes,\nthe daemon or the session's host starts a turn that gives the model\nits result, so while it runs the session does not settle\n([`super::SessionActivity`]), unless its results are held\n([`SESSION_BACKGROUND_HOLD`]). A process started as a service is\nnever awaited: it neither wakes the session nor holds a turn open.\nNor is the work of a session whose prompts hold until their work\nfinishes ([`super::IdleWake::Never`]), which waits on nothing\nbetween turns. Tasks and workflow runs are, and subagents the\ndaemon's turns deliver. So a client that shows sessions from the\njob list tells one whose work it waits on from one that only keeps\na server running. Absent when the daemon can't tell, as one that\npredates it, which a client reads as not knowing.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "exit_code": {
-          "description": "A process's exit code, once it exited with one.",
-          "format": "int32",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "item": {
-          "$ref": "#/$defs/BackgroundItem"
-        },
-        "process_title": {
-          "description": "A process's short name from the agent, not its command ([`BackgroundWork::title`]).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "status": {
-          "$ref": "#/$defs/BackgroundStatus"
-        },
-        "title": {
-          "description": "What it shows as: a process's command line, a workflow's name, a\nsubagent's title.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "item",
-        "title",
-        "status"
-      ],
-      "type": "object"
-    },
     "ListedForge": {
       "description": "The forge that serves one host on the daemon's machine.",
       "properties": {
@@ -14529,117 +14507,6 @@
         "kind",
         "source",
         "state"
-      ],
-      "type": "object"
-    },
-    "ListedProcess": {
-      "description": "A process in a [`SessionProcessesAnswer`]. Older daemons send neither\n`title` nor `preview`.",
-      "properties": {
-        "command": {
-          "description": "The command line it runs.",
-          "type": "string"
-        },
-        "elapsed_seconds": {
-          "description": "Seconds since it started; for one that ended, until it ended.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "exit_code": {
-          "description": "Its exit code, once it ended with one.",
-          "format": "int32",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "id": {
-          "description": "The id the session's `process` tool names it by.",
-          "type": "string"
-        },
-        "preview": {
-          "description": "The tail of the last nonblank retained output line, independent of\nthe requested cursor. Absent when there is no such output.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "quiet_seconds": {
-          "description": "Seconds since its last output. Absent before any output and once\nit ended.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "state": {
-          "$ref": "#/$defs/ProcessState"
-        },
-        "title": {
-          "description": "The agent's short name, separate from the command.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "command",
-        "state",
-        "elapsed_seconds"
-      ],
-      "type": "object"
-    },
-    "ListedProcessOutput": {
-      "description": "[`ProcessOutput`] with the same display metadata as the process list.",
-      "properties": {
-        "chunks": {
-          "items": {
-            "$ref": "#/$defs/ProcessChunk"
-          },
-          "type": "array"
-        },
-        "first_cursor": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "next_cursor": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "process": {
-          "$ref": "#/$defs/ListedProcess"
-        }
-      },
-      "required": [
-        "process",
-        "first_cursor",
-        "next_cursor",
-        "chunks"
-      ],
-      "type": "object"
-    },
-    "ListedSessionBackground": {
-      "description": "One loaded session's background work, in a\n[`SessionBackgroundListAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.",
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "work": {
-          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
-          "items": {
-            "$ref": "#/$defs/ListedBackgroundWork"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "session",
-        "work"
       ],
       "type": "object"
     },
@@ -18695,7 +18562,7 @@
       "type": "string"
     },
     "NotificationInfo": {
-      "description": "The typed side of one notification card.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventEnvelope::notification.\n\n`NotificationCard` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change; until then this rides\nbeside the card's event. Saved cards already store these fields flat\nbeside the card's own, as `NotificationCard` will hold them.",
+      "description": "The typed side of one notification card.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventParams::notification.\n\n`NotificationCard` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change; until then this rides\nbeside the card's event. Saved cards already store these fields flat\nbeside the card's own, as `NotificationCard` will hold them.",
       "properties": {
         "answers": {
           "description": "What was answered, on a [`NotificationSubject::Answer`] card, in the\norder to show it. Several may share a question, as the controls in\none section of a surface do, so it is no key. Empty on every other\ncard, for a question that was declined, dismissed or left blank, and\non a card from, or saved by, a daemon built before cards had it: show\nthe card's title and body then.",
@@ -20599,6 +20466,41 @@
         "cursor",
         "stream",
         "text"
+      ],
+      "type": "object"
+    },
+    "ProcessOutput": {
+      "description": "A process and the output the session retains of it from a cursor on.",
+      "properties": {
+        "chunks": {
+          "description": "The retained chunks from [`ProcessOutputParams::from`] on, in order.",
+          "items": {
+            "$ref": "#/$defs/ProcessChunk"
+          },
+          "type": "array"
+        },
+        "first_cursor": {
+          "description": "The cursor of the oldest chunk the session still retains. Above 0,\nearlier output was evicted, and a client drops the chunks it holds\nbelow it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next_cursor": {
+          "description": "What to send as [`ProcessOutputParams::from`] to read on from here.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "process": {
+          "$ref": "#/$defs/SessionProcess",
+          "description": "The process as it is now, also once it left\n[`SessionProcessesResponse::processes`]."
+        }
+      },
+      "required": [
+        "process",
+        "first_cursor",
+        "next_cursor",
+        "chunks"
       ],
       "type": "object"
     },
@@ -22863,7 +22765,7 @@
       "oneOf": [
         {
           "const": "tail",
-          "description": "The events after the client's cursor follow, or, when the answer\nnames [`super::SessionAttachAnswer::resumed_after`], those after\nthat entry ([`super::SessionAttachAnswer::start`]).",
+          "description": "The events after the client's cursor follow, or, when the answer\nnames [`super::SessionAttachResponse::resumed_after`], those after\nthat entry ([`super::SessionAttachResponse::start`]).",
           "type": "string"
         },
         {
@@ -22874,7 +22776,7 @@
       ]
     },
     "ReplayWindow": {
-      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large. It does not count what a surface shown whole\nadds ([`super::ToolContent::Surface`]).\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachAnswer::earlier`] as its `after_entry`.",
+      "description": "How much of a session's saved conversation a reset replays: the newest\nentries whose events fit in `max_bytes`, counting each event's `event`\nand `notification` as JSON as it is sent, with its tool output deferred\nwhen the query asked ([`super::ToolOutputDeferral`]), and at least the\nnewest one, however large. It does not count what a surface shown whole\nadds ([`super::ToolContent::Surface`]).\nThe events since the last save, the turn in progress among them, follow\nwhole, outside the budget. The window's first saved-conversation event\ncarries [`SessionAttachResponse::earlier`] as its `after_entry`.",
       "properties": {
         "max_bytes": {
           "format": "uint64",
@@ -23432,7 +23334,7 @@
               "type": "null"
             }
           ],
-          "description": "The options a person chooses for a session on it\n([`super::SessionNewQuery::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
+          "description": "The options a person chooses for a session on it\n([`super::SessionNewParams::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
         },
         "permission_modes": {
           "description": "The permission modes a session a person opens on it takes, with no\n`parent` and no grant that limits it, strictest first, in the order\n[`super::PermissionModeChange`] ranks them: every mode for rho's own\nloop, and for another runtime those its built-in agent takes. Rho's\nleaves out `Auto` while the config names no permission classifier\nmodel: a [`super::SESSION_NEW`] that would run in `Auto` is then\nrefused with [`crate::ErrorCode::SessionOpenFailed`], even when `Auto`\nis the default. A session nobody attends, one another session starts\nor one opened under such a grant may take fewer: Claude Code's takes no\nSupervised. A [`super::SESSION_NEW`] in a mode its runtime does not\ntake is refused with\n[`crate::ErrorCode::PermissionModeUnsupported`]. Empty for a runtime\nthat takes none. Absent for a runtime the daemon cannot tell, as\nwhen its config does not load, and from a daemon of an earlier\nminor.",
@@ -23758,7 +23660,7 @@
           ]
         },
         "id": {
-          "description": "What a session names it by, in\n[`super::SessionNewQuery::runtime_options`].",
+          "description": "What a session names it by, in\n[`super::SessionNewParams::runtime_options`].",
           "type": "string"
         },
         "name": {
@@ -24404,8 +24306,8 @@
       ],
       "type": "object"
     },
-    "SessionAnswerQuery": {
-      "description": "What [`SESSION_ANSWER`]'s params carry: [`SessionAnswerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionAnswerParams`] answers unchecked; one that sends\nthis type asks with [`super::SessionAnswerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add fingerprint to SessionAnswerParams and remove SessionAnswerQuery, SessionAnswerQueried and Service::answer_session_query.\n\n`SessionAnswerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_ANSWER`]'s params as this type.",
+    "SessionAnswerParams": {
+      "description": "Params of [`SESSION_ANSWER`].",
       "properties": {
         "answer": {
           "$ref": "#/$defs/InputAnswer",
@@ -24493,8 +24395,88 @@
       "description": "Result of [`SESSION_ANSWER`]: the answer won, and the daemon handed it\nto the turn. An answer that lost, to another client's or to the turn\nwithdrawing the request, is [`crate::ErrorCode::InputNotOpen`]. A turn\nthat stops waiting at the same moment, because it was cancelled or the\ntool that asked gave up, ignores an answer that won.",
       "type": "object"
     },
-    "SessionAttachAnswer": {
-      "description": "What a [`super::SESSION_ATTACH`] or [`super::SESSION_OBSERVE`] answer\ncarries: [`SessionAttachResponse`], flat, and what that struct cannot take\nin a protocol minor. A client that reads only [`SessionAttachResponse`]\nignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes both methods' result as this type.",
+    "SessionAttachParams": {
+      "description": "Params of [`SESSION_ATTACH`].",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last event this client has, to resume after it. Absent, from\nanother stream, or older than the daemon keeps: [`Replay::Reset`],\nunless [`Self::after_entry`] resumes it."
+        },
+        "after_entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last [`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)\nthe stream sent this client (not one a [`super::SESSION_HISTORY`] page\ncarried), to resume after it when [`Self::after`] cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`super::ReplayStart::AfterEntry`] ([`SessionAttachResponse::start`]). An entry\nthe session's conversation no longer holds, as after a rewind,\nresets. A daemon that does not name\n[`super::DaemonFeature::EntryCursors`] ignores it."
+        },
+        "defer_tool_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolOutputDeferral"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Leaves large tool output out of the replay and the live events that\nfollow, for [`super::SESSION_TOOL_OUTPUT`] to fetch\n([`super::ToolOutputDeferral`]); absent, every item comes whole. It\nholds until the client attaches or observes the session again. A\ndaemon that does not name [`super::DaemonFeature::DeferredToolOutput`]\nignores it, as does a session an agent runtime ran."
+        },
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment",
+          "description": "The environment the session opens with if this attach reopens it\n(#1661): its processes run with it until a prompt brings another.\nA session the daemon has loaded keeps its own."
+        },
+        "known_surfaces": {
+          "description": "IDs of the surfaces this client still has for this session, not every\nsurface it has seen. On a resume the first update to a missing surface\ncarries it whole. An empty list means none; omit to receive updates\nunchanged. Resets and older daemons ignore this field.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "setup": {
+          "$ref": "#/$defs/SessionSetup",
+          "description": "The client's choices for the session if this attach reopens it. A\nsession the daemon has loaded keeps its own, and one a prompt\nreopened has none."
+        },
+        "unattended": {
+          "description": "As [`super::SessionNewParams::unattended`], for a session this attach\nreopens. One that is loaded is attached to as it is.",
+          "type": "boolean"
+        },
+        "window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bounds a reset to the newest entries ([`super::ReplayWindow`]). A resume\nfrom `after_entry` that would send more than such a reset resets this\nway instead; one that would not resumes, even when the newest entry\nalone is past the window. Absent, a reset replays the whole\nconversation. A daemon that does not name\n[`super::DaemonFeature::ReplayWindows`] ignores it, as does a session\nan agent runtime ran, which saves no entries."
+        }
+      },
+      "required": [
+        "session",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "SessionAttachResponse": {
+      "description": "Result of [`SESSION_ATTACH`] and [`SESSION_OBSERVE`]. The session's\nevents then arrive as [`SESSION_EVENT`] notifications, never before this\nresponse. Attaching or observing again on the same connection replaces\nthe earlier attachment.",
       "properties": {
         "background": {
           "description": "The session's background work when the attachment began; a later\n[`super::SessionEvent::Background`] replaces it.",
@@ -24512,7 +24494,7 @@
               "type": "null"
             }
           ],
-          "description": "Set on a [`super::Replay::Reset`] a [`ReplayWindow`] bounded, when it\nleft older saved entries out: those up to and including this one,\nwhich [`SESSION_HISTORY`] pages back through from `through: earlier`.\nAbsent on every tail, and on a reset that starts at the session's\nbeginning."
+          "description": "Set on a [`super::Replay::Reset`] a [`super::ReplayWindow`] bounded, when it\nleft older saved entries out: those up to and including this one,\nwhich [`super::SESSION_HISTORY`] pages back through from `through: earlier`.\nAbsent on every tail, and on a reset that starts at the session's\nbeginning."
         },
         "inputs": {
           "description": "The input requests open when the attachment began, oldest first:\nwhat a client may answer even when the replay no longer holds the\nevents that opened them (#1660). The replay may repeat some; an\ninput request's id names it.",
@@ -24541,7 +24523,7 @@
               "type": "null"
             }
           ],
-          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`].\n\nNEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse."
+          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`]."
         },
         "replay": {
           "$ref": "#/$defs/Replay"
@@ -24614,83 +24596,23 @@
       ],
       "type": "object"
     },
-    "SessionAttachQuery": {
-      "description": "What [`super::SESSION_ATTACH`] reads: [`SessionAttachParams`], flat, and\nwhat that struct cannot take in a protocol minor. A daemon that reads\nonly [`SessionAttachParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionAttachParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_ATTACH`] with this type, and a client sends\nit with [`super::SessionAttachQueried`].",
+    "SessionBackground": {
+      "description": "One loaded session's background work.",
       "properties": {
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Cursor"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The last event this client has, to resume after it. Absent, from\nanother stream, or older than the daemon keeps: [`Replay::Reset`],\nunless the query's entry resumes it\n([`super::SessionAttachQuery::after_entry`])."
-        },
-        "after_entry": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EntryId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The last [`SessionEventEnvelope::after_entry`](super::SessionEventEnvelope::after_entry)\nthe stream sent this client (not one a [`SESSION_HISTORY`] page\ncarried), to resume after it when `params.after` cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`ReplayStart::AfterEntry`] ([`SessionAttachAnswer::start`]). An entry\nthe session's conversation no longer holds, as after a rewind,\nresets. A daemon that does not name\n[`super::DaemonFeature::EntryCursors`] ignores it."
-        },
-        "defer_tool_output": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ToolOutputDeferral"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Leaves large tool output out of the replay and the live events that\nfollow, for [`super::SESSION_TOOL_OUTPUT`] to fetch\n([`super::ToolOutputDeferral`]); absent, every item comes whole. It\nholds until the client attaches or observes the session again. A\ndaemon that does not name [`super::DaemonFeature::DeferredToolOutput`]\nignores it, as does a session an agent runtime ran."
-        },
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment",
-          "description": "The environment the session opens with if this attach reopens it\n(#1661): its processes run with it until a prompt brings another.\nA session the daemon has loaded keeps its own."
-        },
-        "known_surfaces": {
-          "description": "IDs of the surfaces this client still has for this session, not every\nsurface it has seen. On a resume the first update to a missing surface\ncarries it whole. An empty list means none; omit to receive updates\nunchanged. Resets and older daemons ignore this field.",
-          "items": {
-            "type": "string"
-          },
-          "type": [
-            "array",
-            "null"
-          ],
-          "uniqueItems": true
-        },
         "session": {
           "$ref": "#/$defs/SessionId"
         },
-        "setup": {
-          "$ref": "#/$defs/SessionSetup",
-          "description": "The client's choices for the session if this attach reopens it. A\nsession the daemon has loaded keeps its own, and one a prompt\nreopened has none."
-        },
-        "unattended": {
-          "description": "As [`super::SessionNewQuery::unattended`], for a session this attach\nreopens. One that is loaded is attached to as it is.",
-          "type": "boolean"
-        },
-        "window": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReplayWindow"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Bounds a reset to the newest entries ([`ReplayWindow`]). A resume\nfrom `after_entry` that would send more than such a reset resets this\nway instead; one that would not resumes, even when the newest entry\nalone is past the window. Absent, a reset replays the whole\nconversation. A daemon that does not name\n[`super::DaemonFeature::ReplayWindows`] ignores it, as does a session\nan agent runtime ran, which saves no entries."
+        "work": {
+          "description": "What still runs, and what ended whose result the session's model has\nnot been given, as [`super::SessionEvent::Background`] lists it;\nnever empty. [`BackgroundStatus::is_running`] tells which runs.",
+          "items": {
+            "$ref": "#/$defs/BackgroundWork"
+          },
+          "type": "array"
         }
       },
       "required": [
         "session",
-        "environment"
+        "work"
       ],
       "type": "object"
     },
@@ -24751,13 +24673,17 @@
       "description": "Result of [`SESSION_BACKGROUND_HOLD`]: the session's results wait for\nits next turn.",
       "type": "object"
     },
-    "SessionBackgroundListAnswer": {
-      "description": "What a [`SESSION_BACKGROUND_LIST`] answer carries: each loaded\nsession's background work, its process names and which items it waits on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add awaited and process_title to BackgroundWork and remove SessionBackgroundListAnswer, ListedSessionBackground, ListedBackgroundWork, SessionBackgroundListAnswered and Service::answer_session_background_list.\n\n`BackgroundWork`, `SessionBackground` and\n`SessionBackgroundListResponse` have only public fields and are not\n`#[non_exhaustive]`, so a field is a major change. Until then this type\nis `SessionBackgroundListResponse` with what `BackgroundWork` cannot\ntake beside each item, and the schema publishes\n[`SESSION_BACKGROUND_LIST`]'s result as it. A client that reads only\n`SessionBackgroundListResponse` ignores the rest; one that reads this\ntype asks with [`super::SessionBackgroundListAnswered`].",
+    "SessionBackgroundListParams": {
+      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
+      "type": "object"
+    },
+    "SessionBackgroundListResponse": {
+      "description": "Result of [`SESSION_BACKGROUND_LIST`]: a point-in-time read, not a\nsubscription.",
       "properties": {
         "sessions": {
           "description": "Each loaded session with background work, by session id. A session\nabsent here has none, or is not loaded. A subagent's session lists\nnone while its run is under way; the run is a\n[`BackgroundItem::Subagent`] of its parent's.",
           "items": {
-            "$ref": "#/$defs/ListedSessionBackground"
+            "$ref": "#/$defs/SessionBackground"
           },
           "type": "array"
         }
@@ -24765,10 +24691,6 @@
       "required": [
         "sessions"
       ],
-      "type": "object"
-    },
-    "SessionBackgroundListParams": {
-      "description": "Params of [`SESSION_BACKGROUND_LIST`].",
       "type": "object"
     },
     "SessionBackgroundStopParams": {
@@ -24842,8 +24764,8 @@
       ],
       "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
     },
-    "SessionCancelQuery": {
-      "description": "What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,\nand what that struct cannot take in a protocol minor.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.\n\n`SessionCancelParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_CANCEL`]'s params as this type.",
+    "SessionCancelParams": {
+      "description": "Params of [`SESSION_CANCEL`].",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -25301,7 +25223,7 @@
           "type": "object"
         },
         {
-          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewQuery::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default, and a client that changes one option sends the\nothers the session has ([`super::SessionEvent::RuntimeOptions`]),\nalso those [`super::RuntimeInfo::options`] does not list. It is\nrefused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on a value the agent does not take, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
+          "description": "Replace the options the session's runtime's agent opens it with, as\n[`super::SessionNewParams::runtime_options`] sets them: `options`\nbecomes the whole set, so an empty one leaves every option at the\nagent's default, and a client that changes one option sends the\nothers the session has ([`super::SessionEvent::RuntimeOptions`]),\nalso those [`super::RuntimeInfo::options`] does not list. It is\nrefused, as\n[`crate::ErrorCode::InvalidParams`], as that field's options are. A\nsession takes it only until a turn's prompt first reaches its agent,\nwhich opens the agent's session on them (a turn that fails before,\nas on a value the agent does not take, leaves them to change):\nafter that, and on rho's own loop, it is\n[`crate::ErrorCode::EngineUnsupported`] for\n[`super::SessionCapability::RuntimeOptions`], whose reason names the\noptions. Clients see the session's options as\n[`super::SessionEvent::RuntimeOptions`].",
           "properties": {
             "kind": {
               "const": "runtime_options",
@@ -25750,7 +25672,7 @@
           "type": "object"
         },
         {
-          "description": "A user message, whole. Who wrote it, when the person did not, rides\nbeside it ([`super::SessionEventEnvelope::origin`]).",
+          "description": "A user message, whole. Who wrote it, when the person did not, rides\nbeside it ([`super::SessionEventParams::origin`]).",
           "properties": {
             "content": {
               "items": {
@@ -26385,7 +26307,7 @@
           "type": "object"
         },
         {
-          "description": "The options the session's runtime's agent opens it with\n([`super::SessionNewQuery::runtime_options`]), by option id: every\none, an option left out keeping the agent's default. Every reset\nreplay of a session of another runtime than rho's sends it right\nafter [`Self::Engine`], and a\n[`super::SessionChange::RuntimeOptions`] sends it again. A session on\nrho's own loop, or of a daemon that does not name\n[`super::DaemonFeature::RuntimeOptions`], sends none.",
+          "description": "The options the session's runtime's agent opens it with\n([`super::SessionNewParams::runtime_options`]), by option id: every\none, an option left out keeping the agent's default. Every reset\nreplay of a session of another runtime than rho's sends it right\nafter [`Self::Engine`], and a\n[`super::SessionChange::RuntimeOptions`] sends it again. A session on\nrho's own loop, or of a daemon that does not name\n[`super::DaemonFeature::RuntimeOptions`], sends none.",
           "properties": {
             "options": {
               "additionalProperties": {
@@ -26519,7 +26441,7 @@
         },
         {
           "$ref": "#/$defs/SessionQueue",
-          "description": "The session's queue changed: all of it, replacing the last one this\nstream or the attach answer ([`super::SessionAttachAnswer::queue`])\ngave.",
+          "description": "The session's queue changed: all of it, replacing the last one this\nstream or the attach answer ([`super::SessionAttachResponse::queue`])\ngave.",
           "properties": {
             "type": {
               "const": "queue",
@@ -26561,8 +26483,8 @@
       ],
       "description": "One thing that happened in a session."
     },
-    "SessionEventEnvelope": {
-      "description": "What a [`SESSION_EVENT`] notification carries: [`SessionEventParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionEventParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.\n\n`SessionEventParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_EVENT`] with this type, and [`crate::Notifications`]\nyields [`SessionEventParams`] unless a client opts into this type with\n[`crate::Notifications::with_session_event_envelopes`].",
+    "SessionEventParams": {
+      "description": "Params of the [`SESSION_EVENT`] notification.",
       "properties": {
         "about": {
           "anyOf": [
@@ -26584,7 +26506,7 @@
               "type": "null"
             }
           ],
-          "description": "Set when the events before this one show the session's saved\nconversation up to and including this entry, and nothing saved after\nit: in a replay, on the event after a saved entry once every event\nof it went out (a call's open waits for its result, so an entry\nbetween the two gets none), the newest where several meet, and on\nthe first event of a replay that starts after an entry, with that\nentry or a later one; live, on the first event after the daemon\nsaved, which it does before it sends a turn's\n[`SessionEvent::TurnEnded`]. A client keeps the last one the stream\nsent as a cursor that outlasts the stream\n([`super::SessionAttachQuery::after_entry`]). Only a daemon that names\n[`super::DaemonFeature::EntryCursors`] sends it."
+          "description": "Set when the events before this one show the session's saved\nconversation up to and including this entry, and nothing saved after\nit: in a replay, on the event after a saved entry once every event\nof it went out (a call's open waits for its result, so an entry\nbetween the two gets none), the newest where several meet, and on\nthe first event of a replay that starts after an entry, with that\nentry or a later one; live, on the first event after the daemon\nsaved, which it does before it sends a turn's\n[`SessionEvent::TurnEnded`]. A client keeps the last one the stream\nsent as a cursor that outlasts the stream\n([`super::SessionAttachParams::after_entry`]). Only a daemon that names\n[`super::DaemonFeature::EntryCursors`] sends it."
         },
         "at": {
           "description": "When the event happened, in unix milliseconds. A replay sends the\ntime the event first had: a buffered event's own, and a saved row's\nas the session file keeps it, to the second, which the rows one step\nsaved share. Absent when the daemon does not know it, as for the\nstate a reset replays ahead of the transcript.",
@@ -26618,7 +26540,7 @@
               "type": "null"
             }
           ],
-          "description": "Who wrote the [`SessionEvent::UserMessage`] beside it, when the\nperson did not: another session ([`super::SessionPromptQuery::from`]), or\nrho itself. Live and replayed alike. Absent beside any other event,\nbeside the person's own message, and from a daemon that does not\nname [`super::DaemonFeature::MessageOrigins`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.\n\n[`SessionEvent::UserMessage`]'s fields are public and the variant is\nnot `#[non_exhaustive]`, so a field is a major change; until then the\norigin rides beside the event."
+          "description": "Who wrote the [`SessionEvent::UserMessage`] beside it, when the\nperson did not: another session ([`super::SessionPromptQuery::from`]), or\nrho itself. Live and replayed alike. Absent beside any other event,\nbeside the person's own message, and from a daemon that does not\nname [`super::DaemonFeature::MessageOrigins`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin.\n\n[`SessionEvent::UserMessage`]'s fields are public and the variant is\nnot `#[non_exhaustive]`, so a field is a major change; until then the\norigin rides beside the event."
         },
         "seq": {
           "$ref": "#/$defs/Seq",
@@ -26838,7 +26760,7 @@
               "type": "null"
             }
           ],
-          "description": "The most permissive mode a session this turn starts may run in, and\none it prompts may be running in: the mode a linked machine's grant\nallows, carried down the line it started. A session asked to open\nabove it ([`super::SessionNewQuery::permission_mode`]) is refused,\none that would open above it otherwise opens in the most permissive\nmode it offers within it, and a prompt of one running above it is\nrefused. Absent for no limit."
+          "description": "The most permissive mode a session this turn starts may run in, and\none it prompts may be running in: the mode a linked machine's grant\nallows, carried down the line it started. A session asked to open\nabove it ([`super::SessionNewParams::permission_mode`]) is refused,\none that would open above it otherwise opens in the most permissive\nmode it offers within it, and a prompt of one running above it is\nrefused. Absent for no limit."
         },
         "origin": {
           "anyOf": [
@@ -26874,7 +26796,7 @@
               "type": "null"
             }
           ],
-          "description": "As [`SessionAttachQuery::defer_tool_output`], for the page's events."
+          "description": "As [`SessionAttachParams::defer_tool_output`], for the page's events."
         },
         "max_bytes": {
           "description": "How many bytes of events to send, counted as [`ReplayWindow`]\ncounts them: the newest whole entries through `through` that fit,\nand at least one. A page also stops before an entry that would take\nit past one message ([`crate::MAX_LINE_BYTES`]); an entry too large\nfor a message alone is sent as a [`SessionEvent::Notice`] that says\nso, so paging goes on past it.",
@@ -26898,7 +26820,7 @@
         },
         "through": {
           "$ref": "#/$defs/EntryId",
-          "description": "The newest entry to send: an answer's [`SessionAttachAnswer::earlier`]\nor [`SessionHistoryResponse::earlier`]."
+          "description": "The newest entry to send: an answer's [`SessionAttachResponse::earlier`]\nor [`SessionHistoryResponse::earlier`]."
         }
       },
       "required": [
@@ -27400,8 +27322,8 @@
       ],
       "type": "object"
     },
-    "SessionMcpInventoryAnswer": {
-      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+    "SessionMcpInventory": {
+      "description": "Result of [`SESSION_MCP`]: a point-in-time inventory, not a subscription.",
       "properties": {
         "config_path": {
           "description": "The configuration file the session was opened with, not the client's.",
@@ -27414,12 +27336,12 @@
         "servers": {
           "description": "Configured servers in inventory order, including disabled and failed ones.",
           "items": {
-            "$ref": "#/$defs/SessionMcpServerAnswer"
+            "$ref": "#/$defs/SessionMcpServer"
           },
           "type": "array"
         },
         "tool_sources_loading": {
-          "description": "Whether the session still loads the tool sources it opened with, its\nMCP servers and OpenAPI sources. Its prompts wait until it has. No\nserver reads [`super::SessionMcpStatus::Connecting`] for an OpenAPI source,\nso this is the only sign that one loads.",
+          "description": "Whether the session still loads the tool sources it opened with, its\nMCP servers and OpenAPI sources. Its prompts wait until it has. No\nserver reads [`SessionMcpStatus::Connecting`] for an OpenAPI source,\nso this is the only sign that one loads.",
           "type": "boolean"
         }
       },
@@ -27529,24 +27451,6 @@
       ],
       "type": "object"
     },
-    "SessionMcpReloadAnswer": {
-      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
-      "properties": {
-        "inventory": {
-          "$ref": "#/$defs/SessionMcpInventoryAnswer",
-          "description": "The session's MCP inventory afterwards, as [`super::SESSION_MCP`] reads it."
-        },
-        "outcome": {
-          "$ref": "#/$defs/SessionMcpReloadOutcome",
-          "description": "What the reload did, or why it did nothing."
-        }
-      },
-      "required": [
-        "outcome",
-        "inventory"
-      ],
-      "type": "object"
-    },
     "SessionMcpReloadOutcome": {
       "anyOf": [
         {
@@ -27627,6 +27531,24 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "SessionMcpReloadResponse": {
+      "description": "Result of [`SESSION_MCP_RELOAD`].",
+      "properties": {
+        "inventory": {
+          "$ref": "#/$defs/SessionMcpInventory",
+          "description": "The session's MCP inventory afterwards, as [`SESSION_MCP`] reads it."
+        },
+        "outcome": {
+          "$ref": "#/$defs/SessionMcpReloadOutcome",
+          "description": "What the reload did, or why it did nothing."
+        }
+      },
+      "required": [
+        "outcome",
+        "inventory"
       ],
       "type": "object"
     },
@@ -27792,8 +27714,8 @@
       ],
       "type": "object"
     },
-    "SessionMcpServerAnswer": {
-      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, the stored secrets it waits for, and its tools.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+    "SessionMcpServer": {
+      "description": "One configured MCP server and its session-owned status.",
       "properties": {
         "detail": {
           "description": "Human-readable transport, errors, exported tools, live changes, prompts\nand resources. Presentation only: clients must not parse this text.",
@@ -27815,7 +27737,7 @@
           "type": "string"
         },
         "missing_secrets": {
-          "description": "The stored secrets the server reads that hold no value, so it was\nnot started, in the order its config lists them: what a client\noffers a field for and stores with [`crate::MCP_SECRET_SET`], under\nthe server's identity and each slot's name. Its `kind` says where\nthe value goes: `env` for a stdio server's variable, `header` for a\nStreamable HTTP server's. Empty unless the server's status is\n[`super::SessionMcpStatus::NeedsSecret`], and from a daemon that predates\nit, whose `error` alone names them.",
+          "description": "The stored secrets the server reads that hold no value, so it was\nnot started, in the order its config lists them: what a client\noffers a field for and stores with [`crate::MCP_SECRET_SET`], under\nthe server's identity and each slot's name. Its `kind` says where\nthe value goes: `env` for a stdio server's variable, `header` for a\nStreamable HTTP server's. Empty unless the server's status is\n[`SessionMcpStatus::NeedsSecret`], and from a daemon that predates\nit, whose `error` alone names them.",
           "items": {
             "$ref": "#/$defs/McpSecretSlot"
           },
@@ -27890,7 +27812,7 @@
         },
         {
           "const": "needs_secret",
-          "description": "Not started because stored secrets it reads hold no value;\n[`super::SessionMcpServerAnswer::missing_secrets`] names them, and\n`error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.",
+          "description": "Not started because stored secrets it reads hold no value;\n[`SessionMcpServer::missing_secrets`] names them, and\n`error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.",
           "type": "string"
         },
         {
@@ -27906,11 +27828,11 @@
       ],
       "description": "A server's startup outcome in a session."
     },
-    "SessionNewQuery": {
-      "description": "What [`super::SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_NEW`]'s params as this type.",
+    "SessionNewParams": {
+      "description": "Params of [`SESSION_NEW`].",
       "properties": {
         "agent": {
-          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What\nruns the agent is [`super::SessionNewQuery::runtime`]. A session reopened\nlater runs as the agent, and on the runtime, it was saved with.",
+          "description": "The agent the session runs as, by id, one of the workspace's as\n`rho --agent` finds them; absent, the default agent. One the\nworkspace does not define, or that cannot run as a session's own\nagent, is [`crate::ErrorCode::SessionOpenFailed`]; one whose\ndefinition names another runtime than rho's, except that runtime's\nbuilt-in agent, is [`crate::ErrorCode::AgentNotForSessions`]. What\nruns the agent is [`super::SessionNewParams::runtime`]. A session reopened\nlater runs as the agent, and on the runtime, it was saved with.",
           "type": [
             "string",
             "null"
@@ -27966,7 +27888,7 @@
               "type": "null"
             }
           ],
-          "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent `params` names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name, when `params` names none, and `claude-cli` also as\nan agent of rho's that can run there\n([`super::AgentInfo::runtimes`]). An agent that cannot run on the\nruntime is [`crate::ErrorCode::InvalidParams`], whose message says\nwhy. Absent, the agent `params` names runs on its own runtime. An\nagent of the user's whose runtime is not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
+          "description": "What runs the session's turns ([`super::RUNTIME_LIST`] lists them).\n`rho` runs the agent [`Self::agent`] names on rho's own loop. Another\nruntime runs the session as its built-in agent, whose id is the\nruntime's name, when it names none, and `claude-cli` also as\nan agent of rho's that can run there\n([`super::AgentInfo::runtimes`]). An agent that cannot run on the\nruntime is [`crate::ErrorCode::InvalidParams`], whose message says\nwhy. Absent, the agent [`Self::agent`] names runs on its own runtime. An\nagent of the user's whose runtime is not rho never runs a session:\n[`crate::ErrorCode::AgentNotForSessions`]. A value this daemon does\nnot know is [`crate::ErrorCode::InvalidParams`]."
         },
         "runtime_options": {
           "additionalProperties": {
@@ -27988,7 +27910,7 @@
               "type": "null"
             }
           ],
-          "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n`params.parent` names for a session of this daemon. The daemon\ntakes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as\nthe new session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`]. A daemon that\ndoes not name [`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewQuery::started_by."
+          "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n[`Self::parent`] names for a session of this daemon. The daemon\ntakes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as\nthe new session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`]. A daemon that\ndoes not name [`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewParams::started_by."
         },
         "started_by_machine": {
           "anyOf": [
@@ -27999,18 +27921,18 @@
               "type": "null"
             }
           ],
-          "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewQuery::started_by_machine."
+          "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewParams::started_by_machine."
         },
         "unattended": {
           "description": "Whether nobody is there to see a warning as the session opens, as\nfor `rho run --detach`, or the client shows none. The session then\ndoes not open while a hook that blocks tools may be missing\n([`super::MissingHook::may_block`]):\n[`crate::ErrorCode::SessionOpenFailed`], naming the file and the\nentry. A session another session starts follows its starter instead.\nA daemon of an earlier minor ignores it.",
           "type": "boolean"
         },
         "worktree": {
-          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`super::SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
+          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`super::SessionNewParams::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
         },
         "worktree_repos": {
-          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "description": "For a [`Self::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
           "items": {
             "type": "string"
           },
@@ -28051,8 +27973,8 @@
       ],
       "type": "object"
     },
-    "SessionObserveQuery": {
-      "description": "What [`super::SESSION_OBSERVE`] reads: [`SessionObserveParams`], flat,\nwith [`SessionAttachQuery`]'s `after_entry`, `window`, `known_surfaces` and\n`defer_tool_output` beside it. A\nsession observed unloaded has no stream, so it resumes from an entry\nalone, and resets without one.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add after_entry, window, known_surfaces and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.\n\n`SessionObserveParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_OBSERVE`] with this type, and a client sends\nit with [`super::SessionObserveQueried`].",
+    "SessionObserveParams": {
+      "description": "Params of [`SESSION_OBSERVE`]. A session the daemon has loaded is\nattached as [`SESSION_ATTACH`] attaches it. A saved session it has not\nloaded stays unloaded: the daemon replays it as its file keeps it, with\nhow its last turn ended, then detaches the client as\n[`DetachReason::NotLoaded`]. Observing starts nothing of the session, no\nMCP server, OpenAPI source, or hook, and so carries no environment or\nsetup. With no MCP server connected, such a replay titles the session's\nMCP tool calls by their names alone.\n\nA session a subagent run under way is writing is followed through the\nrun's stream, once the run has opened the session; until then the\nobserve is refused as `SessionBusy`. The stream's one turn is the run,\nand the client is detached as [`DetachReason::NotLoaded`] after the run\nends.",
       "properties": {
         "after": {
           "anyOf": [
@@ -28063,7 +27985,7 @@
               "type": "null"
             }
           ],
-          "description": "The last event this client has, to resume after it, as for\n[`SESSION_ATTACH`]. A session observed unloaded resets, unless the\nquery's entry resumes it ([`super::SessionObserveQuery::after_entry`])."
+          "description": "The last event this client has, to resume after it, as for\n[`SESSION_ATTACH`]. A session observed unloaded resets, unless\n[`Self::after_entry`] resumes it."
         },
         "after_entry": {
           "anyOf": [
@@ -28074,7 +27996,7 @@
               "type": "null"
             }
           ],
-          "description": "As [`SessionAttachQuery::after_entry`]."
+          "description": "As [`SessionAttachParams::after_entry`]."
         },
         "defer_tool_output": {
           "anyOf": [
@@ -28085,10 +28007,10 @@
               "type": "null"
             }
           ],
-          "description": "As [`SessionAttachQuery::defer_tool_output`]."
+          "description": "As [`SessionAttachParams::defer_tool_output`]."
         },
         "known_surfaces": {
-          "description": "As [`SessionAttachQuery::known_surfaces`].",
+          "description": "As [`SessionAttachParams::known_surfaces`].",
           "items": {
             "type": "string"
           },
@@ -28110,7 +28032,7 @@
               "type": "null"
             }
           ],
-          "description": "As [`SessionAttachQuery::window`]."
+          "description": "As [`SessionAttachParams::window`]."
         }
       },
       "required": [
@@ -28271,30 +28193,63 @@
       "description": "Result of [`SESSION_PLACE`]: the place is saved, on a session the daemon\nhas not loaded too, and [`super::SESSION_LIST_DETAILED`] has it. If it\nchanged, clients attached to the session receive\n[`super::SessionEvent::MarkChanged`] with the mark as it was, and list the\nsessions again. A session nothing is saved under is\n[`crate::ErrorCode::SessionNotFound`].",
       "type": "object"
     },
-    "SessionProcessesAnswer": {
-      "description": "The full answer to [`SESSION_PROCESSES`], including display metadata.\nUse [`super::SessionProcessesAnswered`] to read it. Older clients read\n[`SessionProcessesResponse`] and ignore the extra fields. Its process\nand output structs cannot gain fields in a minor release.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): move title and preview onto SessionProcess and remove ListedProcess, ListedProcessOutput, SessionProcessesAnswer, SessionProcessesAnswered and Service::answer_session_processes.",
+    "SessionProcess": {
+      "description": "One background process of a session.",
       "properties": {
-        "output": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ListedProcessOutput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The requested process, if known, even after it left the list."
+        "command": {
+          "description": "The command line it runs.",
+          "type": "string"
         },
-        "processes": {
-          "description": "The same rows and order as [`SessionProcessesResponse::processes`].",
-          "items": {
-            "$ref": "#/$defs/ListedProcess"
-          },
-          "type": "array"
+        "elapsed_seconds": {
+          "description": "Seconds since it started; for one that ended, until it ended.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exit_code": {
+          "description": "Its exit code, once it ended with one.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The id the session's `process` tool names it by.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "The tail of the last nonblank retained output line, independent of\nthe requested cursor. Absent when there is no such output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quiet_seconds": {
+          "description": "Seconds since its last output. Absent before any output and once\nit ended.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProcessState"
+        },
+        "title": {
+          "description": "The agent's short name for it, separate from the command.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "processes"
+        "id",
+        "command",
+        "state",
+        "elapsed_seconds"
       ],
       "type": "object"
     },
@@ -28322,35 +28277,30 @@
       ],
       "type": "object"
     },
-    "SessionPromptAnswer": {
-      "description": "What a [`SESSION_PROMPT`] answer carries: [`SessionPromptResponse`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionPromptResponse`] ignores the rest; one that\nreads this type asks with [`super::SessionPromptAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add message and sent_again to SessionPromptResponse and remove SessionPromptAnswer, SessionPromptAnswered and Service::answer_prompt.\n\n`SessionPromptResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_PROMPT`]'s result as this type.",
+    "SessionProcessesResponse": {
+      "description": "Result of [`SESSION_PROCESSES`]: a point-in-time read, not a\nsubscription.",
       "properties": {
-        "message": {
+        "output": {
           "anyOf": [
             {
-              "$ref": "#/$defs/MessageId"
+              "$ref": "#/$defs/ProcessOutput"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
+          "description": "The output asked for; absent when none was, and when the session\nno longer knows the process."
         },
-        "queued": {
-          "description": "Whether the prompt waits in the session's queue\n([`super::SessionPromptQuery::queue`]), so its turn has not started.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.",
-          "type": "boolean"
-        },
-        "sent_again": {
-          "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
-          "type": "boolean"
-        },
-        "turn": {
-          "$ref": "#/$defs/TurnId",
-          "description": "The turn the prompt started, or, for a prompt sent again with its\n[`SessionPromptParams::idempotency_key`], the turn it started the\nfirst time. The turn's [`SessionEvent::State`]s and its\n[`SessionEvent::TurnEnded`] carry it."
+        "processes": {
+          "description": "The processes still running, and those that ended whose result the\nsession's model has not been given yet, oldest first.",
+          "items": {
+            "$ref": "#/$defs/SessionProcess"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "turn"
+        "processes"
       ],
       "type": "object"
     },
@@ -28403,7 +28353,7 @@
               "type": "null"
             }
           ],
-          "description": "The session whose turn sends the prompt, as session control names\nit. `params.author` still decides whether the daemon saves and shows\nthe prompt as a user message; `from` decides whose message it is.\nThe daemon saves it with the message, marks the message with it\n([`super::SessionEventEnvelope::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on\nit. A prompt from [`super::PromptAuthor::Client`] saves no message,\nand a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`] ignores `from`."
+          "description": "The session whose turn sends the prompt, as session control names\nit. `params.author` still decides whether the daemon saves and shows\nthe prompt as a user message; `from` decides whose message it is.\nThe daemon saves it with the message, marks the message with it\n([`super::SessionEventParams::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on\nit. A prompt from [`super::PromptAuthor::Client`] saves no message,\nand a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`] ignores `from`."
         },
         "from_address": {
           "anyOf": [
@@ -28436,10 +28386,10 @@
               "type": "null"
             }
           ],
-          "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
+          "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptResponse::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
         },
         "queue": {
-          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\n[`Self::steer`] says what a major makes of both.",
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptResponse::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\n[`Self::steer`] says what a major makes of both.",
           "type": "boolean"
         },
         "session": {
@@ -28459,7 +28409,7 @@
           ]
         },
         "unattended": {
-          "description": "As [`super::SessionNewQuery::unattended`], for a session this prompt\nreopens. One that is loaded runs as it is, and one another session\nprompts follows that session instead.",
+          "description": "As [`super::SessionNewParams::unattended`], for a session this prompt\nreopens. One that is loaded runs as it is, and one another session\nprompts follows that session instead.",
           "type": "boolean"
         }
       },
@@ -28467,6 +28417,38 @@
         "session",
         "content",
         "environment"
+      ],
+      "type": "object"
+    },
+    "SessionPromptResponse": {
+      "description": "Result of [`SESSION_PROMPT`]: the turn began: it saved its prompt, or,\nfor `/compact`, its compaction started; or, for a session another job\nstarted ([`SessionNewParams::parent`]), it queued for capacity in the\ndaemon-wide agent budget. The turn runs on in the daemon;\n[`super::JOB_LIST`] reports how it ends.\n\nA turn that ends before it began answers with an error\ninstead: [`crate::ErrorCode::TurnEnded`], whose `data` is the turn's\n[`crate::TurnOutcome`], or [`crate::ErrorCode::DaemonStopping`] when the\ndaemon stopped it.",
+      "properties": {
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
+        },
+        "queued": {
+          "description": "Whether the prompt waits in the session's queue\n([`super::SessionPromptQuery::queue`]), so its turn has not started.",
+          "type": "boolean"
+        },
+        "sent_again": {
+          "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
+          "type": "boolean"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The turn the prompt started, or, for a prompt sent again with its\n[`SessionPromptParams::idempotency_key`], the turn it started the\nfirst time. The turn's [`SessionEvent::State`]s and its\n[`SessionEvent::TurnEnded`] carry it."
+        }
+      },
+      "required": [
+        "turn"
       ],
       "type": "object"
     },
@@ -28492,13 +28474,13 @@
         "answer": {
           "anyOf": [
             {
-              "$ref": "#/$defs/SessionPromptAnswer"
+              "$ref": "#/$defs/SessionPromptResponse"
             },
             {
               "type": "null"
             }
           ],
-          "description": "How [`SESSION_PROMPT`] answers the prompt sent again with the key, as\n[`SessionPromptAnswer::retry`] does, once the earlier prompt's turn\nbegan and inserted its message; absent when the session knows no\nearlier prompt naming the key, or is not loaded, which a prompt\nwith the key then learns from [`SESSION_PROMPT`]."
+          "description": "How [`SESSION_PROMPT`] answers the prompt sent again with the key, as\n[`SessionPromptResponse::retry`] does, once the earlier prompt's turn\nbegan and inserted its message; absent when the session knows no\nearlier prompt naming the key, or is not loaded, which a prompt\nwith the key then learns from [`SESSION_PROMPT`]."
         }
       },
       "type": "object"
@@ -28744,7 +28726,7 @@
       "type": "object"
     },
     "SessionQueue": {
-      "description": "A session's whole queue, in the order it runs:\n[`super::SessionEvent::Queue`] and\n[`super::SessionAttachAnswer::queue`] carry it, each replacing the last.",
+      "description": "A session's whole queue, in the order it runs:\n[`super::SessionEvent::Queue`] and\n[`super::SessionAttachResponse::queue`] carry it, each replacing the last.",
       "properties": {
         "held": {
           "description": "Whether the messages wait for a person's next message rather than\nfor the turn under way.",
@@ -38000,7 +37982,7 @@
     },
     "rho/job/list": {
       "params": {
-        "$ref": "#/$defs/JobListQuery"
+        "$ref": "#/$defs/JobListParams"
       },
       "result": {
         "$ref": "#/$defs/JobListResponse"
@@ -38472,7 +38454,7 @@
     },
     "rho/session/answer": {
       "params": {
-        "$ref": "#/$defs/SessionAnswerQuery"
+        "$ref": "#/$defs/SessionAnswerParams"
       },
       "result": {
         "$ref": "#/$defs/SessionAnswerResponse"
@@ -38496,10 +38478,10 @@
     },
     "rho/session/attach": {
       "params": {
-        "$ref": "#/$defs/SessionAttachQuery"
+        "$ref": "#/$defs/SessionAttachParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionAttachAnswer"
+        "$ref": "#/$defs/SessionAttachResponse"
       }
     },
     "rho/session/background/ended": {
@@ -38523,7 +38505,7 @@
         "$ref": "#/$defs/SessionBackgroundListParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionBackgroundListAnswer"
+        "$ref": "#/$defs/SessionBackgroundListResponse"
       }
     },
     "rho/session/background/stop": {
@@ -38536,7 +38518,7 @@
     },
     "rho/session/cancel": {
       "params": {
-        "$ref": "#/$defs/SessionCancelQuery"
+        "$ref": "#/$defs/SessionCancelParams"
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
@@ -38675,7 +38657,7 @@
         "$ref": "#/$defs/SessionMcpParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionMcpInventoryAnswer"
+        "$ref": "#/$defs/SessionMcpInventory"
       }
     },
     "rho/session/mcp/catalog": {
@@ -38699,7 +38681,7 @@
         "$ref": "#/$defs/SessionMcpReloadParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionMcpReloadAnswer"
+        "$ref": "#/$defs/SessionMcpReloadResponse"
       }
     },
     "rho/session/mcp/resource": {
@@ -38712,7 +38694,7 @@
     },
     "rho/session/new": {
       "params": {
-        "$ref": "#/$defs/SessionNewQuery"
+        "$ref": "#/$defs/SessionNewParams"
       },
       "result": {
         "$ref": "#/$defs/SessionNewResponse"
@@ -38720,10 +38702,10 @@
     },
     "rho/session/observe": {
       "params": {
-        "$ref": "#/$defs/SessionObserveQuery"
+        "$ref": "#/$defs/SessionObserveParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionAttachAnswer"
+        "$ref": "#/$defs/SessionAttachResponse"
       }
     },
     "rho/session/owned": {
@@ -38747,7 +38729,7 @@
         "$ref": "#/$defs/SessionProcessesParams"
       },
       "result": {
-        "$ref": "#/$defs/SessionProcessesAnswer"
+        "$ref": "#/$defs/SessionProcessesResponse"
       }
     },
     "rho/session/prompt": {
@@ -38755,7 +38737,7 @@
         "$ref": "#/$defs/SessionPromptQuery"
       },
       "result": {
-        "$ref": "#/$defs/SessionPromptAnswer"
+        "$ref": "#/$defs/SessionPromptResponse"
       }
     },
     "rho/session/prompt_sent": {
@@ -39188,7 +39170,7 @@
     },
     "rho/session/event": {
       "params": {
-        "$ref": "#/$defs/SessionEventEnvelope"
+        "$ref": "#/$defs/SessionEventParams"
       }
     },
     "rho/session/remote_changed": {

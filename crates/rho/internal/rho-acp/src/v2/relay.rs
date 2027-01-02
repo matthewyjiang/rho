@@ -13,10 +13,9 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, JobListQueried, SessionObserveQueried},
-    ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobListQuery, JobState,
-    ReplayStart, SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams,
-    SessionObserveQuery, SessionOptions,
+    methods::{JobList, SessionObserve},
+    ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobState, ReplayStart,
+    SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams, SessionOptions,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -157,20 +156,18 @@ impl Relay {
                 state.resume_after.clone()
             };
             let routed = self.daemon.route_channel(&self.session);
-            let params = SessionObserveParams {
-                session: self.session.clone(),
-                after: self
-                    .position
+            let params = SessionObserveParams::new(self.session.clone()).with_after(
+                self.position
                     .as_ref()
                     .and_then(StreamPosition::cursor)
                     .cloned(),
-            };
-            let query = SessionObserveQuery::new(params);
+            );
+            let query = params;
             let query = match after_entry {
                 Some(entry) => query.with_after_entry(entry),
                 None => query,
             };
-            let next = match self.daemon.request::<SessionObserveQueried>(&query).await {
+            let next = match self.daemon.request::<SessionObserve>(&query).await {
                 Ok(answer) => {
                     self.begin(&answer);
                     self.read(routed).await
@@ -219,9 +216,9 @@ impl Relay {
     /// saved replay ends, wait for the feed rather than replaying the file
     /// again while the prompt is queued. A held prompt no longer queues.
     async fn reopening(&self) -> bool {
-        let query = JobListQuery::of_sessions(vec![self.session.clone()]);
+        let query = JobListParams::of_sessions(vec![self.session.clone()]);
         loop {
-            let Ok(list) = self.daemon.request::<JobListQueried>(&query).await else {
+            let Ok(list) = self.daemon.request::<JobList>(&query).await else {
                 return false;
             };
             let Some(job) = list.jobs.iter().find(|job| {
@@ -252,7 +249,11 @@ impl Relay {
                 return;
             }
         }
-        let jobs = match self.daemon.request::<JobList>(&JobListParams {}).await {
+        let jobs = match self
+            .daemon
+            .request::<JobList>(&JobListParams::default())
+            .await
+        {
             Ok(response) => response.jobs,
             Err(error) => {
                 tracing::debug!(target: "rho_coding_agent::app::acp::v2::relay", %error, "could not ask how a subagent's run ended");
@@ -299,8 +300,8 @@ impl Relay {
     /// replay of its history is over. An observe again after the cursor
     /// shows its replay as [`Show::resumed`] says, and so does a first one
     /// that takes over from a relay that stopped.
-    fn begin(&mut self, answer: &SessionAttachAnswer) {
-        let response = &answer.response;
+    fn begin(&mut self, answer: &SessionAttachResponse) {
+        let response = answer;
         // A history this cuts short ends with this observe's options and
         // state, which the resume expects before it hears it is through.
         let mut reported = false;

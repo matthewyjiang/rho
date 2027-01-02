@@ -123,7 +123,10 @@ async fn each_report_reaches_a_busy_starter_with_its_own_text() {
         let lead_job = job_of(&client, &lead).await.id;
         let reporter = sandbox
             .poll_until("the reporter to write its report", async || {
-                let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+                let jobs = client
+                    .request::<JobList>(&JobListParams::default())
+                    .await
+                    .unwrap();
                 let mut jobs = jobs.jobs.into_iter();
                 let job = jobs.find(|job| job.parent.as_ref() == Some(&lead_job))?;
                 workspace

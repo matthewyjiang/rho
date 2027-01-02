@@ -35,15 +35,11 @@ async fn new_session(
     setup: SessionSetup,
 ) -> Result<SessionId, Option<ErrorCode>> {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: agent.map(str::to_owned),
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(agent.map(str::to_owned))
+                .setup(setup),
+        )
         .await
         .map(|opened| opened.session)
         .map_err(|error| match error {
@@ -54,12 +50,7 @@ async fn new_session(
 
 /// Attach params for `session` that bring nothing for it.
 fn attach(sandbox: &Sandbox, session: &SessionId) -> SessionAttachParams {
-    SessionAttachParams {
-        session: session.clone(),
-        after: None,
-        environment: sandbox.client_environment(),
-        setup: SessionSetup::default(),
-    }
+    SessionAttachParams::new(session.clone(), sandbox.client_environment())
 }
 
 /// What `session`'s turn asks approval for, once the turn waits on it.
@@ -70,7 +61,10 @@ pub(super) async fn asked_operation(
 ) -> Operation {
     sandbox
         .poll_until("the turn to ask", async || {
-            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let jobs = client
+                .request::<JobList>(&JobListParams::default())
+                .await
+                .unwrap();
             jobs.jobs.into_iter().find(|job| {
                 job.session.as_ref() == Some(session) && job.state == JobState::WaitingForInput
             })
@@ -359,13 +353,10 @@ async fn a_reopen_that_narrows_a_session_saves_it_narrowed() {
     assert_eq!(sandbox.prompt(&client, &session).await, Ok(()));
     settled_job(&sandbox, &client, &session).await;
     sandbox.wait_unloaded(&session, /*times*/ 1).await;
-    let narrowing = SessionAttachParams {
-        setup: SessionSetup {
-            without: BTreeSet::from([SessionPart::Tools]),
-            ..SessionSetup::default()
-        },
-        ..attach(&sandbox, &session)
-    };
+    let narrowing = attach(&sandbox, &session).with_setup(SessionSetup {
+        without: BTreeSet::from([SessionPart::Tools]),
+        ..SessionSetup::default()
+    });
     let (follower, _notifications) = sandbox.connect_following().await;
     follower.request::<SessionAttach>(&narrowing).await.unwrap();
     follower
@@ -838,10 +829,7 @@ async fn a_session_opened_without_saving_leaves_no_file() {
     sandbox.wait_unloaded(&kept, /*times*/ 1).await;
     let (reopener, _notifications) = sandbox.connect_following().await;
     let reopened = reopener
-        .request::<SessionAttach>(&SessionAttachParams {
-            setup: unsaved,
-            ..attach(&sandbox, &kept)
-        })
+        .request::<SessionAttach>(&attach(&sandbox, &kept).with_setup(unsaved))
         .await
         .map(|_| ())
         .map_err(|error| match error {
@@ -899,7 +887,10 @@ async fn a_session_the_daemon_cannot_set_up_does_not_open() {
         )
         .await,
     ];
-    let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+    let jobs = client
+        .request::<JobList>(&JobListParams::default())
+        .await
+        .unwrap();
 
     assert_eq!(
         (refused, jobs.jobs),

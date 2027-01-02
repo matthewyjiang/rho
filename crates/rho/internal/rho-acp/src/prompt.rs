@@ -29,7 +29,7 @@ use agent_client_protocol::{
     Error as AcpError, ErrorCode,
 };
 use rho_protocol::{
-    methods::{SessionPromptAnswered, SessionPromptSent},
+    methods::{SessionPrompt, SessionPromptSent},
     AnswerStop, ClientEnvironment, ClientError, ErrorCode as DaemonErrorCode, SessionPromptParams,
     SessionPromptSentParams, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
@@ -158,7 +158,7 @@ impl Adapter {
             .await?
             .map_err(|error| daemon::daemon_error(&error))?;
         Ok(sent.answer.map(|answer| Prompted::SentAgain {
-            turn: answer.response.turn,
+            turn: answer.turn,
             message: answer.message,
         }))
     }
@@ -201,18 +201,18 @@ impl Adapter {
         if let Insert::Held(place) = insert {
             place.check()?;
         }
-        let error = match link.request::<SessionPromptAnswered>(&params).await {
+        let error = match link.request::<SessionPrompt>(&params).await {
             Ok(answer) if answer.sent_again => {
                 // No turn of this prompt's to follow: the pump reads on.
                 drop(began);
                 return Ok(Prompted::SentAgain {
-                    turn: answer.response.turn,
+                    turn: answer.turn,
                     message: answer.message,
                 });
             }
             Ok(answer) => {
                 // A pump that is gone fails `ended`.
-                let _ = began.send(answer.response.turn);
+                let _ = began.send(answer.turn);
                 // A cancel read while the request was on its way may have
                 // reached the daemon before the prompt and stopped nothing;
                 // the prompt's turn, now under way, is the one it meant.

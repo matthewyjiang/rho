@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 
 use super::{job_changes, BuiltJobs, TurnClocks};
 use crate::{
-    FinishedJobs, JobChangedParams, JobId, JobKind, JobListQuery, JobListResponse, JobLive,
+    FinishedJobs, JobChangedParams, JobId, JobKind, JobListParams, JobListResponse, JobLive,
     JobState, JobSummary, ModelRef,
 };
 
@@ -280,7 +280,7 @@ fn a_list_read_once_holds_the_jobs_of_the_sessions_it_names() {
     let (first, again) = (of("a", session("s")), of("b", session("s")));
     let (other, none) = (of("c", session("t")), of("d", None));
     let all = list(&[&first, &again, &other, &none]);
-    let asked = |sessions| JobListQuery::of_sessions(sessions).read_once(all.clone());
+    let asked = |sessions| JobListParams::of_sessions(sessions).read_once(all.clone());
 
     assert_eq!(
         asked(vec![crate::SessionId::new("s")]),

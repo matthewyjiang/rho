@@ -12,35 +12,33 @@ fn workspace() -> PathBuf {
 }
 
 fn process(id: &str, status: BackgroundStatus, exit_code: Option<i32>) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Process { id: id.to_owned() },
-        title: format!("run {id}"),
+    BackgroundWork::new(
+        BackgroundItem::Process { id: id.to_owned() },
+        format!("run {id}"),
         status,
-        exit_code,
-    }
+    )
+    .with_exit_code(exit_code)
 }
 
 fn workflow(run: &str, status: BackgroundStatus) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Workflow {
+    BackgroundWork::new(
+        BackgroundItem::Workflow {
             run: run.to_owned(),
         },
-        title: "build".to_owned(),
+        "build".to_owned(),
         status,
-        exit_code: None,
-    }
+    )
 }
 
 fn subagent_work(run: &str, session: Option<&str>, status: BackgroundStatus) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Subagent {
+    BackgroundWork::new(
+        BackgroundItem::Subagent {
             run: run.to_owned(),
             session: session.map(SessionId::new),
         },
-        title: "review".to_owned(),
+        "review".to_owned(),
         status,
-        exit_code: None,
-    }
+    )
 }
 
 // Covers: a host must hear of each piece of work as its v2 entity, with the

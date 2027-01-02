@@ -8,24 +8,19 @@ use super::{LiveFacts, SessionBackground, WorkId, WorkKind, WorkState};
 const NOW: u64 = 1_000;
 
 fn process(id: &str, status: BackgroundStatus, exit_code: Option<i32>) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Process { id: id.into() },
-        title: id.into(),
-        status,
-        exit_code,
-    }
+    BackgroundWork::new(BackgroundItem::Process { id: id.into() }, id.into(), status)
+        .with_exit_code(exit_code)
 }
 
 fn subagent(run: &str, session: Option<&str>, status: BackgroundStatus) -> BackgroundWork {
-    BackgroundWork {
-        item: BackgroundItem::Subagent {
+    BackgroundWork::new(
+        BackgroundItem::Subagent {
             run: run.into(),
             session: session.map(SessionId::new),
         },
-        title: run.into(),
+        run.into(),
         status,
-        exit_code: None,
-    }
+    )
 }
 
 fn listed(background: &SessionBackground) -> Vec<(String, WorkState, Option<u64>)> {
