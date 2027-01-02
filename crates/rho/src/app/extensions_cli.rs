@@ -18,9 +18,19 @@ use crate::cli::ExtensionsCommand;
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
     let entries = || inventory(&std::env::current_dir()?);
     let find = |id: &str| {
-        let mut matches = entries()?.into_iter().filter(|entry| {
-            entry.id == id || entry.id.split_once('/').is_some_and(|(_, name)| name == id)
-        });
+        let entries = entries()?;
+        let named = |entry: &Entry, same: fn(&str, &str) -> bool| {
+            let name = entry.id.split_once('/').map(|(_, name)| name);
+            same(&entry.id, id) || name.is_some_and(|name| same(name, id))
+        };
+        // Lists show a declared name that differs only in case without this one.
+        let exact = entries.iter().any(|entry| named(entry, |a, b| a == b));
+        let same = if exact {
+            |a: &str, b: &str| a == b
+        } else {
+            str::eq_ignore_ascii_case
+        };
+        let mut matches = entries.into_iter().filter(|entry| named(entry, same));
         let entry = matches.next().with_context(|| {
             format!("unknown extension {id:?}; run `rho extensions list` to see available IDs")
         })?;

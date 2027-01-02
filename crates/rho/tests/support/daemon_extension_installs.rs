@@ -138,7 +138,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     let added = cli(&sandbox, &add);
     assert!(added.status.success(), "{added:?}");
     assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
-    let status = || String::from_utf8(cli(&sandbox, &["inspect", "demo"]).stdout).unwrap();
+    let status = || String::from_utf8(cli(&sandbox, &["inspect", "DEMO"]).stdout).unwrap();
     assert!(status().contains("Demo (user/demo) (disabled)"));
     assert!(cli(&sandbox, &enable).status.success());
     assert!(status().contains("Demo (user/demo) (enabled)"));

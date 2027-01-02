@@ -953,6 +953,7 @@ fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
         ("longest", "é".repeat(64)),
         ("long", "é".repeat(65)),
         ("hidden", "RTK\u{200b}".to_owned()),
+        ("spoof", "Shortener (user/rtk)".to_owned()),
     ] {
         let source = format!("extension(name='{name}', api='experimental-1', version='1')\n");
         fs::write(folder.join(format!("{file}.star")), source).unwrap();
@@ -972,6 +973,7 @@ fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
             ("é".repeat(64), true),
             ("Ünique Name".to_owned(), true),
             ("Shortener (user/rtk)".to_owned(), true),
+            ("Shortener (user/rtk) (user/spoof)".to_owned(), true),
         ]
     );
 }

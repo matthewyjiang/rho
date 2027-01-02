@@ -608,27 +608,27 @@ impl Roots {
     }
 }
 
-/// A name is only what its author claims, so another's file name counts too.
+/// A name is only what its author claims, so another's file name and ID count
+/// too.
 fn mark_same_names(entries: &mut [Entry]) {
-    let names = entries.iter().map(|entry| {
-        let declared = entry.definition.as_ref().map(|d| d.name.to_lowercase());
-        let file = entry
-            .id
-            .split_once('/')
-            .map(|(_, name)| name.to_lowercase());
-        (declared, file)
-    });
-    let names: Vec<_> = names.collect();
+    let names: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let declared = entry.definition.as_ref().map(|d| d.name.to_lowercase());
+            (declared, entry.id.to_lowercase())
+        })
+        .collect();
+    let file = |id: &str| id.split_once('/').map(|(_, name)| name.to_owned());
     for (index, entry) in entries.iter_mut().enumerate() {
-        let (declared, file) = &names[index];
-        entry.same_name = names
-            .iter()
-            .enumerate()
-            .any(|(other, (theirs, their_file))| {
-                other != index
-                    && (declared.is_some() && (declared == theirs || declared == their_file)
-                        || theirs.is_some() && theirs == file)
-            });
+        let (declared, id) = &names[index];
+        let others = names.iter().enumerate().filter(|(at, _)| *at != index);
+        entry.same_name = others.into_iter().any(|(_, (theirs, their_id))| {
+            declared.as_ref().is_some_and(|name| {
+                Some(name) == theirs.as_ref()
+                    || Some(name) == file(their_id).as_ref()
+                    || name.contains(their_id.as_str())
+            }) || theirs.is_some() && *theirs == file(id)
+        });
     }
 }
 
