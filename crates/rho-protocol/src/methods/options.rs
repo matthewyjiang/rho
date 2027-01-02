@@ -18,16 +18,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{AgentRuntime, PermissionMode, SessionId};
 
-/// Change a loaded session. With [`super::DaemonFeature::StartedSessionsInherit`],
-/// changes for sessions it starts need `answer` and apply immediately.
-/// Other changes during a turn, waiting for input included, wait for it to end,
-/// then apply (#1685) in the order the daemon took them,
+/// Change a loaded session. Changes for sessions it starts need `answer` and
+/// apply immediately. Other changes during a turn, waiting for input included,
+/// wait for it to end, then apply (#1685) in the order the daemon took them,
 /// each before any turn a later prompt starts. The session keeps the change
-/// with its file, so it outlasts the daemon unloading the session. A
-/// session the daemon has not loaded is
-/// [`crate::ErrorCode::SessionNotLoaded`]; one being deleted is
-/// [`crate::ErrorCode::SessionBusy`]. A change that fails as it applies is
-/// [`crate::ErrorCode::InternalError`].
+/// with its file, so it outlasts the daemon unloading the session. A session
+/// the daemon has not loaded is [`crate::ErrorCode::SessionNotLoaded`]; one
+/// being deleted is [`crate::ErrorCode::SessionBusy`]. A change that fails as
+/// it applies is [`crate::ErrorCode::InternalError`].
 pub const SESSION_CONFIGURE: &str = "rho/session/configure";
 
 /// Params of [`SESSION_CONFIGURE`].
@@ -39,8 +37,8 @@ pub struct SessionConfigureParams {
 }
 
 /// Remove the loaded session's override and follow its starter again,
-/// immediately. Requires `answer` and [`super::DaemonFeature::StartedSessionsInherit`].
-/// Without a local starter this is [`crate::ErrorCode::InvalidParams`].
+/// immediately. Requires `answer`. Without a local starter this is
+/// [`crate::ErrorCode::InvalidParams`].
 ///
 /// # Next major
 ///
@@ -129,15 +127,13 @@ pub enum SessionChange {
     PermissionMode { mode: PermissionMode },
     /// Open the sessions this session starts through session control (the
     /// `sessions` tool's `new`, which names it as
-    /// [`super::SessionNewParams::parent`]) in `mode`, as if a person had
-    /// set it on each before its first turn; absent, they take the
-    /// config's. A person's client sets it; no tool rho gives the model
-    /// does. The sessions this session's subagents and workflow nodes start
-    /// take it too. With [`super::DaemonFeature::StartedSessionsInherit`],
-    /// the whole choice follows the starter until a person changes any
-    /// part here. [`SESSION_STARTED_INHERIT`] removes that override.
-    /// `Unknown`, or `auto` while the config has
-    /// no permission-classifier model, is
+    /// [`super::SessionNewParams::parent`]) in `mode`, as if a person had set
+    /// it on each before its first turn; absent, they take the config's. A
+    /// person's client sets it; no tool rho gives the model does. The sessions
+    /// this session's subagents and workflow nodes start take it too. The
+    /// whole choice follows the starter until a person changes any part here.
+    /// [`SESSION_STARTED_INHERIT`] removes that override. `Unknown`, or `auto`
+    /// while the config has no permission-classifier model, is
     /// [`crate::ErrorCode::InvalidParams`]. The session reports its choice as
     /// [`super::SessionEvent::StartedSessionDefaults`]. It is kept with the
     /// session apart from the session's own settings: setting it leaves the
@@ -181,22 +177,19 @@ pub enum SessionChange {
     /// `Unknown`, a model whose provider is not the runtime's, or one the
     /// runtime does not list, is [`crate::ErrorCode::InvalidParams`].
     ///
-    /// The `new` call's own choices still win for its session: a `runtime`
-    /// it names decides the runtime, and a chosen model of another runtime
-    /// then does not apply; a `model` it names, which is rho's, replaces
-    /// the chosen model and runtime. Of a `new` that names only an `agent`,
-    /// an agent on its starter's model (`session_model: starter`) runs on
-    /// its starter's runtime where that is rho's loop or Claude Code, one
-    /// that reports to its starter (`starter_hears: reports`) on `runtime`,
-    /// and any other on rho's loop. An agent the runtime so decided cannot
-    /// run fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],
-    /// saying who decided it and why it cannot. A chosen runtime the
-    /// client starting a session cannot run it on
-    /// ([`super::RuntimeInfo::unavailable`]) fails that `new` with
+    /// The `new` call's own choices still win for its session: a `runtime` it
+    /// names decides the runtime, and a chosen model of another runtime then
+    /// does not apply; a `model` it names, which is rho's, replaces the chosen
+    /// model and runtime. Of a `new` that names only an `agent`, an agent on
+    /// its starter's model (`session_model: starter`) runs on its starter's
+    /// runtime where that is rho's loop or Claude Code, one that reports to
+    /// its starter (`starter_hears: reports`) on `runtime`, and any other on
+    /// rho's loop. An agent the runtime so decided cannot run fails that `new`
+    /// with [`crate::ErrorCode::SessionOpenFailed`], saying who decided it and
+    /// why it cannot. A chosen runtime the client starting a session cannot
+    /// run it on ([`super::RuntimeInfo::unavailable`]) fails that `new` with
     /// [`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than
-    /// open it on rho's loop. A daemon that does not name
-    /// [`super::DaemonFeature::StartedSessionRuntimes`] refuses the change
-    /// as [`crate::ErrorCode::InvalidParams`].
+    /// open it on rho's loop.
     ///
     /// # Next major
     ///
@@ -204,34 +197,27 @@ pub enum SessionChange {
     ///
     /// A shipped variant cannot take a field in a minor, and a daemon that
     /// predates the field would ignore it and take the model alone, on rho's
-    /// loop, where a new change fails to decode. Until then send this
-    /// change, and [`Self::StartedSessionModel`] to a daemon that predates
-    /// it.
+    /// loop, where a new change fails to decode. Until then send this change.
     StartedSessionRuntime {
         runtime: AgentRuntime,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<ModelRef>,
     },
     /// Open the sessions this session starts through session control at
-    /// reasoning `level`, as [`Self::StartedSessionPermissionMode`] sets
-    /// their mode, and carried down and kept as that one is; absent, they
-    /// take the config's. Each started session on rho's loop runs at the
-    /// level its model takes nearest to `level`, as a model switch keeps
-    /// the session's level, and one whose model has no reasoning to set
-    /// ignores it. A session whose agent names its own reasoning level, one
-    /// on its starter's model (`session_model: starter`), which reasons as
-    /// its starter does, and one that runs on another runtime keep the
-    /// choice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so
-    /// is any level while the session keeps a saved choice this daemon
+    /// reasoning `level`, as [`Self::StartedSessionPermissionMode`] sets their
+    /// mode, and carried down and kept as that one is; absent, they take the
+    /// config's. Each started session on rho's loop runs at the level its
+    /// model takes nearest to `level`, as a model switch keeps the session's
+    /// level, and one whose model has no reasoning to set ignores it. A
+    /// session whose agent names its own reasoning level, one on its starter's
+    /// model (`session_model: starter`), which reasons as its starter does,
+    /// and one that runs on another runtime keep the choice only for the
+    /// sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`],
+    /// and so is any level while the session keeps a saved choice this daemon
     /// cannot read: a [`Self::StartedSessionPermissionMode`] replaces that
-    /// choice first. A daemon
-    /// that does not name [`super::DaemonFeature::StartedSessionReasoning`]
-    /// refuses it as an unknown change.
+    /// choice first.
     ///
-    /// The choice is saved with the session. A rho that predates the level
-    /// cannot read a saved choice that holds one, and refuses to start
-    /// sessions under it until a person sets their permission mode again,
-    /// as with a chosen runtime; a choice with no level reads as before.
+    /// The choice is saved with the session.
     StartedSessionReasoning {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level: Option<ReasoningLevel>,
@@ -420,20 +406,18 @@ pub struct StartedSessionDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     /// The runtime they run on, as its built-in agent or the agent that
-    /// reports to its starter their `new` names; absent for rho's own
-    /// loop, which the daemon never reports as `rho`, as from a daemon that
-    /// does not name [`super::DaemonFeature::StartedSessionRuntimes`]. A
-    /// client reads `rho` as absent, and shows `Unknown`, a runtime a newer
-    /// daemon knows, as chosen but not one it can offer.
+    /// reports to its starter their `new` names; absent for rho's own loop,
+    /// which the daemon never reports as `rho`. A client reads `rho` as
+    /// absent, and shows `Unknown`, a runtime a newer daemon knows, as chosen
+    /// but not one it can offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<AgentRuntime>,
     /// One of `runtime`'s models; absent for its own default, which for
     /// rho's loop is the config's model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRef>,
-    /// The reasoning level they run at, each at the nearest its model
-    /// takes; absent for the config's, as from a daemon that does not name
-    /// [`super::DaemonFeature::StartedSessionReasoning`].
+    /// The reasoning level they run at, each at the nearest its model takes;
+    /// absent for the config's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
 }

@@ -1,7 +1,6 @@
 //! What the daemon knows about this machine's `rho mcp serve`: the servers
-//! running now, the tokens their MCP clients call with, and the webhooks
-//! they post to, read-only ([`MCP_GET`]). A daemon serves it once it names
-//! [`super::DaemonFeature::McpStatus`].
+//! running now, the tokens their MCP clients call with, and the webhooks they
+//! post to, read-only ([`MCP_GET`]).
 
 use std::path::PathBuf;
 

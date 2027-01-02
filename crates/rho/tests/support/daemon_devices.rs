@@ -13,8 +13,8 @@ use rho_protocol::{
     methods::{
         DeviceList, DevicePair, DevicePushRegister, DevicePushUnregister, DeviceRevoke, Status,
     },
-    Client, ClientHello, ClientInfo, CodePairing, CredentialStoreKind, DaemonFeature,
-    DeviceListParams, DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
+    Client, ClientHello, ClientInfo, CodePairing, CredentialStoreKind, DeviceListParams,
+    DevicePairParams, DevicePushRegisterParams, DevicePushRegisterResponse,
     DevicePushUnregisterParams, DeviceRevokeParams, ErrorCode, PairRequest, PairResponse, Pairing,
     PushEnvironment, StatusParams, PAIRING_CODE_TTL_SECS,
 };
@@ -546,10 +546,7 @@ impl Bridge {
 async fn a_device_registers_itself_for_push() {
     let bridge = Bridge::start().await;
     // Registering is served before push is set up; nothing is sent until.
-    assert!(!bridge
-        .client
-        .daemon_features()
-        .contains(&DaemonFeature::Push));
+    assert!(!bridge.client.has_push());
     let (phone, phone_name, _) = bridge
         .device("Phone", /*platform*/ None, /*forged*/ "")
         .await;
@@ -714,19 +711,14 @@ async fn push_setup_and_remove_reach_a_running_daemon_without_a_restart() {
     sandbox
         .poll_until("a hello to name push", async || {
             let client = sandbox.connect().await;
-            client
-                .daemon_features()
-                .contains(&DaemonFeature::Push)
-                .then_some(())
+            client.has_push().then_some(())
         })
         .await;
 
     let (removed, said) = rho_push(&sandbox, &["remove"]);
     assert!(removed, "{said}");
     let after_remove = sandbox.connect().await;
-    assert!(!after_remove
-        .daemon_features()
-        .contains(&DaemonFeature::Push));
+    assert!(!after_remove.has_push());
     // Removed means no entry, which a daemon would read at every start.
     let store = FileCredentialStore::with_rho_home(sandbox.isolated.rho_home()).unwrap();
     assert_eq!(store.get_secret_fresh("daemon-push-apns").unwrap(), None);
@@ -738,16 +730,12 @@ async fn push_setup_and_remove_reach_a_running_daemon_without_a_restart() {
     bad[2] = &not_a_key;
     let (refused, _) = rho_push(&sandbox, &bad);
     assert!(!refused);
-    assert!(!sandbox
-        .connect()
-        .await
-        .daemon_features()
-        .contains(&DaemonFeature::Push));
+    assert!(!sandbox.connect().await.has_push());
 
     let (saved, said) = rho_push(&sandbox, &setup);
     assert!(saved, "{said}");
     let after_setup = sandbox.connect().await;
-    assert!(after_setup.daemon_features().contains(&DaemonFeature::Push));
+    assert!(after_setup.has_push());
     // The same daemon, and the first connection still answers.
     assert_eq!(
         [daemon_pid(&after_setup).await, daemon_pid(&first).await],

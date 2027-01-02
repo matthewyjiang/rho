@@ -205,7 +205,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             "DaemonEnding",
             reads_as(unseen_kind(), DaemonEnding::Unknown),
         ),
-        ("DaemonFeature", reads_as(unseen(), DaemonFeature::Unknown)),
         ("DefaultStyle", reads_as(unseen(), DefaultStyle::Unknown)),
         ("DeferredKind", reads_as(unseen(), DeferredKind::Unknown)),
         ("DetachReason", reads_as(unseen(), DetachReason::Unknown)),

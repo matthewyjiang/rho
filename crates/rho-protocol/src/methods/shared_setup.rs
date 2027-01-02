@@ -296,23 +296,17 @@ pub struct SharedSetup {
     pub machines: Vec<SharedMachine>,
     /// Peers that said they do not share since connecting.
     pub not_syncing: Vec<DaemonId>,
-    /// Always empty, as every peer can share.
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove this field.
-    pub needs_update: Vec<DaemonId>,
     pub can_undo: bool,
-    /// What [`SharedStopParams::undo`] would do now. Present, with nothing
-    /// in it, when that would put nothing back. Absent while `can_undo` is
-    /// false, which it is from seven days after the start, while the
-    /// settings can't be read, and from a daemon that doesn't name
-    /// [`super::DaemonFeature::SharedChecks`].
+    /// What [`SharedStopParams::undo`] would do now. Present, with nothing in
+    /// it, when that would put nothing back. Absent while `can_undo` is false,
+    /// which it is from seven days after the start and while the settings
+    /// can't be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<SharedRestore>,
-    /// The starts in `machines` that this machine holds a stop for, also
-    /// after it stopped itself: each stops once it hears of it, if it lets
-    /// the stop in. One that is connected and stays listed hasn't answered
-    /// yet, or refused. A daemon that doesn't name
-    /// [`super::DaemonFeature::SharedChecks`] leaves it out.
+    /// The starts in `machines` that this machine holds a stop for, also after
+    /// it stopped itself: each stops once it hears of it, if it lets the stop
+    /// in. One that is connected and stays listed hasn't answered yet, or
+    /// refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopping: Vec<SharedWriter>,
 }
@@ -382,7 +376,6 @@ impl SharedSetup {
             writer,
             settings: SharedSettings::Available { items },
             not_syncing: Vec::new(),
-            needs_update: Vec::new(),
             machines,
             can_undo: false,
             restore: None,
@@ -407,11 +400,10 @@ pub enum SharedSetParams {
         /// Required when publishing this machine's displayed value.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local: Option<SharedLocal>,
-        /// The value here that the person saw, whatever the edit publishes:
-        /// if this machine's value or its revision is another now, the edit
-        /// is refused with [`crate::ErrorCode::ConfigConflict`] and
-        /// [`SharedMoved::Local`]. Absent, nothing is checked. A daemon that
-        /// doesn't name [`super::DaemonFeature::SharedChecks`] ignores it.
+        /// The value here that the person saw, whatever the edit publishes: if
+        /// this machine's value or its revision is another now, the edit is
+        /// refused with [`crate::ErrorCode::ConfigConflict`] and
+        /// [`SharedMoved::Local`]. Absent, nothing is checked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replaces: Option<SharedLocal>,
     },
@@ -511,8 +503,7 @@ pub struct SharedStopParams {
     /// allow anything else now, it is refused with
     /// [`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:
     /// nothing is written, and this machine goes on sharing. Absent, as from
-    /// an app that doesn't know the field, nothing is checked. A daemon that
-    /// doesn't name [`super::DaemonFeature::SharedChecks`] ignores it.
+    /// an app that doesn't know the field, nothing is checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allows: Option<Vec<SharedEffect>>,
 }

@@ -46,18 +46,16 @@ pub const SESSION_BACKGROUND_HOLD: &str = "rho/session/background/hold";
 /// `JobLive` is not `#[non_exhaustive]`, so a field is a major change.
 pub const SESSION_BACKGROUND_LIST: &str = "rho/session/background/list";
 
-/// List the background work a session ran that has ended, loaded or not:
-/// how each piece ended, and when. The daemon keeps each session's ended
-/// work across its unloads and its restarts, so a client that was away
-/// while the work started and ended still learns of it. The newest
-/// [`SessionBackgroundEndedResponse::limit`] are kept; the answer counts
-/// the older ones dropped. What still runs is not listed here: an attach,
-/// [`super::SessionEvent::Background`] and [`SESSION_BACKGROUND_LIST`]
-/// tell it. A session the daemon never saw run background work, or does
-/// not know, lists none. Work only a session run outside the daemon
-/// started, as by a TUI without one, is not kept. A daemon that does not
-/// name [`super::DaemonFeature::EndedBackground`] answers
-/// [`crate::ErrorCode::MethodNotFound`].
+/// List the background work a session ran that has ended, loaded or not: how
+/// each piece ended, and when. The daemon keeps each session's ended work
+/// across its unloads and its restarts, so a client that was away while the
+/// work started and ended still learns of it. The newest
+/// [`SessionBackgroundEndedResponse::limit`] are kept; the answer counts the
+/// older ones dropped. What still runs is not listed here: an attach,
+/// [`super::SessionEvent::Background`] and [`SESSION_BACKGROUND_LIST`] tell
+/// it. A session the daemon never saw run background work, or does not know,
+/// lists none. Work only a session run outside the daemon started, as by a TUI
+/// without one, is not kept.
 pub const SESSION_BACKGROUND_ENDED: &str = "rho/session/background/ended";
 
 /// Params of [`SESSION_BACKGROUND_ENDED`].

@@ -1,9 +1,8 @@
-//! Sessions a linked machine starts with no session of its own, on behalf
-//! of an outside agent there, such as an MCP client of its `rho mcp serve`
-//! (`docs/mesh.md`): the machine that started one, as the machine it runs
-//! on records it ([`MachineStarter`]), and the session, as the machine that
-//! started it lists it ([`HolderRemoteSession`]). A daemon takes and
-//! reports them once it names [`super::DaemonFeature::MachineStarter`].
+//! Sessions a linked machine starts with no session of its own, on behalf of
+//! an outside agent there, such as an MCP client of its `rho mcp serve`
+//! (`docs/mesh.md`): the machine that started one, as the machine it runs on
+//! records it ([`MachineStarter`]), and the session, as the machine that
+//! started it lists it ([`HolderRemoteSession`]).
 
 use std::path::PathBuf;
 

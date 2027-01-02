@@ -5,13 +5,12 @@
 //! over its links, the sessions of the machines linked with it, and counts
 //! every holder's running sessions in one place, the daemon's.
 //!
-//! The daemon serves it on its own socket only: a connection the bridge
-//! opened for a device is refused with [`crate::ErrorCode::LocalOnly`],
-//! and one it opened for a linked machine with
-//! [`crate::ErrorCode::NotForLinkedMachines`]. It trusts the holder and grant the
-//! caller names, as it trusts any client of its socket, which is the same
+//! The daemon serves it on its own socket only: a connection the bridge opened
+//! for a device is refused with [`crate::ErrorCode::LocalOnly`], and one it
+//! opened for a linked machine with
+//! [`crate::ErrorCode::NotForLinkedMachines`]. It trusts the holder and grant
+//! the caller names, as it trusts any client of its socket, which is the same
 //! user's process; the front end decides them, as from its bearer tokens.
-//! A daemon serves it once it names [`super::DaemonFeature::ControlAct`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

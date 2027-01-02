@@ -27,10 +27,8 @@ use super::{AgentRuntime, ClientEnvironment, LoginId};
 /// A runtime whose program is missing is
 /// [`crate::ErrorCode::HostCallFailed`].
 ///
-/// It needs [`ClientCapability::Answer`](super::ClientCapability::Answer),
-/// and a linked machine may not make it. A daemon serves it, with
-/// [`RUNTIME_LOGIN_CODE`] and [`super::RUNTIME_SIGN_IN_STATUS`], where its
-/// hello names [`super::DaemonFeature::RuntimeSignIn`].
+/// It needs [`ClientCapability::Answer`](super::ClientCapability::Answer), and
+/// a linked machine may not make it.
 pub const RUNTIME_LOGIN: &str = "rho/runtime/login";
 /// Hand the daemon the code a [`RUNTIME_LOGIN`]'s page gave the person.
 pub const RUNTIME_LOGIN_CODE: &str = "rho/runtime/login_code";

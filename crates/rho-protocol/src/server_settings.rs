@@ -252,9 +252,9 @@ pub trait SettingsService: Send + Sync {
         unsupported(LIMITS_READ)
     }
 
-    /// Handles stored limits for a paired frontend. Only include direct providers
-    /// when requested. Keep proxy quota anonymous and bound to selectable models.
-    /// Hosts supporting [`DaemonFeature::DeviceLimits`] implement this method.
+    /// Handles stored limits for a paired frontend. Only include direct
+    /// providers when requested. Keep proxy quota anonymous and bound to
+    /// selectable models.
     fn read_device_limits(
         &self,
         _params: LimitsReadParams,

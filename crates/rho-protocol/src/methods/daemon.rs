@@ -5,7 +5,6 @@ use std::{collections::BTreeSet, path::PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::DaemonFeature;
 use crate::{
     compression_switch::Switch, BuildId, BuildSkew, CredentialStoreStatus, ProtocolVersion,
 };
@@ -180,12 +179,10 @@ pub struct HelloParams {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compression: Vec<super::Compression>,
     /// Asks the daemon to answer with what [`super::HOST_INFO`] would, as
-    /// [`HelloResponse::host_info`], saving that round trip. Only a
-    /// person's frontend that declares [`super::ClientCapability::Answer`]
-    /// gets it, from a daemon that serves host calls
-    /// ([`super::DaemonFeature::Host`]); the answer waits for it as long as
-    /// [`super::HOST_INFO`] would, holding up what the client sent after
-    /// the hello.
+    /// [`HelloResponse::host_info`], saving that round trip. Only a person's
+    /// frontend that declares [`super::ClientCapability::Answer`] gets it; the
+    /// answer waits for it as long as [`super::HOST_INFO`] would, holding up
+    /// what the client sent after the hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub host_info: bool,
     /// The client knows the daemon's setting that trusts projects' hooks
@@ -277,10 +274,14 @@ pub struct HelloResponse {
     /// may fail, and this says what restarting the daemon would cost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skew: Option<BuildSkew>,
-    /// What the daemon does that one of an earlier release may not; a
-    /// client relies on one only once the daemon names it.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub features: BTreeSet<DaemonFeature>,
+    /// Sessions here can have a browser ([`super::BROWSER_WATCH`]): this rho
+    /// is built with one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
+    /// Push is set up on the machine, so it sends notifications to the
+    /// devices registered with [`super::DEVICE_PUSH_REGISTER`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push: bool,
     /// How the daemon compresses every message it sends after this answer,
     /// one the hello offered ([`HelloParams::compression`]); absent,
     /// it sends them as they are.
@@ -303,14 +304,15 @@ pub struct HelloResponse {
 }
 
 impl HelloResponse {
-    /// The answer of `daemon`, which names nothing it does that one of an
-    /// earlier release may not, and compresses nothing.
+    /// The answer of `daemon`, which has neither a browser nor push, and
+    /// compresses nothing.
     pub fn new(daemon: DaemonInfo) -> Self {
         Self {
             protocol: crate::PROTOCOL_VERSION,
             daemon,
             skew: None,
-            features: BTreeSet::new(),
+            browser: false,
+            push: false,
             compression: None,
             host_info: None,
             identity: None,

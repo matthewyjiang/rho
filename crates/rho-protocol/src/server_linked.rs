@@ -169,8 +169,7 @@ pub trait LinkedService: Send + Sync {
     }
 
     /// Handles `rho/bot/linked/folder`: what `peer`'s bot may do in a folder
-    /// here. A daemon that serves this and [`Self::bot_read`] names
-    /// [`crate::DaemonFeature::LinkedBot`].
+    /// here.
     fn bot_folder(
         &self,
         peer: &DaemonIdentity,

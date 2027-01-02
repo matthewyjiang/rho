@@ -1,14 +1,10 @@
 //! A person's frontend using the source control forges of the daemon's
-//! machine: which there are and whether each works ([`FORGE_LIST`]), acting
-//! on a pull request through its host's forge ([`FORGE_ACT`]), reading one
-//! ([`FORGE_SHOW`]), what it changes ([`FORGE_DIFF`]) and its artifacts ([`FORGE_ARTIFACTS`]), and
-//! fetching a forge's pictures ([`FORGE_FETCH`]). A daemon that serves the first two names
-//! [`super::DaemonFeature::Forges`], one that serves the third
-//! [`super::DaemonFeature::ForgeShow`], and one that serves the fourth
-//! [`super::DaemonFeature::ForgeDiff`].
+//! machine: which there are and whether each works ([`FORGE_LIST`]), acting on
+//! a pull request through its host's forge ([`FORGE_ACT`]), reading one
+//! ([`FORGE_SHOW`]), what it changes ([`FORGE_DIFF`]) and its artifacts
+//! ([`FORGE_ARTIFACTS`]), and fetching a forge's pictures ([`FORGE_FETCH`]).
 //!
-//! [`FORGE_STATUS`] is an earlier call, which knows only `gh`. A daemon that
-//! serves it and [`FORGE_FETCH`] names [`super::DaemonFeature::HostForge`].
+//! [`FORGE_STATUS`] is an earlier call, which knows only `gh`.
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`] and runs the forge's program with
@@ -53,8 +49,7 @@ pub const FORGE_SHOW: &str = "rho/forge/show";
 ///
 /// NEXT_MAJOR(rho-protocol): remove FORGE_STATUS with its params, GhStatus and GhState; FORGE_LIST answers it for every forge.
 ///
-/// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
-/// it, and a method cannot go in a minor.
+/// A method cannot go in a minor.
 pub const FORGE_STATUS: &str = "rho/forge/status";
 /// Fetch a picture from a forge or its image hosts, signed in where it is
 /// the forge's own.

@@ -147,8 +147,6 @@ impl Waiting {
 pub enum Syncs {
     Yes,
     No,
-    /// It is connected, and its rho can't.
-    NeedsUpdate,
     /// It hasn't said since the two connected, if they are.
     Unknown,
 }
@@ -193,7 +191,7 @@ impl View {
             let name = &machine.name;
             let when = match self.syncs(&machine.identity.id) {
                 Syncs::Yes => "",
-                Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
+                Syncs::No | Syncs::Unknown => " once it syncs",
             };
             match (restricted_here(machine), restricted_there(machine)) {
                 (true, true) => Some(format!("{name} and {this} restrict each other: {name} is sent these settings too{when}, but neither takes the other's")),
@@ -286,8 +284,6 @@ impl View {
             Syncs::Yes
         } else if setup.not_syncing.contains(id) {
             Syncs::No
-        } else if setup.needs_update.contains(id) {
-            Syncs::NeedsUpdate
         } else {
             Syncs::Unknown
         }
@@ -300,7 +296,7 @@ impl View {
             Syncs::Yes => {
                 (self.setup.machines.iter()).any(|m| m.writer.machine == *id && m.received)
             }
-            Syncs::No | Syncs::NeedsUpdate => true,
+            Syncs::No => true,
             Syncs::Unknown => false,
         }
     }
@@ -342,8 +338,8 @@ impl View {
             && !(restricted_here(machine) && restricted_there(machine))
     }
 
-    /// The linked machines that don't sync yet, and could: their rho can, as
-    /// far as known, and neither they nor this one restricts the other.
+    /// The linked machines that don't sync yet, and could: neither they nor
+    /// this one restricts the other.
     pub fn could_join(&self) -> impl Iterator<Item = &LinkedMachine> {
         (self.linked().iter()).filter(|machine| {
             !restricted_here(machine)

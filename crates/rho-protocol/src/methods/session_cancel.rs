@@ -17,8 +17,6 @@ pub struct SessionCancelParams {
     /// Stop only this turn. When it ended before the cancel came, nothing
     /// is stopped or held, so a stop never reaches the turn of the message
     /// that waited behind it. Absent, whichever turn is under way.
-    ///
-    /// A daemon without [`super::DaemonFeature::PromptQueue`] ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnId>,
 }

@@ -11,26 +11,21 @@
 //! its own included.
 //!
 //! [`DEVICE_PUSH_REGISTER`] registers the caller's own device for push
-//! notifications, and [`DEVICE_PUSH_UNREGISTER`] stops them. A client
-//! calls them only once the daemon names [`super::DaemonFeature::Push`],
-//! when push is set up on its machine: a daemon from before push names
-//! [`super::DaemonFeature::Devices`] but not these. The device is always
-//! the one whose bridge token opened the connection
-//! ([`crate::Caller::bridge_device`]); on a connection the bridge did not
-//! open they answer [`crate::ErrorCode::NotABridgeDevice`].
+//! notifications, and [`DEVICE_PUSH_UNREGISTER`] stops them. A device hears
+//! nothing until push is set up on the machine
+//! ([`super::HelloResponse::push`]). The device is always the one whose bridge
+//! token opened the connection ([`crate::Caller::bridge_device`]); on a
+//! connection the bridge did not open they answer
+//! [`crate::ErrorCode::NotABridgeDevice`].
 //!
-//! A daemon that serves pairing, listing and revoking names
-//! [`super::DaemonFeature::Devices`]. One that also names
-//! [`super::DaemonFeature::DevicesInBridgeStore`] acts on the credential
-//! store the bridge reads its tokens from, so its revoke answers `revoked`
-//! only once the bridge no longer has the token, and refuses each as
-//! [`crate::ErrorCode::BridgeNotSetUp`] while no bridge has said which
-//! store that is.
-//! They are host calls ([`super::host`]): each needs
+//! These act on the credential store the bridge reads its tokens from, so its
+//! revoke answers `revoked` only once the bridge no longer has the token, and
+//! refuses each as [`crate::ErrorCode::BridgeNotSetUp`] while no bridge has
+//! said which store that is. They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], as a pairing hands out a credential
-//! with the daemon's full control, which a model driving session control
-//! must not mint for itself, and the daemon logs who made it. Their answers
-//! are never compressed with other messages, as they may hold a secret.
+//! with the daemon's full control, which a model driving session control must
+//! not mint for itself, and the daemon logs who made it. Their answers are
+//! never compressed with other messages, as they may hold a secret.
 
 use std::fmt;
 
@@ -225,7 +220,7 @@ pub enum DeviceKind {
     /// daemon fully.
     App,
     /// Another rho daemon, linked to this one as a machine of the same
-    /// person's (see [`super::DaemonFeature::Mesh`]).
+    /// person's.
     Peer,
     /// A kind a newer daemon names.
     #[serde(other)]
@@ -467,10 +462,8 @@ impl DevicePushUnregisterResponse {
 }
 
 /// Read push's setup on the machine again: internal, for `rho daemon push
-/// setup` and `push remove` to tell a running daemon, which then names
-/// [`super::DaemonFeature::Push`] from the next hello, or no longer does.
-/// No feature names it; a daemon that predates it answers
-/// [`crate::ErrorCode::MethodNotFound`]. Not for frontends.
+/// setup` and `push remove` to tell a running daemon, which then says so from
+/// the next hello ([`super::HelloResponse::push`]). Not for frontends.
 pub const DEVICE_PUSH_RELOAD: &str = "rho/device/push/reload";
 
 /// Params of [`DEVICE_PUSH_RELOAD`].

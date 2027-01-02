@@ -1,6 +1,7 @@
 //! Machines: a person's rho daemons, which each name themselves to their
-//! clients with a [`DaemonIdentity`] and may be linked to one another
-//! (see [`super::DaemonFeature::Mesh`]): `rho/mesh/*`.
+//! clients with a [`DaemonIdentity`] and may be linked to one another:
+//! `rho/mesh/*`. A daemon links only with one that speaks its protocol,
+//! refusing any other with [`crate::ErrorCode::MachineNeedsUpdate`].
 //!
 //! A link joins two machines both ways, and a person makes it once. On one
 //! machine, [`MESH_LINK_CODE`] mints a one-time code, answered as a
@@ -250,10 +251,8 @@ pub struct MeshListResponse {
     pub url: Option<String>,
     /// Every machine linked with this one, by [`LinkedMachine::name`].
     pub machines: Vec<LinkedMachine>,
-    /// Whether this machine accepts devices vouched for by the machines
-    /// linked with it ([`super::MESH_ACCEPT_VOUCHED`]). Absent from a
-    /// daemon that does not take vouches
-    /// ([`super::DaemonFeature::JoinOnce`]).
+    /// Whether this machine accepts devices vouched for by the machines linked
+    /// with it ([`super::MESH_ACCEPT_VOUCHED`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vouch_accepted: Option<bool>,
     /// Each machine this one removed from every machine

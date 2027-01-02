@@ -58,7 +58,7 @@ pub enum SessionMark {
 pub enum NewSessionMark {
     Done,
     /// Save `Done` only for an inactive descendant of session `by` on the
-    /// calling machine. Requires [`super::DaemonFeature::AgentDone`].
+    /// calling machine.
     DoneBy {
         by: SessionId,
     },
@@ -80,13 +80,10 @@ pub struct SessionMarkParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<NewSessionMark>,
     /// Where to put the session, as [`super::SESSION_PLACE`] does, with
-    /// [`NewSessionMark::Pinned`] alone: with another mark or none the call
-    /// is [`crate::ErrorCode::InvalidParams`]. With it, a pinned session
-    /// keeps the time it was pinned. Requires
-    /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
-    /// Without it, the session is pinned anew and a place it has stays; a
-    /// daemon that does not name [`super::DaemonFeature::SessionPlace`] drops
-    /// that place then, and with every other mark.
+    /// [`NewSessionMark::Pinned`] alone: with another mark or none the call is
+    /// [`crate::ErrorCode::InvalidParams`]. With it, a pinned session keeps
+    /// the time it was pinned. Without it, the session is pinned anew and a
+    /// place it has stays.
     ///
     /// NEXT_MAJOR(rho-protocol): remove SessionMarkParams::place and pinned_at; rho/session/place puts a session at its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -320,9 +320,9 @@ To change the idle period, run the daemon yourself with `rho daemon run --unload
 
 ### Guest links
 
-A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `DaemonFeature::GuestHost`, then `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI.
+A compatible owner frontend can share **one loaded session on this daemon**. The frontend must check `rho/host/guest/status` (`pack_error` means the next share is not ready). These calls require a frontend with `answer` on the local socket or Windows named pipe, an SSH-forwarded socket, or a full paired device on an updated bridge. They are not session-control, agent, MCP or linked-machine operations. There is no guest CLI.
 
-Rho downloads the pack only when such a frontend asks it to, with [`rho/host/guest/install`](/protocol#installing-the-guest-page), where the daemon names `DaemonFeature::GuestPackInstall`. Rho UI, from 0.27.0, also downloads it itself when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or has no release noted in `guest/rho-ui-guest-v1.release`.
+Rho downloads the pack only when such a frontend asks it to, with [`rho/host/guest/install`](/protocol#installing-the-guest-page). Rho UI, from 0.27.0, also downloads it itself when a person opens **Share session** and the pack is missing or unusable, except over a bridge. A release build of Rho UI also replaces a pack that is older than itself or has no release noted in `guest/rho-ui-guest-v1.release`.
 
 **To install or upgrade it by hand**, run one line on the machine running the session, not the one controlling it, as the user who runs Rho there. If Rho uses another home than `~/.rho`, first set it in the same terminal: `export RHO_HOME=/path`, or `$env:RHO_HOME = "C:\path"` in PowerShell.
 

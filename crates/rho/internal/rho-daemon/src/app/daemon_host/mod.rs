@@ -22,7 +22,6 @@
 //! outlives the connection that asked for it (`installs.rs`).
 
 use std::{
-    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -53,7 +52,6 @@ mod configured;
 mod device_credential;
 mod devices;
 mod ending;
-mod features;
 mod global_files;
 mod hooks_config;
 mod hooks_file;
@@ -468,8 +466,12 @@ impl Service for DaemonHost {
         self.sessions.prompt(query).await
     }
 
-    fn features(&self) -> BTreeSet<DaemonFeature> {
-        self.features_now()
+    fn has_browser(&self) -> bool {
+        cfg!(feature = "browser")
+    }
+
+    fn has_push(&self) -> bool {
+        self.push.is_on()
     }
 
     // Asked once per connection as the transport closes them, by when the

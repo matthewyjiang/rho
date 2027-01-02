@@ -291,13 +291,9 @@ impl Connection {
             let connection = refused_frontend(params.as_ref()).map(|client| {
                 let caller = Caller::with_streams(self.this, client, self.streams.clone());
                 self.state = Handshake::Refused(caller);
-                let features = service.features();
-                RefusedConnection::new(
-                    features.contains(&DaemonFeature::DaemonUpdate),
-                    /*restart*/ true,
-                )
-                .with_update_check(features.contains(&DaemonFeature::DaemonUpdateCheck))
-                .with_release_channels(features.contains(&DaemonFeature::ReleaseChannels))
+                RefusedConnection::new(/*update*/ true, /*restart*/ true)
+                    .with_update_check(true)
+                    .with_release_channels(true)
             });
             let mismatch = VersionMismatch {
                 restart,
@@ -333,7 +329,8 @@ impl Connection {
             });
         let mut answer = HelloResponse::new(info.clone());
         answer.skew = skew;
-        answer.features = service.features();
+        answer.browser = service.has_browser();
+        answer.push = service.has_push();
         answer.identity = service.identity();
         // Only to a connection that may make `rho/host/info` itself.
         let reads_host = host_info && declared.permit(HOST_INFO).is_ok();

@@ -108,39 +108,35 @@ pub struct SessionSetup {
     /// [`Self::idle_wake`], it is the opening client's and never saved.
     #[serde(default, skip_serializing_if = "SecretAsks::is_unsupported")]
     pub session_secret_asks: SecretAsks,
-    /// Instructions the client gives the session's model at system level,
-    /// as an ACP host's `systemPrompt` does: Rho's own prompt alone, when
-    /// absent. One without text, or in a mode the daemon does not know, is
-    /// [`crate::ErrorCode::InvalidParams`], and the session does not open.
-    /// The session saves the last one a request brought: a reopen without
-    /// one keeps it, and one with another replaces it. Unlike the rest of a
-    /// setup, the daemon also reads it from an attach to a session it has
-    /// loaded, which takes it from its next turn: a turn under way keeps
-    /// the prompt it started with. A daemon that names
-    /// [`crate::DaemonFeature::SystemPrompts`] applies it; an earlier one
-    /// ignores it.
+    /// Instructions the client gives the session's model at system level, as
+    /// an ACP host's `systemPrompt` does: Rho's own prompt alone, when absent.
+    /// One without text, or in a mode the daemon does not know, is
+    /// [`crate::ErrorCode::InvalidParams`], and the session does not open. The
+    /// session saves the last one a request brought: a reopen without one
+    /// keeps it, and one with another replaces it. Unlike the rest of a setup,
+    /// the daemon also reads it from an attach to a session it has loaded,
+    /// which takes it from its next turn: a turn under way keeps the prompt it
+    /// started with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<SystemPrompt>,
-    /// The model a new session opens on in place of the conversation model,
-    /// as `rho --model` names one: the session opens as if a
-    /// [`super::SessionChange::Model`] with `setup` had switched it to
-    /// `model` as it opened, so it keeps that model as its own, and a
-    /// model that change would refuse fails the open with
-    /// [`crate::ErrorCode::InvalidParams`], while one that cannot be
-    /// applied, as when its prompt file is broken, fails it with
-    /// [`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while
-    /// [`super::CONVERSATION_MODEL`] is unset, where one without it, on a
-    /// session that would run on the conversation model, fails with
-    /// [`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,
-    /// a model whose auth has no usable credentials opens signed out, as
-    /// the conversation model would. Only a new session takes it: a fork
-    /// keeps the model of the session it forks, and a reopened session runs
-    /// on the model it saved, or the conversation model. A daemon applies it only when it names
-    /// [`super::DaemonFeature::SetupModels`]; to another, send the change
-    /// after the open instead. A session on another runtime than rho's takes
-    /// only that runtime's own models; rho 3.30 and earlier ignore the model
-    /// there and open on the runtime's default, as the response's options
-    /// show, so send the change after the open then too.
+    /// The model a new session opens on in place of the conversation model, as
+    /// `rho --model` names one: the session opens as if a
+    /// [`super::SessionChange::Model`] with `setup` had switched it to `model`
+    /// as it opened, so it keeps that model as its own, and a model that
+    /// change would refuse fails the open with
+    /// [`crate::ErrorCode::InvalidParams`], while one that cannot be applied,
+    /// as when its prompt file is broken, fails it with
+    /// [`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even
+    /// while [`super::CONVERSATION_MODEL`] is unset, where one without it, on
+    /// a session that would run on the conversation model, fails with
+    /// [`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`, a
+    /// model whose auth has no usable credentials opens signed out, as the
+    /// conversation model would. Only a new session takes it: a fork keeps the
+    /// model of the session it forks, and a reopened session runs on the model
+    /// it saved, or the conversation model. A session on another runtime than
+    /// rho's takes only that runtime's own models; rho 3.30 and earlier ignore
+    /// the model there and open on the runtime's default, as the response's
+    /// options show, so send the change after the open then too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<SetupModel>,
 }

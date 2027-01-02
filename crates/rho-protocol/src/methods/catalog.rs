@@ -213,23 +213,19 @@ pub struct SessionListDetailedResponse {
     /// absent on the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
-    /// On the first page only: the sessions this daemon's sessions started
-    /// on linked machines through session control, as this daemon last
-    /// heard of them, whether or not those machines are reachable now, so a
-    /// client folds each under the session that started it. Only those
-    /// whose starting session works in [`SessionListParams::cwd`], when the
-    /// list names one. Empty from a daemon that does not name
-    /// [`super::DaemonFeature::Mesh`].
+    /// On the first page only: the sessions this daemon's sessions started on
+    /// linked machines through session control, as this daemon last heard of
+    /// them, whether or not those machines are reachable now, so a client
+    /// folds each under the session that started it. Only those whose starting
+    /// session works in [`SessionListParams::cwd`], when the list names one.
     ///
     /// NEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote: Vec<RemoteSessionSummary>,
-    /// On the first page of a list that names no
-    /// [`SessionListParams::cwd`] only: the sessions this daemon's outside
-    /// agents, holding no session here, started on linked machines through
-    /// session control, as this daemon last heard of them, so a client
-    /// lists each under its holder. Empty from a daemon that does not name
-    /// [`super::DaemonFeature::MachineStarter`].
+    /// On the first page of a list that names no [`SessionListParams::cwd`]
+    /// only: the sessions this daemon's outside agents, holding no session
+    /// here, started on linked machines through session control, as this
+    /// daemon last heard of them, so a client lists each under its holder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_by_holder: Vec<super::HolderRemoteSession>,
     /// On the first page only: of the later pages, every session a client that
@@ -411,15 +407,11 @@ pub struct DetailedSessionSummary {
     /// Where the person put the session among the others, whatever its mark,
     /// the latest place on top. Absent while they never moved it: a list a
     /// person orders then puts it at [`super::Place::since`] it was pinned or
-    /// [created](Self::created_at). A daemon that does not name
-    /// [`super::DaemonFeature::SessionPlace`] has one for a pinned session
-    /// alone, and one that does not name
-    /// [`super::DaemonFeature::CustomOrder`] has none.
+    /// [created](Self::created_at).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<super::Place>,
     /// Unix time, in seconds, when the session was created, which never
-    /// changes. Absent from a daemon that does not name
-    /// [`super::DaemonFeature::SessionPlace`].
+    /// changes.
     ///
     /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,10 +421,9 @@ pub struct DetailedSessionSummary {
     /// predates it, whose sessions all run on rho's own loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<super::AgentRuntime>,
-    /// When the session's last turn ended and a person last saw it since,
-    /// as its job says ([`super::JobSummary::seen`]); empty for a session no
-    /// job of the daemon ran a turn of, and from a daemon that does not
-    /// name [`super::DaemonFeature::SessionSeen`].
+    /// When the session's last turn ended and a person last saw it since, as
+    /// its job says ([`super::JobSummary::seen`]); empty for a session no job
+    /// of the daemon ran a turn of.
     #[serde(flatten)]
     pub seen: super::SessionSeen,
     /// The Discord channel this session answers in as the machine's bot, by

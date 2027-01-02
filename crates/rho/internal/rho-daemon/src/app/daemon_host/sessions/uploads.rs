@@ -108,10 +108,6 @@ impl Service {
         }
     }
 
-    pub(in crate::app::daemon_host) fn available(&self) -> bool {
-        self.0.upgrade().is_some()
-    }
-
     fn sessions(&self, caller: &Caller) -> Result<Arc<Sessions>, RpcError> {
         let sessions = self
             .0

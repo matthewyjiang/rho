@@ -75,12 +75,10 @@ pub enum SecretItem {
     McpEnv { server: String, name: String },
     /// Secret `name` MCP server `server` reads from the daemon's credential
     /// store, as [`super::MCP_SECRET_SET`] stores it and the server's
-    /// `env_from_secret` or `headers_from_secret` lists it. A target saves
-    /// it only with the server that reads it ([`super::MCP_CONFIG_SET`]),
-    /// never through [`super::SYNC_IMPORT_KEYS`]. A client sends it only to
-    /// a daemon that names [`super::DaemonFeature::StoredMcpSecrets`];
-    /// another refuses it with [`crate::ErrorCode::InvalidParams`]. Built
-    /// with [`SecretItem::mcp_stored`].
+    /// `env_from_secret` or `headers_from_secret` lists it. A target saves it
+    /// only with the server that reads it ([`super::MCP_CONFIG_SET`]), never
+    /// through [`super::SYNC_IMPORT_KEYS`]. Built with
+    /// [`SecretItem::mcp_stored`].
     #[non_exhaustive]
     McpStored { server: String, name: String },
     /// A kind a newer peer sends that this crate does not know.

@@ -1,11 +1,7 @@
-//! A person's frontend running a terminal on the daemon's machine through
-//! the daemon, as it would through ssh: the user's shell under a
-//! pseudo-terminal there ([`HOST_SHELL_OPEN`]), what is typed into it
-//! ([`HOST_SHELL_INPUT`]), and its terminal's size ([`HOST_SHELL_RESIZE`]).
-//! A daemon that serves them names [`super::DaemonFeature::HostShell`]; one
-//! that also names the program in a shell's foreground
-//! ([`HOST_SHELL_FOREGROUND`]) names
-//! [`super::DaemonFeature::HostShellForeground`].
+//! A person's frontend running a terminal on the daemon's machine through the
+//! daemon, as it would through ssh: the user's shell under a pseudo-terminal
+//! there ([`HOST_SHELL_OPEN`]), what is typed into it ([`HOST_SHELL_INPUT`]),
+//! and its terminal's size ([`HOST_SHELL_RESIZE`]).
 //!
 //! A shell is named by the host stream of what it prints, which the client
 //! reads as any other ([`super::HOST_STREAM_READ`]). That stream ends

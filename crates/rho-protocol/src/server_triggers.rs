@@ -26,8 +26,7 @@ impl TriggerWatch {
 }
 
 /// Keeps the machine's triggers and runs them. Each method answers
-/// [`crate::ErrorCode::MethodNotFound`] unless overridden; a daemon that
-/// serves them all names [`DaemonFeature::Triggers`].
+/// [`crate::ErrorCode::MethodNotFound`] unless overridden.
 pub trait TriggerService: Send + Sync {
     /// Answers `rho/triggers/list`, and tells of later changes.
     fn list(

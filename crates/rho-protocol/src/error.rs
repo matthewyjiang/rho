@@ -107,13 +107,11 @@ error_codes! {
         /// among the skipped files).
         AgentNotFound = -32060,
         /// The daemon cannot tell where a new device reaches its WebSocket
-        /// bridge, so [`crate::DEVICE_PAIR`] minted no code: no bridge was
-        /// set up with `rho daemon bridge setup`, or one was set up by hand
-        /// or by an earlier rho. Or, from a daemon that names
-        /// [`crate::DaemonFeature::DevicesInBridgeStore`], to any
-        /// `rho/device/*`: no bridge has recorded which credential store it
-        /// reads its tokens from, so the daemon did nothing. The message
-        /// says which and what to run.
+        /// bridge, so [`crate::DEVICE_PAIR`] minted no code: no bridge was set
+        /// up with `rho daemon bridge setup`, or one was set up by hand or by
+        /// an earlier rho. Or, to any `rho/device/*`: no bridge has recorded
+        /// which credential store it reads its tokens from, so the daemon did
+        /// nothing. The message says which and what to run.
         BridgeNotSetUp = -32058,
         /// [`crate::MESH_LISTEN`] could not turn this machine's bridge on,
         /// for a reason a person on this machine resolves: the message

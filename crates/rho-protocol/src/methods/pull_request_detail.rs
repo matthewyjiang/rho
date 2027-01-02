@@ -64,9 +64,8 @@ pub struct PullRequestDetail {
     /// The commit it merged as, once merged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
-    /// What the forge that read it can do to it with [`super::FORGE_ACT`],
-    /// so a client offers nothing else. Empty when it can do nothing, and
-    /// from a daemon that does not name [`super::DaemonFeature::Forges`].
+    /// What the forge that read it can do to it with [`super::FORGE_ACT`], so
+    /// a client offers nothing else. Empty when it can do nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PullRequestActionKind>,
     /// What the forge offers beyond `actions`, as its adapter named it, in

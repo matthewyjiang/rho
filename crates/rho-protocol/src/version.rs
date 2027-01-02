@@ -168,8 +168,7 @@ pub struct RefusedConnection {
     /// It serves [`crate::methods::DAEMON_UPDATE_CHECK`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_check: bool,
-    /// Its update and its check take a [`crate::methods::ReleaseChannel`],
-    /// as [`crate::DaemonFeature::ReleaseChannels`] says of an accepted one.
+    /// Its update and its check take a [`crate::methods::ReleaseChannel`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub release_channels: bool,
 }

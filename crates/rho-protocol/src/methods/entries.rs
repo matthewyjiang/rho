@@ -1,24 +1,22 @@
 //! A session's saved entries as resume points that outlast its stream, a
 //! replay bounded to the newest of them, and paging back through the rest.
 //!
-//! An entry is one saved display row of the session's conversation: a
-//! message, a tool result, or a card, as the session's file keeps it. A
+//! An entry is one saved display row of the session's conversation: a message,
+//! a tool result, or a card, as the session's file keeps it. A
 //! [`SESSION_EVENT`](super::SESSION_EVENT) whose
 //! [`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)
-//! is set marks where the saved conversation stands in the stream: the
-//! events before it show the session's saved conversation up to and
-//! including that entry, and nothing saved after it. A client keeps the last
-//! one the stream sent. Its seq cursor ([`super::Cursor`]) dies with the
-//! stream, when the daemon unloads the session or restarts; this one does
-//! not, so an attach that sends it ([`SessionAttachParams::after_entry`])
-//! resumes with the entries saved since instead of the whole conversation.
-//! A daemon does this once it names [`super::DaemonFeature::EntryCursors`].
+//! is set marks where the saved conversation stands in the stream: the events
+//! before it show the session's saved conversation up to and including that
+//! entry, and nothing saved after it. A client keeps the last one the stream
+//! sent. Its seq cursor ([`super::Cursor`]) dies with the stream, when the
+//! daemon unloads the session or restarts; this one does not, so an attach
+//! that sends it ([`SessionAttachParams::after_entry`]) resumes with the
+//! entries saved since instead of the whole conversation.
 //!
 //! An attach that resets may ask for a [`ReplayWindow`]: the newest entries
-//! that fit in a byte budget, then the events since the last save. The
-//! answer names the newest entry left out ([`SessionAttachResponse::earlier`]),
-//! and [`SESSION_HISTORY`] sends the older ones a page at a time. A daemon
-//! does this once it names [`super::DaemonFeature::ReplayWindows`].
+//! that fit in a byte budget, then the events since the last save. The answer
+//! names the newest entry left out ([`SessionAttachResponse::earlier`]), and
+//! [`SESSION_HISTORY`] sends the older ones a page at a time.
 //!
 //! A daemon without them stamps no event, ignores both query fields,
 //! replays whole, and answers [`SESSION_HISTORY`] with
@@ -38,14 +36,12 @@ use super::{
 use crate::display::NotificationInfo;
 
 /// Send a page of a session's saved conversation, older than a replay or an
-/// earlier page sent: the newest entries through an entry that fit in a
-/// byte budget. A session the daemon has loaded is read as its stream holds
-/// it; a saved one it has not is read from its file, as
-/// [`super::SESSION_OBSERVE`] reads it, without loading it. An entry the
-/// session's conversation does not hold, as after a rewind moved it, is
-/// [`crate::ErrorCode::ConversationMoved`]: attach again. A daemon that does
-/// not name [`super::DaemonFeature::ReplayWindows`] answers
-/// [`crate::ErrorCode::MethodNotFound`].
+/// earlier page sent: the newest entries through an entry that fit in a byte
+/// budget. A session the daemon has loaded is read as its stream holds it; a
+/// saved one it has not is read from its file, as [`super::SESSION_OBSERVE`]
+/// reads it, without loading it. An entry the session's conversation does not
+/// hold, as after a rewind moved it, is
+/// [`crate::ErrorCode::ConversationMoved`]: attach again.
 pub const SESSION_HISTORY: &str = "rho/session/history";
 
 /// One saved entry of a session's conversation, as

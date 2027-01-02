@@ -139,7 +139,6 @@ impl BotEntry {
     }
 }
 
-/// With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.
 /// Otherwise use the legacy `bot` and `removal_waits` fields.
 ///
 /// NEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.
@@ -472,22 +471,20 @@ pub struct BotAddParams {
     ///
     /// NEXT_MAJOR(rho-protocol): accept either a face or a look when adding a bot.
     pub face: BotFace,
-    /// Requires [`super::DaemonFeature::BotLook`]. When present, the daemon
-    /// derives the face from [`BotLook::face`] instead of using `face`.
+    /// When present, the daemon derives the face from [`BotLook::face`]
+    /// instead of using `face`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "bot_look::requested"
     )]
     pub look: Option<BotLook>,
-    /// PNG of `look` for an empty Discord profile at sign-in. Requires
-    /// `look` and [`super::DaemonFeature::BotDiscordPicture`].
+    /// PNG of `look` for an empty Discord profile at sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<BotPicture>,
 }
 
 impl BotAddParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`].
     pub fn additional(mut self) -> Self {
         self.additional = true;
         self
@@ -509,7 +506,7 @@ impl BotAddParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotSetParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -517,24 +514,22 @@ pub struct BotSetParams {
     /// A face alone clears the look. Omit both to keep the current drawing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<BotFace>,
-    /// Requires [`super::DaemonFeature::BotLook`]. Replaces the look and
-    /// sets the face to [`BotLook::face`], overriding any supplied `face`.
+    /// Replaces the look and sets the face to [`BotLook::face`], overriding
+    /// any supplied `face`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "bot_look::requested"
     )]
     pub look: Option<BotLook>,
-    /// PNG of `look`. Requires `look` and [`super::DaemonFeature::BotDiscordPicture`].
-    /// A new look without a picture discards the previous PNG.
+    /// PNG of `look`. A new look without a picture discards the previous PNG.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<BotPicture>,
     /// Replace even a picture uploaded at Discord. Requires `picture`.
     /// Saving a look without this cancels a waiting upload. Renaming alone does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on_discord: bool,
-    /// Where to put it among the bots ([`Bot::place`]). Requires
-    /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
+    /// Where to put it among the bots ([`Bot::place`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<super::Place>,
 }
@@ -587,7 +582,7 @@ impl BotSetResponse {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotOpenParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
 }
@@ -624,7 +619,7 @@ pub struct BotDiscordAddParams {
     /// Create only on an empty machine. Mutually exclusive with `bot_id`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub create_only: bool,
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     /// The bot's token, which the daemon keeps in its credential store and
@@ -634,7 +629,6 @@ pub struct BotDiscordAddParams {
 
 impl BotDiscordAddParams {
     /// Refuse if another client added a bot while the token was being entered.
-    /// Requires [`super::DaemonFeature::MultipleBots`].
     pub fn create_only(mut self) -> Self {
         self.create_only = true;
         self
@@ -673,7 +667,7 @@ pub enum BotPart {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotRemovalParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     pub part: BotPart,
@@ -737,7 +731,7 @@ impl BotRemoval {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotDiscordRemoveParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
 }
@@ -754,7 +748,7 @@ impl BotDiscordRemoveParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotRemoveParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
 }
@@ -776,7 +770,7 @@ pub struct BotChangeResponse {}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelsParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
 }
@@ -829,7 +823,7 @@ impl BotVisibleChannel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     /// The channel's id.
@@ -885,7 +879,7 @@ impl BotChannelWritersResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelLevelParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     /// The channel's id.
@@ -953,7 +947,7 @@ impl BotChannelLeadResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelCanReadParams {
-    /// Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests.
+    /// Omit only for legacy requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<BotId>,
     /// The channel's id.
@@ -961,8 +955,7 @@ pub struct BotChannelCanReadParams {
     /// An absolute path. A folder of Rho's own is refused, except a lead's.
     /// On a linked `machine` it may also start with `~`, its home there.
     pub path: PathBuf,
-    /// The linked machine the folder is on, which has to name
-    /// [`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own.
+    /// The linked machine the folder is on. Absent for the daemon's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<DaemonId>,
     /// Whether the bot may read it from now on.
