@@ -1,50 +1,58 @@
-//! Tiny disappearing feedback toast for action and mode status.
+//! What the top right corner says for two seconds: what was copied, in a box,
+//! and under it how an action went.
 
-use std::time::{Duration, Instant};
-
-use ratatui::{
-    layout::{Alignment, Rect},
-    style::Style,
-    widgets::{Clear, Paragraph},
-    Frame,
+use std::{
+    io,
+    time::{Duration, Instant},
 };
-use unicode_width::UnicodeWidthStr;
 
-use super::{render::truncate_one_line, theme::Theme, App};
+use ratatui::{layout::Rect, style::Style, Frame};
+use rho_tui_parts::{draw_notices, NoticeFrame};
 
-/// Match the copy toast so status feedback does not linger longer than other
-/// corner notices.
-const STATUS_OVERLAY_DURATION: Duration = Duration::from_secs(2);
+use super::{clipboard::CopyOutcome, render::truncate_one_line, theme::Theme, App};
+
+const DURATION: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StatusTone {
+pub(super) enum Tone {
     Success,
     Warning,
     Error,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct StatusOverlay {
+pub(super) struct Notice {
     message: String,
-    tone: StatusTone,
+    tone: Tone,
     visible_until: Instant,
 }
 
-impl StatusOverlay {
-    pub(super) fn new(message: impl Into<String>, tone: StatusTone, now: Instant) -> Self {
+impl Notice {
+    pub(super) fn new(message: impl Into<String>, tone: Tone, now: Instant) -> Self {
         Self {
             message: message.into(),
             tone,
-            visible_until: now + STATUS_OVERLAY_DURATION,
+            visible_until: now + DURATION,
         }
     }
 
-    pub(super) fn message(&self) -> &str {
-        &self.message
+    /// How copying `characters` of text went.
+    pub(super) fn copied(result: io::Result<CopyOutcome>, characters: usize, now: Instant) -> Self {
+        let unit = if characters == 1 { "char" } else { "chars" };
+        let (message, tone) = match result {
+            Ok(CopyOutcome::Confirmed) => (format!("{characters} {unit} copied"), Tone::Success),
+            Ok(CopyOutcome::SentToTerminal) => (
+                format!("{characters} {unit} sent to terminal"),
+                Tone::Warning,
+            ),
+            Err(error) => (format!("copy failed: {error}"), Tone::Error),
+        };
+        Self::new(message, tone, now)
     }
 
-    pub(super) fn tone(&self) -> StatusTone {
-        self.tone
+    #[cfg(test)]
+    pub(super) fn message(&self) -> &str {
+        &self.message
     }
 
     pub(super) fn visible_until(&self) -> Instant {
@@ -53,6 +61,36 @@ impl StatusOverlay {
 
     pub(super) fn is_visible(&self, now: Instant) -> bool {
         now < self.visible_until
+    }
+}
+
+/// What the corner has to say.
+#[derive(Default)]
+pub(super) struct Notices<'a> {
+    pub(super) copied: Option<&'a Notice>,
+    pub(super) status: Option<(&'a str, Tone)>,
+}
+
+impl Notices<'_> {
+    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
+        let notices = self.parts(usize::from(area.width));
+        draw_notices(frame, area, Theme::surface(), &notices);
+    }
+
+    /// No box around the status: what looks for diagrams on the screen takes
+    /// `┌` for one.
+    fn parts(&self, width: usize) -> Vec<rho_tui_parts::Notice<'_>> {
+        let copied = self.copied.map(|notice| rho_tui_parts::Notice {
+            text: notice.message.as_str().into(),
+            style: tone_style(notice.tone),
+            frame: NoticeFrame::Box,
+        });
+        let status = self.status.map(|(message, tone)| rho_tui_parts::Notice {
+            text: truncate_one_line(message, width.saturating_sub(2).max(1)).into(),
+            style: tone_style(tone),
+            frame: NoticeFrame::Plain,
+        });
+        copied.into_iter().chain(status).collect()
     }
 }
 
@@ -147,8 +185,8 @@ fn is_routine_status(message: &str) -> bool {
 
 /// Map free-form status text to a tone at the `set_status` boundary.
 ///
-/// The overlay stores an explicit [`StatusTone`] and does not reclassify text.
-pub(super) fn tone_for_message(message: &str) -> StatusTone {
+/// The overlay stores an explicit [`Tone`] and does not reclassify text.
+pub(super) fn tone_for_message(message: &str) -> Tone {
     let message = message.to_ascii_lowercase();
     if contains_any(
         &message,
@@ -164,7 +202,7 @@ pub(super) fn tone_for_message(message: &str) -> StatusTone {
             "incomplete",
         ],
     ) {
-        return StatusTone::Error;
+        return Tone::Error;
     }
     if contains_any(
         &message,
@@ -184,91 +222,38 @@ pub(super) fn tone_for_message(message: &str) -> StatusTone {
             "unchanged",
         ],
     ) {
-        return StatusTone::Success;
+        return Tone::Success;
     }
-    StatusTone::Warning
+    Tone::Warning
 }
 
 fn contains_any(message: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| message.contains(needle))
 }
 
-fn tone_style(tone: StatusTone) -> Style {
+fn tone_style(tone: Tone) -> Style {
     match tone {
-        StatusTone::Success => Theme::success(),
-        StatusTone::Warning => Theme::warning(),
-        StatusTone::Error => Theme::error(),
+        Tone::Success => Theme::success(),
+        Tone::Warning => Theme::warning(),
+        Tone::Error => Theme::error(),
     }
 }
 
 impl App {
-    /// Draws the toast, under the copy notice, and without one the warning
-    /// about what the composer holds.
-    pub(super) fn render_status_overlay(&self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
-        let toast = self
-            .status_overlay
-            .as_ref()
-            .filter(|overlay| overlay.is_visible(now))
-            .map(|overlay| (overlay.message(), overlay.tone()));
-        let warning = || Some((self.unsent_command_notice()?, StatusTone::Warning));
-        let Some((message, tone)) = self
+    /// Without a status it warns about what the composer holds.
+    pub(super) fn draw_notices(&self, frame: &mut Frame<'_>, area: Rect, now: Instant) {
+        let visible = |notice: &&Notice| notice.is_visible(now);
+        let status = self.status_notice.as_ref().filter(visible);
+        let status = self
             .history_status()
-            .map(|message| (message, StatusTone::Success))
-            .or(toast)
-            .or_else(warning)
-        else {
-            return;
-        };
-        let copy_offset = self
-            .chat
-            .copy_notice()
-            .filter(|notice| notice.is_visible(now))
-            .map(|_| area.height.min(3))
-            .unwrap_or(0);
-        render_toast(frame, area, message, tone, /*top_offset*/ copy_offset);
+            .map(|message| (message, Tone::Success))
+            .or(status.map(|notice| (notice.message.as_str(), notice.tone)))
+            .or_else(|| Some((self.unsent_command_notice()?, Tone::Warning)));
+        let copied = self.chat.copy_notice().filter(visible);
+        Notices { copied, status }.draw(frame, area);
     }
-}
-
-/// Draw a one-line top-right toast, stacked under `top_offset` rows (copy notice).
-///
-/// No box borders: mermaid and other art detectors treat `┌` as diagram chrome.
-fn render_toast(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    message: &str,
-    tone: StatusTone,
-    top_offset: u16,
-) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    if top_offset >= area.height {
-        return;
-    }
-
-    let max_width = area.width as usize;
-    let text = truncate_one_line(message, max_width.saturating_sub(2).max(1));
-    let popup_width = UnicodeWidthStr::width(text.as_str())
-        .saturating_add(2)
-        .min(max_width)
-        .max(1) as u16;
-    let popup = Rect::new(
-        area.x
-            .saturating_add(area.width.saturating_sub(popup_width)),
-        area.y.saturating_add(top_offset),
-        popup_width,
-        1,
-    );
-
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(format!(" {text} "))
-            .alignment(Alignment::Right)
-            .style(Theme::surface().patch(tone_style(tone))),
-        popup,
-    );
 }
 
 #[cfg(test)]
-#[path = "status_overlay_tests.rs"]
+#[path = "notices_tests.rs"]
 mod tests;

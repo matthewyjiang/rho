@@ -14,10 +14,10 @@ use ratatui::{
 
 use super::{
     host_view::View,
+    notices::Notices,
     process_panel::{self, ProcessPeekTarget},
     render::{truncate_one_line, wrap_line_hard},
     scrollbar::{HistoryScrollChrome, ScrollbarMouseInput},
-    text_selection::render_copy_notice,
     theme::Theme,
     App, HistoryScroll, HISTORY_MOUSE_SCROLL_LINES, HISTORY_SCROLLBAR_REVEAL_DURATION,
 };
@@ -361,10 +361,15 @@ impl App {
         };
         view.draw(frame);
         view.note_drawn();
-        if let Some(notice) = self.chat.copy_notice() {
-            let area = frame.area();
-            render_copy_notice(frame, area, notice, Instant::now());
+        // Its first row of output is right below the box, so nothing else goes
+        // there.
+        let now = Instant::now();
+        let copied = self.chat.copy_notice();
+        Notices {
+            copied: copied.filter(|notice| notice.is_visible(now)),
+            ..Default::default()
         }
+        .draw(frame, frame.area());
         true
     }
 

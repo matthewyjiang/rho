@@ -99,6 +99,7 @@ mod handoff_need;
 mod line_editor;
 mod line_editor_view;
 mod listed_pull_requests;
+mod notices;
 mod panel_host;
 mod panel_overlay;
 mod text_input;
@@ -269,7 +270,6 @@ mod turn_end;
 // Always compiled: display_version() is used in release TUI chrome.
 // Matrix/herdr injection paths stay no-ops outside debug builds.
 mod smoke_injection;
-mod status_overlay;
 mod statusline;
 pub(in crate::tui) use statusline::reasoning_is_configurable;
 mod running_calls;
@@ -355,7 +355,6 @@ use render::{
 use rho_tui_parts::TextSelection;
 use statusline::StatusLine;
 use terminal_session::TerminalSession;
-use text_selection::render_copy_notice;
 use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;
@@ -601,7 +600,7 @@ struct App {
     palette_caches: palette::PaletteCaches,
     /// Tiny disappearing feedback toast. Write only through [`App::set_status`]
     /// / [`App::notify_status`].
-    status_overlay: Option<status_overlay::StatusOverlay>,
+    status_notice: Option<notices::Notice>,
     /// The command in the composer that Enter did not send during the turn.
     unsent_command: Option<during_turn::UnsentCommand>,
     /// Last status text for callers that inspect mode feedback.

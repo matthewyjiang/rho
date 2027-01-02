@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-use crate::tui::text_selection::CopyNotice;
+use crate::tui::notices::Notice;
 use rho_workflow::TaskInstanceId;
 
 use super::{
@@ -22,7 +22,7 @@ pub(super) struct WorkflowUiState {
     details: DetailPane,
     dag_pane: DagPane,
     /// Result of the last details copy, shown briefly over the screen.
-    copy_notice: Option<CopyNotice>,
+    copy_notice: Option<Notice>,
 }
 
 impl WorkflowUiState {
@@ -114,11 +114,11 @@ impl WorkflowUiState {
         self.notice.as_deref()
     }
 
-    pub(super) fn copy_notice(&self) -> Option<&CopyNotice> {
+    pub(super) fn copy_notice(&self) -> Option<&Notice> {
         self.copy_notice.as_ref()
     }
 
-    pub(super) fn set_copy_notice(&mut self, notice: CopyNotice) {
+    pub(super) fn set_copy_notice(&mut self, notice: Notice) {
         self.copy_notice = Some(notice);
     }
 

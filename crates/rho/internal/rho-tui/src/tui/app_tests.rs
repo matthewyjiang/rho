@@ -461,10 +461,10 @@ fn notify_status_is_toast_only() {
 fn silent_status_clears_prior_toast() {
     let mut app = test_app();
     app.set_status("interrupting tool");
-    assert!(app.status_overlay.is_some());
+    assert!(app.status_notice.is_some());
 
     app.set_status("ready");
 
     assert_eq!(app.status(), "ready");
-    assert!(app.status_overlay.is_none());
+    assert!(app.status_notice.is_none());
 }
