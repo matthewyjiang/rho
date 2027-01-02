@@ -26,7 +26,7 @@ use super::{
         panels::{Click, Paint},
         pull_request_set::{branches, is_looking, take_summary},
         pull_requests::LIST_EVERY,
-        render::{display_width, truncate_keep_end, truncate_one_line},
+        render::{display_width, title_rows, truncate_keep_end, truncate_one_line},
         Theme,
     },
     keys::Do,
@@ -499,7 +499,7 @@ impl List {
             "" => &number,
             title => title,
         };
-        let title = truncate_one_line(title, width.saturating_sub(2));
+        let title = title_rows(title, width.saturating_sub(2));
         let mut about = vec![
             Span::styled(format!(" {number} · "), Theme::dim()),
             Span::styled(word, style),
@@ -514,10 +514,11 @@ impl List {
             let stream = truncate_one_line(stream, room);
             about.push(Span::styled(format!(" · {stream}"), Theme::dim()));
         }
-        vec![
-            Line::styled(format!(" {title}"), Theme::text()),
-            Line::from(about),
-        ]
+        let title = title.iter();
+        title
+            .map(|row| Line::styled(format!(" {row}"), Theme::text()))
+            .chain([Line::from(about)])
+            .collect()
     }
 
     /// How many repositories of the sessions' folders the daemon leaves out.

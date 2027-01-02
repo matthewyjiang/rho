@@ -92,6 +92,28 @@ fn truncate_one_line_matches_expected_outputs() {
     }
 }
 
+// Covers: a long title in a list is cut although its second row has room, or
+// takes a third one.
+// Owner: pure logic.
+#[test]
+fn a_title_takes_two_rows_at_most() {
+    for (title, rows) in [
+        ("Short title", vec!["Short title"]),
+        (
+            "Stop dropping the first",
+            vec!["Stop dropping", "the first"],
+        ),
+        (
+            "Stop dropping the first token",
+            vec!["Stop dropping", "the first tok…"],
+        ),
+        ("Two\nlines", vec!["Two lines"]),
+        ("", vec![""]),
+    ] {
+        assert_eq!(title_rows(title, /*width*/ 14), rows, "{title:?}");
+    }
+}
+
 // Covers: front truncation must keep its display-width and one-line output contract.
 // Owner: pure TUI layout policy.
 #[test]

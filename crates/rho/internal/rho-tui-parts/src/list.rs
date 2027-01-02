@@ -18,9 +18,12 @@ pub struct List {
 }
 
 impl List {
-    /// Non-interactive space above the item (section title, gap), then its own rows.
+    /// Non-interactive space above the item (section title, gap), then its own
+    /// rows. Without any, an empty row still separates an item of several rows
+    /// from its neighbors, so that no line seems to belong to the next one.
     pub fn measure(&mut self, above: usize, rows: usize) {
-        let start = self.height + above;
+        let gap = |last: &Range<usize>| usize::from(last.len().max(rows) > 1);
+        let start = self.height + above.max(self.items.last().map_or(0, gap));
         self.height = start + rows;
         self.items.push(start..self.height);
     }
@@ -154,3 +157,7 @@ impl List {
         self.height
     }
 }
+
+#[cfg(test)]
+#[path = "list_tests.rs"]
+mod tests;
