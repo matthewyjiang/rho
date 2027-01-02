@@ -2,8 +2,8 @@
 
 use rho_gateways::discord::ids::{AccountId, ApplicationId};
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
-    BotWorkApproval, SessionId,
+    Bot, BotAccount, BotApprovalSetting, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer,
+    BotState, SessionId,
 };
 
 use super::{
@@ -101,7 +101,7 @@ impl Bots {
                 let mut shown =
                     BotChannel::new(id.to_string(), &channel.name, server, self.folder(*id));
                 let approval = |of: &record::Approval| {
-                    Some(BotWorkApproval::new(of.required, of.revision.clone()))
+                    Some(BotApprovalSetting::new(of.required, of.revision.clone()))
                 };
                 shown.work_approval = approval(&channel.work_approval);
                 shown.post_approval = approval(&channel.post_approval);

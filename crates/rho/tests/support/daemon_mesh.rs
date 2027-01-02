@@ -14,12 +14,12 @@ use rho_protocol::{
         MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
         MESH_GRANT_UPDATE,
     },
-    AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
-    DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,
-    LinkOpener, LinkState, LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse,
-    MeshGrantSetParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams,
-    MeshUnlinkParams, PairRequest, PermissionMode, SessionChange, SessionConfigureParams,
-    SessionId, SessionNewParams, StatusParams,
+    AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind, DeviceListParams,
+    DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders, LinkOpener, LinkState,
+    LinkedMachine, MeshAwayParams, MeshGrantGetParams, MeshGrantResponse, MeshGrantSetParams,
+    MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams, MeshUnlinkParams,
+    PairRequest, Pairing, PermissionMode, SessionChange, SessionConfigureParams, SessionId,
+    SessionNewParams, StatusParams,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 use tokio::{
@@ -370,8 +370,8 @@ pub(super) fn online(machine: &LinkedMachine) -> bool {
 }
 
 fn code_pairing(pairing: &str) -> CodePairing {
-    match pairing.parse::<AnyPairing>() {
-        Ok(AnyPairing::Code(pairing)) => pairing,
+    match pairing.parse::<Pairing>() {
+        Ok(Pairing::Code(pairing)) => pairing,
         other => panic!("a v2 pairing string, not {other:?}"),
     }
 }

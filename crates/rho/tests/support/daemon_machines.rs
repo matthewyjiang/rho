@@ -599,7 +599,7 @@ async fn a_paired_device_is_listed_until_unpaired() {
         .expect("rho machines pair prints a pairing string")
         .unwrap()
         .unwrap();
-    let Ok(rho_protocol::AnyPairing::Code(code)) = string.parse() else {
+    let Ok(rho_protocol::Pairing::Code(code)) = string.parse() else {
         panic!("a version-2 pairing string, not {string:?}");
     };
     let paired: PairResponse = reqwest::Client::builder()
@@ -665,7 +665,7 @@ async fn pairing_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
     let paired = mac.rho(&["pair", "--json"]).await;
     assert!(paired.status.success(), "{paired:?}");
     let answer: rho_protocol::DevicePairResponse = serde_json::from_slice(&paired.stdout).unwrap();
-    let Ok(rho_protocol::AnyPairing::Code(code)) = answer.pairing.parse() else {
+    let Ok(rho_protocol::Pairing::Code(code)) = answer.pairing.parse() else {
         panic!("a version-2 pairing string, not {:?}", answer.pairing);
     };
     let stderr = String::from_utf8(paired.stderr).unwrap();
@@ -692,7 +692,7 @@ mod listening {
 
     use pretty_assertions::assert_eq;
     use rho_protocol::{
-        methods::{MeshListen, StatusAnswered},
+        methods::{MeshListen, Status},
         ListenRefusal, MeshListenParams, MeshListenResponse, ServiceState, StatusParams,
     };
 
@@ -914,7 +914,7 @@ mod listening {
         let phone = token(&lab.sandbox, "phone").await;
         let state = async || {
             let client = lab.sandbox.connect().await;
-            let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+            let status = client.request::<Status>(&StatusParams {}).await;
             status.unwrap().service
         };
         let before = state().await;

@@ -12,8 +12,8 @@ use crate::methods::*;
 use crate::server_outbox::{write_messages, Outbox, Outgoing};
 use crate::{
     serve_connection, BuildId, Client, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
-    HandshakeOptions, MessageWriter, ProtocolVersion, RequestId, Response, RestartCost, Service,
-    SettingsService, StoreSelectedBy, PROTOCOL_VERSION,
+    MessageWriter, ProtocolVersion, RequestId, Response, RestartCost, Service, SettingsService,
+    StoreSelectedBy,
 };
 
 /// What every zstd frame starts with: its magic number, little-endian.
@@ -26,22 +26,16 @@ const DEADLINE: Duration = Duration::from_secs(10);
 struct StatusOnly;
 
 fn status() -> DaemonStatus {
-    DaemonStatus {
-        pid: 7,
-        version: "test".into(),
-        protocol: PROTOCOL_VERSION,
-        started_at: 0,
-        uptime_secs: 0,
-        jobs: 0,
-        in_progress: 0,
-        socket: "/test/daemon.sock".into(),
-        credential_store: CredentialStoreStatus {
+    DaemonStatus::new(
+        7,
+        "test",
+        "/test/daemon.sock",
+        CredentialStoreStatus {
             store: CredentialStoreKind::File,
             selected_by: StoreSelectedBy::Config,
             unreachable: None,
         },
-        upgrade: None,
-    }
+    )
 }
 
 impl Service for StatusOnly {
@@ -82,13 +76,10 @@ impl SettingsService for StatusOnly {}
 async fn a_client_that_offers_zstd_reads_the_daemons_stream_compressed() {
     // The daemon compresses unless the shell running the tests turned it off.
     let daemon_compresses = Switch::from_env() == Switch::On;
-    let offer_zstd = HandshakeOptions {
-        compression: vec![Compression::Zstd],
-        ..HandshakeOptions::default()
-    };
-    for (options, compressed) in [
-        (offer_zstd, daemon_compresses),
-        (HandshakeOptions::default(), false),
+    let plain = ClientHello::command(client_info());
+    for (hello, compressed) in [
+        (plain.clone().compressed(), daemon_compresses),
+        (plain, false),
     ] {
         let (client_io, relay_client) = duplex(64 * 1024);
         let (relay_daemon, daemon_io) = duplex(64 * 1024);
@@ -128,13 +119,11 @@ async fn a_client_that_offers_zstd_reads_the_daemons_stream_compressed() {
             }
         });
 
-        let (client, _notifications, _) = tokio::time::timeout(
-            DEADLINE,
-            Client::handshake_with_options(client_io, ClientHello::command(client_info()), options),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let (client, _notifications, _) =
+            tokio::time::timeout(DEADLINE, Client::handshake(client_io, hello))
+                .await
+                .unwrap()
+                .unwrap();
         let answered = tokio::time::timeout(DEADLINE, client.request::<Status>(&StatusParams {}))
             .await
             .unwrap()
@@ -189,26 +178,6 @@ fn compression_is_declined_past_the_cap_and_when_off() {
     );
     drop(first);
     assert!(matches!(choose(&zstd, Switch::On, &TWO), Ok(Some(_))));
-}
-
-// Covers: a hello's offer is read leniently, so a client that sends
-// something other than a list of codecs, such as `null`, is answered
-// uncompressed instead of refused.
-// Owner: protocol server compression.
-#[test]
-fn a_malformed_offer_offers_nothing() {
-    let cases = [
-        (json!({}), vec![]),
-        (json!({ "compression": null }), vec![]),
-        (json!({"compression": "zstd"}), vec![]),
-        (
-            json!({"compression": ["brotli", "zstd"]}),
-            vec![Compression::Unknown, Compression::Zstd],
-        ),
-    ];
-    for (params, offered) in cases {
-        assert_eq!(offer(Some(&params)), offered, "{params}");
-    }
 }
 
 // Covers: answers that may carry credentials, by method or because the

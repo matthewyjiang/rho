@@ -17,11 +17,10 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::compression_switch::Switch;
 use crate::methods::*;
 use crate::{
-    jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
-    Request, RequestId, Response, RpcError, VersionMismatch, VersionRefusal, PROTOCOL_VERSION,
+    jsonrpc, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError, Request,
+    RequestId, Response, RpcError, VersionMismatch, PROTOCOL_VERSION,
 };
 
 pub use crate::client_refused::RefusedClient;
@@ -44,8 +43,6 @@ pub struct Client {
     next_id: AtomicI64,
     /// What the daemon's hello answer named it does.
     features: BTreeSet<DaemonFeature>,
-    /// The daemon's machine, as the hello's answer carried it.
-    host_info: Option<HostInfo>,
     /// Which daemon answered the hello, as its answer named it.
     identity: Option<DaemonIdentity>,
 }
@@ -171,10 +168,10 @@ impl ClientError {
 
 /// How a hello ended.
 enum Hello {
-    Accepted(Client, Notifications, HelloResponse),
+    Accepted(Client, Notifications, Box<HelloResponse>),
     /// The daemon refused this client's version, on a connection that may
-    /// still serve something ([`VersionRefusal::connection`]).
-    Refused(Client, VersionRefusal),
+    /// still serve something ([`VersionMismatch::connection`]).
+    Refused(Client, VersionMismatch),
     Failed(ClientError),
 }
 
@@ -182,71 +179,15 @@ enum Hello {
 #[non_exhaustive]
 pub enum Handshaken {
     /// The daemon accepted the hello, as [`Client::handshake`] returns it.
-    Accepted(Client, Notifications, HelloResponse),
+    Accepted(Client, Notifications, Box<HelloResponse>),
     /// The daemon refused this client's version, but its connection still
     /// serves updating or restarting it, as the refusal's
-    /// [`VersionRefusal::connection`] says.
-    Refused(RefusedClient, VersionRefusal),
+    /// [`VersionMismatch::connection`] says.
+    Refused(RefusedClient, VersionMismatch),
 }
 
 /// A message for the connection's writer, and where to report its write.
 type Write = (Message, oneshot::Sender<Result<(), FrameError>>);
-
-/// How a client asks a daemon to serve its connection, beyond what its
-/// [`ClientHello`] says of it. The default asks nothing more.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info and hooks_setting to ClientHello and remove HandshakeOptions, Client::handshake_with_options and Client::handshake_with_io_options.
-///
-/// [`ClientHello`] has only public fields and is not `#[non_exhaustive]`,
-/// so a field is a major change.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct HandshakeOptions {
-    /// The codecs this client reads the daemon's messages in, preferred
-    /// first ([`HelloQuery::compression`]).
-    pub compression: Vec<Compression>,
-    /// Asks for the daemon's machine in the hello's answer
-    /// ([`HelloQuery::host_info`]), which [`Client::host_info`] then holds.
-    pub host_info: bool,
-    /// Says this client knows the daemon's setting that trusts projects'
-    /// hooks ([`HelloQuery::hooks_setting`]).
-    pub hooks_setting: bool,
-}
-
-impl HandshakeOptions {
-    /// Asks the daemon to compress what it sends, for a slow link such as
-    /// a remote daemon's; on a local socket it costs CPU and saves nothing.
-    /// Asks nothing when [`crate::COMPRESSION_ENV`] is `off`. A browser
-    /// cannot set that variable, so there only [`Self::default`] asks
-    /// nothing. A client over a message-framed transport must then pass
-    /// the daemon's binary frames on ([`crate::FrameSender::send_binary`]).
-    pub fn compressed() -> Self {
-        let compression = match Switch::from_env() {
-            Switch::On => vec![Compression::Zstd],
-            Switch::Off => Vec::new(),
-        };
-        Self {
-            compression,
-            ..Self::default()
-        }
-    }
-
-    /// These options, also asking for the daemon's machine in the hello's
-    /// answer ([`Self::host_info`]).
-    pub fn with_host_info(mut self) -> Self {
-        self.host_info = true;
-        self
-    }
-
-    /// These options, also saying that this client knows the daemon's
-    /// setting that trusts projects' hooks ([`Self::hooks_setting`]).
-    pub fn with_hooks_setting(mut self) -> Self {
-        self.hooks_setting = true;
-        self
-    }
-}
 
 impl Client {
     /// Sends `rho/hello` as `hello` and returns the connection once the
@@ -271,27 +212,7 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        Self::handshake_with_options(stream, hello, HandshakeOptions::default()).await
-    }
-
-    /// [`Client::handshake`], asking the daemon for what `options` name. A
-    /// daemon that compresses what it sends, as `options` may ask, is read
-    /// decompressed; one that answers with a codec `options` did not offer
-    /// closes the connection with [`ClientError::InvalidMessage`].
-    ///
-    /// # Panics
-    ///
-    /// Outside a Tokio runtime, because the connection's reader and writer
-    /// run in a spawned task.
-    pub async fn handshake_with_options<S>(
-        stream: S,
-        hello: ClientHello,
-        options: HandshakeOptions,
-    ) -> Result<(Self, Notifications, HelloResponse), ClientError>
-    where
-        S: AsyncRead + AsyncWrite + Send + 'static,
-    {
-        let (handshake, io) = Self::handshake_with_io_options(stream, hello, options);
+        let (handshake, io) = Self::handshake_with_io(stream, hello);
         tokio::spawn(io);
         handshake.await
     }
@@ -313,19 +234,16 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let (this, receiver, io) = Self::open(stream, Vec::new());
+        let (this, receiver, io) = Self::open(stream, hello.compression.clone());
         tokio::spawn(io);
-        match this
-            .hello(hello, HandshakeOptions::default(), receiver)
-            .await
-        {
+        match this.hello(hello, receiver).await {
             Hello::Accepted(client, notifications, response) => {
                 Ok(Handshaken::Accepted(client, notifications, response))
             }
             Hello::Refused(client, refusal) if refusal.connection.is_some() => {
                 Ok(Handshaken::Refused(RefusedClient::new(client), refusal))
             }
-            Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+            Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal)),
             Hello::Failed(error) => Err(error),
         }
     }
@@ -347,29 +265,13 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + 'static,
     {
-        Self::handshake_with_io_options(stream, hello, HandshakeOptions::default())
-    }
-
-    /// [`Client::handshake_with_io`], asking the daemon for what `options`
-    /// name, as [`Client::handshake_with_options`] does.
-    pub fn handshake_with_io_options<S>(
-        stream: S,
-        hello: ClientHello,
-        options: HandshakeOptions,
-    ) -> (
-        impl Future<Output = Result<(Self, Notifications, HelloResponse), ClientError>>,
-        impl Future<Output = ()>,
-    )
-    where
-        S: AsyncRead + AsyncWrite + 'static,
-    {
-        let (this, receiver, io) = Self::open(stream, options.compression.clone());
+        let (this, receiver, io) = Self::open(stream, hello.compression.clone());
         let handshake = async move {
-            match this.hello(hello, options, receiver).await {
+            match this.hello(hello, receiver).await {
                 Hello::Accepted(client, notifications, response) => {
-                    Ok((client, notifications, response))
+                    Ok((client, notifications, *response))
                 }
-                Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal.mismatch)),
+                Hello::Refused(_, refusal) => Err(ClientError::VersionMismatch(refusal)),
                 Hello::Failed(error) => Err(error),
             }
         };
@@ -414,57 +316,24 @@ impl Client {
             writes,
             next_id: AtomicI64::new(1),
             features: BTreeSet::new(),
-            host_info: None,
             identity: None,
         };
         (this, receiver, io)
     }
 
-    /// Sends `rho/hello` on this connection, whose I/O already runs, asking
-    /// for what `options` name, and checks the daemon's answer.
+    /// Sends `rho/hello` on this connection, whose I/O already runs, and
+    /// checks the daemon's answer.
     async fn hello(
         mut self,
         hello: ClientHello,
-        options: HandshakeOptions,
         receiver: mpsc::UnboundedReceiver<DaemonNotification>,
     ) -> Hello {
-        let ClientHello {
-            client,
-            role,
-            capabilities,
-        } = hello;
-        let params = HelloParams {
-            protocol: PROTOCOL_VERSION,
-            client,
-            role,
-            capabilities,
-            build: Some(BuildId::of_this_crate()),
-        };
-        let HandshakeOptions {
-            compression,
-            host_info,
-            hooks_setting,
-        } = options;
-        let mut query = HelloQuery::new(params).with_compression(compression);
-        if host_info {
-            query = query.with_host_info();
-        }
-        if hooks_setting {
-            query = query.with_hooks_setting();
-        }
-        let hello = match self.request::<HelloQueried>(&query).await {
+        let hello = match self.request::<crate::methods::Hello>(&hello.into()).await {
             // The reader switched to the codec it names, if any.
-            Ok(HelloAnswer {
-                response,
-                features,
-                compression: _,
-                host_info,
-                identity,
-            }) => {
-                self.features = features;
-                self.host_info = host_info;
-                self.identity = identity;
-                response
+            Ok(hello) => {
+                self.features = hello.features.clone();
+                self.identity = hello.identity.clone();
+                hello
             }
             Err(ClientError::Rpc { method, error })
                 if error.error_code() == Some(ErrorCode::VersionMismatch) =>
@@ -472,7 +341,7 @@ impl Client {
                 let refusal = error
                     .data
                     .clone()
-                    .and_then(|data| serde_json::from_value::<VersionRefusal>(data).ok());
+                    .and_then(|data| serde_json::from_value::<VersionMismatch>(data).ok());
                 return match refusal {
                     Some(refusal) => Hello::Refused(self, refusal),
                     None => Hello::Failed(ClientError::Rpc { method, error }),
@@ -487,38 +356,18 @@ impl Client {
             return Hello::Failed(ClientError::VersionMismatch(mismatch));
         }
         let notifications = Notifications { receiver };
-        Hello::Accepted(self, notifications, hello)
+        Hello::Accepted(self, notifications, Box::new(hello))
     }
 
     /// What the daemon said it does in its hello answer, which a daemon of
     /// an earlier release may not: none from a daemon that predates
-    /// [`HelloAnswer::features`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
+    /// [`HelloResponse::features`].
     pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
         &self.features
     }
 
-    /// The daemon's machine, as [`crate::methods::HOST_INFO`] answers it,
-    /// when the handshake asked for it ([`HandshakeOptions::host_info`]) and
-    /// the daemon's answer carried it; otherwise ask
-    /// [`crate::methods::HOST_INFO`].
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
-    pub fn host_info(&self) -> Option<&HostInfo> {
-        self.host_info.as_ref()
-    }
-
     /// Which daemon the client reached, as its hello answer named it
-    /// ([`HelloAnswer::identity`]): none from a daemon that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
+    /// ([`HelloResponse::identity`]): none from a daemon that predates it.
     pub fn daemon_identity(&self) -> Option<&DaemonIdentity> {
         self.identity.as_ref()
     }

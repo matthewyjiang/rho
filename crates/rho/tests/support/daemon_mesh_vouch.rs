@@ -12,10 +12,10 @@ use rho_protocol::{
         DeviceList, DevicePair, DeviceVouch, MeshAcceptVouched, MeshDeviceMint, MeshGrantUpdate,
         MeshLink, MeshLinkCode, MeshList,
     },
-    AnyPairing, Client, CodePairing, DaemonIdentity, DeviceClientId, DeviceListParams,
-    DevicePairParams, DeviceVouchParams, ErrorCode, LinkedMachine, MeshAcceptVouchedParams,
-    MeshDeviceMintParams, MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams,
-    MeshListParams, PairRequest, PairResponse, PermissionMode, VouchRefusal,
+    Client, CodePairing, DaemonIdentity, DeviceClientId, DeviceListParams, DevicePairParams,
+    DeviceVouchParams, ErrorCode, LinkedMachine, MeshAcceptVouchedParams, MeshDeviceMintParams,
+    MeshGrantUpdateParams, MeshLinkCodeParams, MeshLinkParams, MeshListParams, PairRequest,
+    PairResponse, Pairing, PermissionMode, VouchRefusal,
 };
 use rho_providers::credentials::{CredentialStore, FileCredentialStore};
 
@@ -128,8 +128,8 @@ impl App {
 }
 
 fn code_pairing(pairing: &str) -> CodePairing {
-    match pairing.parse::<AnyPairing>() {
-        Ok(AnyPairing::Code(pairing)) => pairing,
+    match pairing.parse::<Pairing>() {
+        Ok(Pairing::Code(pairing)) => pairing,
         other => panic!("a v2 pairing string, not {other:?}"),
     }
 }

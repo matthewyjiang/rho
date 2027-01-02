@@ -78,7 +78,7 @@ impl DevicePairParams {
 #[non_exhaustive]
 pub struct DevicePairResponse {
     /// The version-2 pairing string, `rho_pair_2_…`, which
-    /// [`crate::AnyPairing`] reads: the bridge's address, the one-time code
+    /// [`crate::Pairing`] reads: the bridge's address, the one-time code
     /// and the machine's name. Show it, as text and as a QR code, only to
     /// the person pairing the device: it is a secret until redeemed.
     pub pairing: String,

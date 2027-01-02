@@ -228,9 +228,8 @@ impl Sandbox {
     /// clients before the setting.
     pub(super) async fn connect_knowing_hooks_setting(&self) -> Client {
         let stream = self.stream().await.expect("the daemon listens");
-        let hello = ClientHello::frontend(test_client());
-        let options = rho_protocol::HandshakeOptions::default().with_hooks_setting();
-        Client::handshake_with_options(stream, hello, options)
+        let hello = ClientHello::frontend(test_client()).with_hooks_setting();
+        Client::handshake(stream, hello)
             .await
             .expect("the daemon answers")
             .0

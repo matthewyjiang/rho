@@ -3,7 +3,7 @@
 
 use rho_browser::screencast::Fit;
 use rho_protocol::{
-    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserFrames, BrowserUnwatchParams,
+    BrowserFrameAckParams, BrowserFrameAckResponse, BrowserRelay, BrowserUnwatchParams,
     BrowserUnwatchResponse, BrowserWatchParams, BrowserWatchResponse, ErrorCode, RpcError,
 };
 
@@ -16,7 +16,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn watch_browser(
         &self,
         params: BrowserWatchParams,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), RpcError> {
+    ) -> Result<(BrowserWatchResponse, BrowserRelay), RpcError> {
         if params.max_width == 0 || params.max_height == 0 {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,

@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use rho_browser::tab::Tab;
 use rho_protocol::{
     self as wire, BrowserCursor, BrowserDestination, BrowserFrameAckParams,
-    BrowserFrameAckResponse, BrowserFrames, BrowserInput, BrowserTabAction, BrowserUnwatchParams,
+    BrowserFrameAckResponse, BrowserInput, BrowserRelay, BrowserTabAction, BrowserUnwatchParams,
     BrowserUnwatchResponse, BrowserWatchParams, BrowserWatchResponse, BuildId, Client, ClientHello,
     ClientInfo, DaemonInfo, DaemonNotification, DaemonStatus, Notifications, RestartCost, RpcError,
     Service, SettingsService,
@@ -56,7 +56,7 @@ impl Service for Watching {
     async fn watch_browser(
         &self,
         params: BrowserWatchParams,
-    ) -> Result<(BrowserWatchResponse, BrowserFrames), RpcError> {
+    ) -> Result<(BrowserWatchResponse, BrowserRelay), RpcError> {
         self.0.watch_browser(params).await
     }
 

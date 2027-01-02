@@ -26,7 +26,7 @@ use rho_protocol::{
     Caller, ClientEnvironment, ClientInfo, ConnectionId, DaemonUpdateCheck, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, HostPath,
     HostStreamId, HostStreamWriter, ReleaseChannel, RpcError, TryWriteError, UpdateMethod,
-    UpdateOutcome, UpdateRestart, UpdateRestarting, HOST_STREAM_FAILURE_MAX_BYTES,
+    UpdateOutcome, UpdateRestart, UpdateRestarting, HOST_STREAM_END_WORDS_MAX_BYTES,
 };
 use tokio::sync::watch;
 
@@ -57,7 +57,7 @@ const UNASKED_RESULT_GRACE: Duration = Duration::from_secs(60);
 // lines: install.sh's errors are one or two of under 250 bytes each
 // (`scripts/install.sh`), and a failed `cargo install` ends with a
 // three-line footer naming the crate that did not build.
-const OUTPUT_TAIL_BYTES: usize = HOST_STREAM_FAILURE_MAX_BYTES;
+const OUTPUT_TAIL_BYTES: usize = HOST_STREAM_END_WORDS_MAX_BYTES;
 
 /// The most bytes of why an update, or a check for one, failed that the
 /// daemon logs and answers, its start kept.
@@ -66,7 +66,7 @@ const OUTPUT_TAIL_BYTES: usize = HOST_STREAM_FAILURE_MAX_BYTES;
 // ending is cut to anyway: an error chain names its causes first. A check
 // fails in the same lookups an update starts with, so its answer is held
 // to the same length.
-const WHY_MAX_BYTES: usize = HOST_STREAM_FAILURE_MAX_BYTES;
+const WHY_MAX_BYTES: usize = HOST_STREAM_END_WORDS_MAX_BYTES;
 
 /// Why an update whose task ended before it was over failed.
 const STOPPED: &str = "the update stopped unexpectedly";

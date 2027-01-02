@@ -9,7 +9,7 @@ use std::{
 
 use rho_protocol::{
     methods::{
-        GitDiff, GitDiffParams, GIT_DIFF, GIT_DIFF_MAX_BYTES, HOST_STREAM_FAILURE_MAX_BYTES,
+        GitDiff, GitDiffParams, GIT_DIFF, GIT_DIFF_MAX_BYTES, HOST_STREAM_END_WORDS_MAX_BYTES,
     },
     Caller, ClientEnvironment, ErrorCode, HostStreamWriter, RpcError,
 };
@@ -68,7 +68,7 @@ pub(super) async fn diff(
     let contents = reader.contents().await.map_err(failed)?;
     let tracked = Running::start(
         contents.diff(reader).args(DIFF).args([base.as_str(), "--"]),
-        HOST_STREAM_FAILURE_MAX_BYTES,
+        HOST_STREAM_END_WORDS_MAX_BYTES,
     )
     .map_err(|error| failed(did_not_start(&top, &error)))?;
     let stream = spawn_stream(&caller, move |writer| {
@@ -331,7 +331,7 @@ async fn write_changes(
 /// Starts `command`, git in `top`, once the stream is open: one that
 /// doesn't start fails the stream, naming the folder.
 fn start(command: &mut Command, top: &Path) -> Result<Running, Stop> {
-    Running::start(command, HOST_STREAM_FAILURE_MAX_BYTES)
+    Running::start(command, HOST_STREAM_END_WORDS_MAX_BYTES)
         .map_err(|error| Stop::Failed(did_not_start(top, &error)))
 }
 

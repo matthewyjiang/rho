@@ -6,7 +6,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::HELLO, BuildId, BuildSkew, DaemonInfo, HelloResponse, Message, ProtocolVersion,
-    Response, RestartCost, VersionFix, VersionMismatch, PROTOCOL_VERSION,
+    Response, RestartCost, VersionMismatch, PROTOCOL_VERSION,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,7 +22,7 @@ pub(super) async fn hello(
     sandbox: &Sandbox,
     protocol: ProtocolVersion,
     build: &BuildId,
-) -> Result<HelloResponse, VersionMismatch> {
+) -> Result<(DaemonInfo, Option<BuildSkew>), VersionMismatch> {
     let stream = sandbox.stream().await.expect("the daemon runs");
     let (read, mut write) = tokio::io::split(stream);
     let hello = json!({
@@ -52,7 +52,10 @@ pub(super) async fn hello(
         panic!("expected a response, got {answer}");
     };
     match outcome {
-        Ok(accepted) => Ok(serde_json::from_value(accepted).unwrap()),
+        Ok(accepted) => {
+            let accepted: HelloResponse = serde_json::from_value(accepted).unwrap();
+            Ok((accepted.daemon, accepted.skew))
+        }
         Err(refused) => Err(serde_json::from_value(refused.data.expect("the mismatch")).unwrap()),
     }
 }
@@ -79,15 +82,12 @@ async fn a_client_of_another_version_or_build_hears_at_hello_what_a_restart_cost
     let daemon_build = BuildId::of_this_crate();
     let another_build = BuildId::new("another build");
     let restart_costs = |in_progress, clients| {
-        Err(VersionMismatch {
-            daemon: PROTOCOL_VERSION,
-            client: newer,
-            fix: VersionFix::RestartDaemon,
-            restart: Some(RestartCost {
+        Err(VersionMismatch::between(PROTOCOL_VERSION, newer)
+            .expect("they differ")
+            .with_restart(RestartCost {
                 in_progress,
                 clients,
-            }),
-        })
+            }))
     };
 
     sandbox
@@ -120,15 +120,14 @@ async fn a_client_of_another_version_or_build_hears_at_hello_what_a_restart_cost
         })
         .await;
     let accepted = |skew| {
-        Ok(HelloResponse {
-            protocol: PROTOCOL_VERSION,
-            daemon: DaemonInfo {
+        Ok((
+            DaemonInfo {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 pid: daemon.id(),
                 build: daemon_build.clone(),
             },
             skew,
-        })
+        ))
     };
 
     assert_eq!(
@@ -136,12 +135,7 @@ async fn a_client_of_another_version_or_build_hears_at_hello_what_a_restart_cost
         (
             (
                 restart_costs(1, 1),
-                Err(VersionMismatch {
-                    daemon: PROTOCOL_VERSION,
-                    client: older,
-                    fix: VersionFix::UpdateClient,
-                    restart: None,
-                }),
+                Err(VersionMismatch::between(PROTOCOL_VERSION, older).expect("they differ")),
                 accepted(Some(BuildSkew {
                     restart: RestartCost {
                         in_progress: 1,
@@ -176,7 +170,7 @@ async fn restart_replaces_a_daemon_of_another_build_with_its_own() {
     let daemon_build = BuildId::of_this_crate();
     let answer = hello(&sandbox, PROTOCOL_VERSION, &daemon_build)
         .await
-        .map(|hello| (hello.daemon.build, hello.skew));
+        .map(|(daemon, skew)| (daemon.build, skew));
 
     assert_eq!(
         (restarted.success(), answer),

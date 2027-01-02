@@ -17,7 +17,7 @@ use crate::MAX_LINE_BYTES;
 
 /// What the daemon's machine is: its home folders, its kind of paths, and
 /// the environment a login shell there starts with. A hello can ask for it
-/// in its answer instead ([`super::HelloQuery::host_info`]); this says why
+/// in its answer instead ([`super::HelloParams::host_info`]); this says why
 /// the machine could not be read.
 pub const HOST_INFO: &str = "rho/host/info";
 /// Read the next bytes of a stream a host call opened.
@@ -58,9 +58,7 @@ pub const HOST_STREAM_READS_WAITING: u32 = 3;
 /// signal, which [`HostStreamEnd::failed`] and [`HostStreamEnd::signaled`]
 /// cut longer ones to, so a read that answers
 /// [`HOST_STREAM_READ_MAX_BYTES`] and its ending still fits one message.
-///
-/// NEXT_MAJOR(rho-protocol): rename HOST_STREAM_FAILURE_MAX_BYTES to HOST_STREAM_END_WORDS_MAX_BYTES, as it bounds a shell's signal too.
-pub const HOST_STREAM_FAILURE_MAX_BYTES: usize = 4 * 1024;
+pub const HOST_STREAM_END_WORDS_MAX_BYTES: usize = 4 * 1024;
 
 /// Params of [`HOST_INFO`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -325,7 +323,7 @@ pub enum HostStreamEnd {
     #[non_exhaustive]
     Signaled {
         /// The signal, as the machine describes it for people, such as
-        /// `Killed` or `Hangup`, at most [`HOST_STREAM_FAILURE_MAX_BYTES`].
+        /// `Killed` or `Hangup`, at most [`HOST_STREAM_END_WORDS_MAX_BYTES`].
         signal: String,
     },
     /// An ending a newer daemon sends that this crate does not know: treat
@@ -337,7 +335,7 @@ pub enum HostStreamEnd {
 
 impl HostStreamEnd {
     /// [`Self::Failed`] because of `message`, cut to
-    /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
+    /// [`HOST_STREAM_END_WORDS_MAX_BYTES`].
     pub fn failed(message: impl Into<String>) -> Self {
         Self::Failed {
             message: cut_for_ending(message.into()),
@@ -350,7 +348,7 @@ impl HostStreamEnd {
     }
 
     /// [`Self::Signaled`] by `signal`, cut to
-    /// [`HOST_STREAM_FAILURE_MAX_BYTES`].
+    /// [`HOST_STREAM_END_WORDS_MAX_BYTES`].
     pub fn signaled(signal: impl Into<String>) -> Self {
         Self::Signaled {
             signal: cut_for_ending(signal.into()),
@@ -358,11 +356,11 @@ impl HostStreamEnd {
     }
 }
 
-/// `text` cut to [`HOST_STREAM_FAILURE_MAX_BYTES`] on a character boundary,
+/// `text` cut to [`HOST_STREAM_END_WORDS_MAX_BYTES`] on a character boundary,
 /// so the largest read and its ending still fit one message.
 fn cut_for_ending(mut text: String) -> String {
-    if text.len() > HOST_STREAM_FAILURE_MAX_BYTES {
-        let mut cut = HOST_STREAM_FAILURE_MAX_BYTES - '…'.len_utf8();
+    if text.len() > HOST_STREAM_END_WORDS_MAX_BYTES {
+        let mut cut = HOST_STREAM_END_WORDS_MAX_BYTES - '…'.len_utf8();
         while !text.is_char_boundary(cut) {
             cut -= 1;
         }

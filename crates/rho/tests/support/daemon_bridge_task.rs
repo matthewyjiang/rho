@@ -16,8 +16,8 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::MeshRename, AnyPairing, Client, DaemonIdentity, LinkedMachine, MeshLinkCodeResponse,
-    MeshRenameParams, Pairing,
+    methods::MeshRename, Client, DaemonIdentity, LinkedMachine, MeshLinkCodeResponse,
+    MeshRenameParams, Pairing, TokenPairing,
 };
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue};
@@ -111,13 +111,13 @@ impl Machine {
     }
 
     /// Sets the bridge up on `address`: the pairing string it printed.
-    async fn set_up(&self, address: &str) -> Pairing {
+    async fn set_up(&self, address: &str) -> TokenPairing {
         let printed = self
             .said(&[
                 "daemon", "bridge", "setup", "--http", address, "--token", "test",
             ])
             .await;
-        let Ok(AnyPairing::Token(pairing)) = printed.trim().parse() else {
+        let Ok(Pairing::Token(pairing)) = printed.trim().parse() else {
             panic!("not a version-1 pairing string: {printed:?}");
         };
         pairing
@@ -311,7 +311,7 @@ fn console_windows() -> BTreeSet<(isize, String)> {
 
 /// Whether the bridge at `pairing`'s URL takes its token: the upgrade's
 /// status.
-async fn upgrade_status(pairing: &Pairing) -> u16 {
+async fn upgrade_status(pairing: &TokenPairing) -> u16 {
     let mut request = pairing.url.as_str().into_client_request().unwrap();
     request.headers_mut().insert(
         "Authorization",

@@ -117,7 +117,7 @@ async fn a_client_finds_each_tree_rows_prompt_in_its_replay() {
         .configure(SessionConfigureParams {
             session: session_to_wire(session.id.clone()),
             change: SessionChange::SelectNode {
-                node: first.unwrap().as_str().to_owned(),
+                node: rho_protocol::TreeNodeId::new(first.unwrap().as_str()),
             },
         })
         .await
@@ -537,7 +537,7 @@ async fn full_tree_prompts_keep_their_authors_and_only_their_display_text() {
         .configure(SessionConfigureParams {
             session: id.clone(),
             change: SessionChange::SelectNode {
-                node: first.to_string(),
+                node: rho_protocol::TreeNodeId::new(first.as_str()),
             },
         })
         .await
@@ -709,7 +709,7 @@ async fn an_unloaded_sessions_tree_is_read_from_its_file_alone() {
     let select = sessions.configure(SessionConfigureParams {
         session: id,
         change: SessionChange::SelectNode {
-            node: node.as_str().to_owned(),
+            node: rho_protocol::TreeNodeId::new(node.as_str()),
         },
     });
     let select = select.await.map(drop);

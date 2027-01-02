@@ -115,7 +115,7 @@ impl JobFeed {
     /// A follower's watch of the list, built afresh for its answer, and the
     /// task that keeps it current, started if none runs.
     pub(super) fn follow(self: &Arc<Self>) -> JobWatch {
-        JobWatch::built(self.subscribe())
+        JobWatch::new(self.subscribe())
     }
 
     fn subscribe(self: &Arc<Self>) -> watch::Receiver<Arc<BuiltJobs>> {

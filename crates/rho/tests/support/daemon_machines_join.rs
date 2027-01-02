@@ -14,8 +14,8 @@ use std::process::Stdio;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::MeshList, AnyPairing, CodePairing, DeviceClientId, LinkOpener, LinkState,
-    LinkedMachine, MeshListParams, PairRequest, PairResponse,
+    methods::MeshList, CodePairing, DeviceClientId, LinkOpener, LinkState, LinkedMachine,
+    MeshListParams, PairRequest, PairResponse, Pairing,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
@@ -76,8 +76,8 @@ impl App {
 }
 
 fn code_pairing(pairing: &str) -> CodePairing {
-    match pairing.parse::<AnyPairing>() {
-        Ok(AnyPairing::Code(pairing)) => pairing,
+    match pairing.parse::<Pairing>() {
+        Ok(Pairing::Code(pairing)) => pairing,
         other => panic!("a v2 pairing string, not {other:?}"),
     }
 }

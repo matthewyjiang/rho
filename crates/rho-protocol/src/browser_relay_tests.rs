@@ -13,7 +13,7 @@ fn frame(seq: u64) -> BrowserFrameParams {
 // Owner: browser frame relay.
 #[test]
 fn the_relay_refuses_frames_past_its_budget_or_without_a_connection() {
-    let (sender, frames) = browser_frames();
+    let (sender, frames) = browser_relay();
     let past_budget = (1..=BrowserWatchParams::FRAMES_IN_FLIGHT as u64 + 1)
         .map(|seq| sender.send(frame(seq)))
         .collect::<Vec<_>>();
@@ -42,7 +42,7 @@ fn cursor(cursor: BrowserCursor) -> BrowserCursorParams {
 // Owner: browser frame relay.
 #[tokio::test]
 async fn the_relay_sends_the_newest_cursor_beside_full_frames() {
-    let (sender, mut frames) = browser_frames();
+    let (sender, mut frames) = browser_relay();
     for seq in 1..=BrowserWatchParams::FRAMES_IN_FLIGHT as u64 {
         sender.send(frame(seq)).unwrap();
     }

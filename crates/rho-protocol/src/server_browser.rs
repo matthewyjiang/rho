@@ -101,7 +101,7 @@ impl BrowserCall {
                 encode_result::<BrowserTabMethod>(&service.browser_tab(params).await?)
             }
             Self::Control(params) => {
-                encode_result::<BrowserControl>(&service.control_browser_from(from, params).await?)
+                encode_result::<BrowserControl>(&service.control_browser(from, params).await?)
             }
             Self::Viewport(params) => {
                 encode_result::<BrowserViewportMethod>(&service.browser_viewport(params).await?)

@@ -1712,6 +1712,23 @@
       ],
       "type": "object"
     },
+    "BotApprovalSetting": {
+      "description": "Whether each new work request, or each post of the private chat to the\nchannel, needs its own private owner decision.",
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque, valid only for this setting, bot, channel link and preference.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "required",
+        "revision"
+      ],
+      "type": "object"
+    },
     "BotAsker": {
       "description": "An account on Discord that had the bot ask for something.",
       "properties": {
@@ -1790,7 +1807,7 @@
         "post_approval": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotWorkApproval"
+              "$ref": "#/$defs/BotApprovalSetting"
             },
             {
               "type": "null"
@@ -1829,7 +1846,7 @@
         "work_approval": {
           "anyOf": [
             {
-              "$ref": "#/$defs/BotWorkApproval"
+              "$ref": "#/$defs/BotApprovalSetting"
             },
             {
               "type": "null"
@@ -1845,6 +1862,31 @@
         "folder",
         "accounts",
         "can_read"
+      ],
+      "type": "object"
+    },
+    "BotChannelApprovalParams": {
+      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].",
+      "properties": {
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "The current revision from [`BotChannel::work_approval`] or\n[`BotChannel::post_approval`], whichever this changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "revision",
+        "required"
       ],
       "type": "object"
     },
@@ -2141,31 +2183,6 @@
         "bot_id",
         "channel",
         "allowed"
-      ],
-      "type": "object"
-    },
-    "BotChannelWorkApprovalParams": {
-      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].",
-      "properties": {
-        "bot_id": {
-          "$ref": "#/$defs/BotId"
-        },
-        "channel": {
-          "type": "string"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "revision": {
-          "description": "The current revision from [`BotChannel::work_approval`] or\n[`BotChannel::post_approval`], whichever this changes.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "bot_id",
-        "channel",
-        "revision",
-        "required"
       ],
       "type": "object"
     },
@@ -3201,23 +3218,6 @@
         "folder",
         "task",
         "mode"
-      ],
-      "type": "object"
-    },
-    "BotWorkApproval": {
-      "description": "Whether each new work request, or each post of the private chat to the\nchannel, needs its own private owner decision.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.",
-      "properties": {
-        "required": {
-          "type": "boolean"
-        },
-        "revision": {
-          "description": "Opaque, valid only for this setting, bot, channel link and preference.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "required",
-        "revision"
       ],
       "type": "object"
     },
@@ -4486,7 +4486,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it. Without\n`RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting\ndecides for a client that knows it ([`super::HelloQuery::hooks_setting`]),\nand any other's trusts no hooks.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
+      "description": "A client's environment variables, which a daemon session's children\nsee in place of the daemon's own (#1659): its tools' commands and\nbackground processes (minus provider credentials), its MCP servers,\nhooks, and OpenAPI sources, its CLI subagents and Claude Code advisor\n(credentials included), and the workflow runs it starts. Values are\nsecrets: the daemon never logs or saves them.\n\nIts `RHO_TRUST_PROJECT_*` variables are the session's project trust\nwhen it opens or reopens the session: the daemon's own environment\ngrants none. A later prompt's do not change it. Without\n`RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting\ndecides for a client that knows it ([`super::HelloParams::hooks_setting`]),\nand any other's trusts no hooks.\n\nIts credential variables, such as `OPENAI_API_KEY`, and its\n`RHO_CREDENTIAL_STORE` are the session's too, from when it opens or\nreopens until the daemon unloads it: the session's models sign in with\nthem, and a variable in the daemon's own environment never does (#1779).\nWithout the variables the session reads the daemon's own credential\nstore.",
       "type": "object"
     },
     "ClientInfo": {
@@ -6761,7 +6761,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloAnswer::features`]. Later releases may add features."
+      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloResponse::features`]. Later releases may add features."
     },
     "DaemonId": {
       "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
@@ -6808,8 +6808,8 @@
       ],
       "type": "object"
     },
-    "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+    "DaemonStatus": {
+      "description": "Result of [`DAEMON_STATUS`].",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -6833,7 +6833,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`HelloResponse::identity`] says. Absent from\na daemon that predates it."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
@@ -6856,7 +6856,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it."
         },
         "pid": {
           "format": "uint32",
@@ -6875,7 +6875,7 @@
               "type": "null"
             }
           ],
-          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote or\none that keeps another rho home's daemon running, and from a daemon\nthat predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote or\none that keeps another rho home's daemon running, and from a daemon\nthat predates it."
         },
         "socket": {
           "description": "The socket the daemon listens on.",
@@ -7526,7 +7526,7 @@
           "type": "integer"
         },
         "pairing": {
-          "description": "The version-2 pairing string, `rho_pair_2_…`, which\n[`crate::AnyPairing`] reads: the bridge's address, the one-time code\nand the machine's name. Show it, as text and as a QR code, only to\nthe person pairing the device: it is a secret until redeemed.",
+          "description": "The version-2 pairing string, `rho_pair_2_…`, which\n[`crate::Pairing`] reads: the bridge's address, the one-time code\nand the machine's name. Show it, as text and as a QR code, only to\nthe person pairing the device: it is a secret until redeemed.",
           "type": "string"
         }
       },
@@ -10950,80 +10950,18 @@
       ],
       "type": "object"
     },
-    "HelloAnswer": {
-      "description": "What a [`HELLO`] answer carries: [`HelloResponse`], flat, and what that\nstruct cannot take in a protocol minor. A client that reads only\n[`HelloResponse`] ignores the rest; [`crate::Client::daemon_features`]\nnames what the daemon it connected to said.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.\n\n`HelloResponse` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change. Until then the schema publishes\n[`HELLO`]'s result as this type.",
-      "properties": {
-        "compression": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Compression"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How the daemon compresses every message it sends after this answer,\none the hello offered ([`super::HelloQuery::compression`]); absent,\nit sends them as they are."
-        },
-        "daemon": {
-          "$ref": "#/$defs/DaemonInfo"
-        },
-        "features": {
-          "description": "What the daemon does that one of an earlier release may not; a\nclient relies on one only once the daemon names it.",
-          "items": {
-            "$ref": "#/$defs/DaemonFeature"
-          },
-          "type": "array",
-          "uniqueItems": true
-        },
-        "host_info": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HostInfo"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What [`super::HOST_INFO`] answers, when the hello asked for it\n([`super::HelloQuery::host_info`]) and may make host calls. Absent\notherwise, from a daemon that predates it, or when the machine could\nnot be read: then ask [`super::HOST_INFO`], which says why."
-        },
-        "identity": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DaemonIdentity"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Which daemon answered: its stable id and its machine's name. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.\n\n[`HelloResponse`] cannot take a field in a minor, and its `daemon`\nkey is the process ([`DaemonInfo`]), so the identity travels here,\noptional, until then. [`crate::serve_connection`] fills it from\n[`crate::Service::identity`]."
-        },
-        "protocol": {
-          "$ref": "#/$defs/ProtocolVersion",
-          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
-        },
-        "skew": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/BuildSkew"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
-        }
-      },
-      "required": [
-        "protocol",
-        "daemon"
-      ],
-      "type": "object"
-    },
-    "HelloQuery": {
-      "description": "What [`super::HELLO`] reads: [`HelloParams`], flat, and what that struct\ncannot take in a protocol minor. A daemon that reads only\n[`HelloParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.\n\n`HelloParams` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`super::HELLO`] with this type, and a client that offers compression\nsends it with [`super::HelloQueried`].",
+    "HelloParams": {
+      "description": "Params of [`HELLO`].",
       "properties": {
         "bridge_device": {
           "description": "The bridge device whose token opened the connection: the name of\nthe token the bridge authenticated the WebSocket\nwith, which the bridge sets on every hello it relays, replacing any\nthe client sent. A client sends none itself.\n\nThe daemon cannot tell the bridge's connection from another of the\nsame user's processes, so it trusts this only as far as it trusts\nthat user: it marks the caller's own device\n([`crate::Caller::bridge_device`]), which decides only which device\na call acting for the caller's own device acts for, such as a push\nregistration ([`crate::DEVICE_PUSH_REGISTER`]), and grants nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bridge_generation": {
+          "description": "Which pairing of [`Self::bridge_device`] the token is from, which\nthe bridge sets beside it: a device paired again under the same name\nis another one. A client sends none itself.",
           "type": [
             "string",
             "null"
@@ -11063,7 +11001,7 @@
           "$ref": "#/$defs/ClientInfo"
         },
         "compression": {
-          "description": "The codecs the client reads the daemon's messages in, the one it\nprefers first, for the daemon to compress what it sends after its\nanswer. The daemon picks one or none, and says which in\n[`super::HelloAnswer::compression`]; empty, or from a daemon that\npredates compression, nothing is compressed. A daemon may decline,\nas past its cap of compressed connections, and logs why.",
+          "description": "The codecs the client reads the daemon's messages in, the one it\nprefers first, for the daemon to compress what it sends after its\nanswer. The daemon picks one or none, and says which in\n[`HelloResponse::compression`]; empty, or from a daemon that\npredates compression, nothing is compressed. A daemon may decline,\nas past its cap of compressed connections, and logs why.",
           "items": {
             "$ref": "#/$defs/Compression"
           },
@@ -11074,7 +11012,7 @@
           "type": "boolean"
         },
         "host_info": {
-          "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`super::HelloAnswer::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
+          "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`HelloResponse::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
           "type": "boolean"
         },
         "protocol": {
@@ -11090,6 +11028,75 @@
         "protocol",
         "client",
         "role"
+      ],
+      "type": "object"
+    },
+    "HelloResponse": {
+      "description": "Result of [`HELLO`].",
+      "properties": {
+        "compression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Compression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the daemon compresses every message it sends after this answer,\none the hello offered ([`HelloParams::compression`]); absent,\nit sends them as they are."
+        },
+        "daemon": {
+          "$ref": "#/$defs/DaemonInfo"
+        },
+        "features": {
+          "description": "What the daemon does that one of an earlier release may not; a\nclient relies on one only once the daemon names it.",
+          "items": {
+            "$ref": "#/$defs/DaemonFeature"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "host_info": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What [`super::HOST_INFO`] answers, when the hello asked for it\n([`HelloParams::host_info`]) and may make host calls. Absent\notherwise, from a daemon that predates it, or when the machine could\nnot be read: then ask [`super::HOST_INFO`], which says why."
+        },
+        "identity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which daemon answered: its stable id and its machine's name. Absent\nfrom a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): require the identity of Service::identity, HelloResponse and DaemonStatus."
+        },
+        "protocol": {
+          "$ref": "#/$defs/ProtocolVersion",
+          "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
+        },
+        "skew": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildSkew"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the hello named another build than the daemon's: requests\nmay fail, and this says what restarting the daemon would cost."
+        }
+      },
+      "required": [
+        "protocol",
+        "daemon"
       ],
       "type": "object"
     },
@@ -12016,7 +12023,7 @@
       "properties": {
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
-          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Without it, the daemon's setting decides for a client\nthat knows it ([`super::HelloQuery::hooks_setting`]), and the file\ndoes not load for any other."
+          "description": "The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`\ndecides whether the project's hooks file loads, as for a session that\nclient opens. Without it, the daemon's setting decides for a client\nthat knows it ([`super::HelloParams::hooks_setting`]), and the file\ndoes not load for any other."
         },
         "workspace": {
           "description": "The directory a session would open in, whose project's hooks file\nto list. Absent, only the user's is.",
@@ -12477,7 +12484,7 @@
               "type": "string"
             },
             "signal": {
-              "description": "The signal, as the machine describes it for people, such as\n`Killed` or `Hangup`, at most [`HOST_STREAM_FAILURE_MAX_BYTES`].",
+              "description": "The signal, as the machine describes it for people, such as\n`Killed` or `Hangup`, at most [`HOST_STREAM_END_WORDS_MAX_BYTES`].",
               "type": "string"
             }
           },
@@ -22640,7 +22647,7 @@
       "type": "object"
     },
     "RefusedConnection": {
-      "description": "What a connection whose hello was refused for its version still serves\n([`VersionRefusal::connection`]), besides another hello. A daemon serves\nthese methods there in shapes that only ever gain optional fields, so a\nclient of any version can make them.",
+      "description": "What a connection whose hello was refused for its version still serves\n([`VersionMismatch::connection`]), besides another hello. A daemon serves\nthese methods there in shapes that only ever gain optional fields, so a\nclient of any version can make them.",
       "properties": {
         "release_channels": {
           "description": "Its update and its check take a [`crate::methods::ReleaseChannel`],\nas [`crate::DaemonFeature::ReleaseChannels`] says of an accepted one.",
@@ -25196,14 +25203,14 @@
           "type": "object"
         },
         {
-          "description": "Continue the conversation from `node`, a node of the session's saved\ntree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]\nlists), as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): type SelectNode's node as TreeNodeId.\n\nIt shipped as a string before [`super::TreeNodeId`], and a field of\na variant cannot be retyped in a minor; send `id.as_str()` until then.",
+          "description": "Continue the conversation from `node`, a node of the session's saved\ntree ([`super::SessionTreeRow::id`], which [`super::SESSION_TREE`]\nlists), as it stood there: later turns branch from it, and the nodes\nafter it stay in the tree. The daemon then detaches every attached\nclient as [`super::DetachReason::Lagged`]; attaching again replays\nthe conversation up to `node`. A node the tree does not hold, or a\nsession that has saved nothing, is\n[`crate::ErrorCode::InvalidParams`].",
           "properties": {
             "kind": {
               "const": "select_node",
               "type": "string"
             },
             "node": {
-              "type": "string"
+              "$ref": "#/$defs/TreeNodeId"
             }
           },
           "required": [
@@ -33604,7 +33611,7 @@
       "type": "object"
     },
     "TreeNodeId": {
-      "description": "One node of a session's saved tree: what [`SESSION_REWIND`] takes, and\n[`super::SessionChange::SelectNode`] and\n[`super::SessionChange::RewindWorkspace`] take as a string until the\nnext major (see [`super::SessionChange::SelectNode`]).",
+      "description": "One node of a session's saved tree: what [`SESSION_REWIND`] and\n[`super::SessionChange::SelectNode`] take.",
       "type": "string"
     },
     "TreePrompt": {
@@ -35321,8 +35328,8 @@
         }
       ]
     },
-    "VersionRefusal": {
-      "description": "The `data` of a [`crate::ErrorCode::VersionMismatch`] error:\n[`VersionMismatch`], flat, and what that struct cannot take in a protocol\nminor. A client that reads only [`VersionMismatch`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add connection to VersionMismatch and remove VersionRefusal.\n\n`VersionMismatch` has only public fields and is not `#[non_exhaustive]`,\nso a field is a major change.",
+    "VersionMismatch": {
+      "description": "An incompatible handshake. The daemon sends this as the `data` of a\n[`crate::ErrorCode::VersionMismatch`] error; its `Display` is the\nactionable message for users.\n\nBoth sides must read this whatever their versions, so it only ever gains\noptional fields, also in a new major; CI holds it to that.",
       "properties": {
         "client": {
           "$ref": "#/$defs/ProtocolVersion"
@@ -37047,7 +37054,7 @@
     },
     "-32001": {
       "data": {
-        "$ref": "#/$defs/VersionRefusal"
+        "$ref": "#/$defs/VersionMismatch"
       },
       "name": "VersionMismatch"
     },
@@ -37205,7 +37212,7 @@
     },
     "rho/bot/channel/post_approval": {
       "params": {
-        "$ref": "#/$defs/BotChannelWorkApprovalParams"
+        "$ref": "#/$defs/BotChannelApprovalParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
@@ -37237,7 +37244,7 @@
     },
     "rho/bot/channel/work_approval": {
       "params": {
-        "$ref": "#/$defs/BotChannelWorkApprovalParams"
+        "$ref": "#/$defs/BotChannelApprovalParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
@@ -37472,7 +37479,7 @@
         "$ref": "#/$defs/StatusParams"
       },
       "result": {
-        "$ref": "#/$defs/DaemonStatusAnswer"
+        "$ref": "#/$defs/DaemonStatus"
       }
     },
     "rho/daemon/stop": {
@@ -37773,10 +37780,10 @@
     },
     "rho/hello": {
       "params": {
-        "$ref": "#/$defs/HelloQuery"
+        "$ref": "#/$defs/HelloParams"
       },
       "result": {
-        "$ref": "#/$defs/HelloAnswer"
+        "$ref": "#/$defs/HelloResponse"
       }
     },
     "rho/hooks/config/get": {

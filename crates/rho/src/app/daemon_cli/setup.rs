@@ -1,7 +1,7 @@
 //! `rho daemon bridge setup` and `remove`, and `rho daemon service on`
 //! and `off`: they set the bridge up with
 //! [`daemon_http::setup`](rho_daemon::app::daemon_http::setup) and say what they
-//! did. Setup prints a pairing string ([`rho_protocol::Pairing`]) once. Remove
+//! did. Setup prints a pairing string ([`rho_protocol::TokenPairing`]) once. Remove
 //! undoes setup. The service is the one that
 //! keeps the daemon running, alone.
 //!
@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use rho_protocol::{BridgeUrl, Pairing};
+use rho_protocol::{BridgeUrl, TokenPairing};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{app::removed_servers::mcp_service_note, cli::BridgeSetupArgs};
@@ -154,7 +154,7 @@ fn issue_pairing(_accepting: &Accepting, url: &BridgeUrl, name: &str) -> anyhow:
     }
     println!(
         "{}",
-        Pairing::new(url.clone(), token, device_pair::machine_name())
+        TokenPairing::new(url.clone(), token, device_pair::machine_name())
     );
     Ok(())
 }

@@ -27,7 +27,7 @@ pub struct HooksListParams {
     /// The asking client's environment, whose `RHO_TRUST_PROJECT_HOOKS`
     /// decides whether the project's hooks file loads, as for a session that
     /// client opens. Without it, the daemon's setting decides for a client
-    /// that knows it ([`super::HelloQuery::hooks_setting`]), and the file
+    /// that knows it ([`super::HelloParams::hooks_setting`]), and the file
     /// does not load for any other.
     #[serde(default, skip_serializing_if = "ClientEnvironment::is_empty")]
     pub environment: ClientEnvironment,

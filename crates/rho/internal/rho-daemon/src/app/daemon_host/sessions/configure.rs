@@ -601,7 +601,7 @@ impl Change {
             }
             wire::SessionChange::AddDirectory { path } => Ok(Self::AddDirectory(path)),
             wire::SessionChange::ModelCatalog => Ok(Self::ModelCatalog),
-            wire::SessionChange::SelectNode { node } => NodeId::from_string(node)
+            wire::SessionChange::SelectNode { node } => NodeId::from_string(node.as_str())
                 .map(Self::SelectNode)
                 .map_err(|error| invalid(format!("{error:#}"))),
             wire::SessionChange::RewindWorkspace { checkpoint } => NodeId::from_string(checkpoint)

@@ -8,19 +8,15 @@ use super::{bot::*, PermissionMode};
 
 /// Whether each new work request, or each post of the private chat to the
 /// channel, needs its own private owner decision.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotWorkApproval {
+pub struct BotApprovalSetting {
     pub required: bool,
     /// Opaque, valid only for this setting, bot, channel link and preference.
     pub revision: String,
 }
 
-impl BotWorkApproval {
+impl BotApprovalSetting {
     pub fn new(required: bool, revision: String) -> Self {
         Self { required, revision }
     }
@@ -29,7 +25,7 @@ impl BotWorkApproval {
 /// Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct BotChannelWorkApprovalParams {
+pub struct BotChannelApprovalParams {
     pub bot_id: BotId,
     pub channel: String,
     /// The current revision from [`BotChannel::work_approval`] or
@@ -38,7 +34,7 @@ pub struct BotChannelWorkApprovalParams {
     pub required: bool,
 }
 
-impl BotChannelWorkApprovalParams {
+impl BotChannelApprovalParams {
     pub fn new(bot_id: BotId, channel: String, revision: String, required: bool) -> Self {
         Self {
             bot_id,

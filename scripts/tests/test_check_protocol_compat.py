@@ -81,11 +81,11 @@ def relax_param(document: dict) -> None:
 
 
 def relax_result_field(document: dict) -> None:
-    defs(document)["DaemonStatusAnswer"]["required"].remove("pid")
+    defs(document)["DaemonStatus"]["required"].remove("pid")
 
 
 def allow_null_result(document: dict) -> None:
-    defs(document)["DaemonStatusAnswer"]["properties"]["pid"]["type"] = ["integer", "null"]
+    defs(document)["DaemonStatus"]["properties"]["pid"]["type"] = ["integer", "null"]
 
 
 def add_field_to_closed_params(document: dict) -> None:
@@ -147,7 +147,7 @@ def remove_error(document: dict) -> None:
 
 
 def require_restart_cost(document: dict) -> None:
-    defs(document)["VersionRefusal"]["required"].append("restart")
+    defs(document)["VersionMismatch"]["required"].append("restart")
 
 
 def retype_version(document: dict) -> None:
@@ -181,7 +181,7 @@ def type_free_form_map(document: dict) -> None:
 
 
 def refuse_unknown_fields(document: dict) -> None:
-    defs(document)["HelloAnswer"]["additionalProperties"] = False
+    defs(document)["HelloResponse"]["additionalProperties"] = False
 
 
 def cap_length(document: dict) -> None:
@@ -451,7 +451,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_a_field_added_to_a_closed_result_needs_a_major(self) -> None:
         closed = changed(refuse_unknown_fields, minor=0)
         with_field = copy.deepcopy(closed)
-        defs(with_field)["HelloAnswer"]["properties"]["uptime"] = {"type": ["integer", "null"]}
+        defs(with_field)["HelloResponse"]["properties"]["uptime"] = {"type": ["integer", "null"]}
         with_field["protocol"]["minor"] += 1
         [problem] = check_protocol_compat.check(closed, with_field, "the release")
         self.assertTrue(

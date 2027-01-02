@@ -29,7 +29,7 @@ use crate::{
 
 /// One connection [`serve_connection`] serves, distinct from every other
 /// in the process, so a service can tell which connection a call came from
-/// and know when that connection leaves ([`Service::left_connection`]).
+/// and know when that connection leaves ([`Service::left`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConnectionId(u64);
 

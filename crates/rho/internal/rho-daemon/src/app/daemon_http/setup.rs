@@ -20,7 +20,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use rho_protocol::{methods::StatusAnswered, BridgeUrl, ServiceState, StatusParams};
+use rho_protocol::{methods::Status, BridgeUrl, ServiceState, StatusParams};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
@@ -344,9 +344,8 @@ pub async fn store_to_name(
         !version_is_newer(FOLLOWS, &running),
         "the running daemon is rho {running}; run `rho daemon restart`, which interrupts running turns and then continues them, and then this again"
     );
-    let status = daemon.client.request::<StatusAnswered>(&StatusParams {});
-    let own =
-        rho_sessions::credential_store::wire::backend(status.await?.status.credential_store.store);
+    let status = daemon.client.request::<Status>(&StatusParams {});
+    let own = rho_sessions::credential_store::wire::backend(status.await?.credential_store.store);
     Ok(store.filter(|_| store != own))
 }
 
