@@ -237,6 +237,7 @@ async fn install(
         expected(path, version, current_version, exactly.as_deref())
     })
     .await?;
+    target.finish_update(current_version, &to, report);
     Ok(Unattended::Installed { to, method, lands })
 }
 
