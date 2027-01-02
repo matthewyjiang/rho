@@ -240,30 +240,15 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
             ),
         ),
         DaemonService::Installed(services) => {
-            // What a person saved for the MCP server 3.x ran on its own. Run
-            // now, it only logs the commands that replace it.
-            let removed = services.iter().find_map(|service| match service {
-                InstalledService::Systemd { unit, .. } if *unit == SYSTEMD_UNIT => Some((
-                    unit,
-                    format!("check its log for the commands to replace it: `journalctl --user -u {unit}`"),
-                )),
-                InstalledService::Launchd { label } if *label == LAUNCHD_LABEL => {
-                    Some((label, "check its log for the commands to replace it".to_owned()))
-                }
-                InstalledService::Systemd { .. }
-                | InstalledService::Launchd { .. }
-                | InstalledService::Task { .. } => None,
-            });
-            if let Some((unit, hint)) = removed {
-                return row(
-                    DoctorStatus::Warn,
-                    format!("{unit} runs a separate MCP server, which Rho 4.0 removed"),
-                    hint,
-                );
-            }
             let summaries: Vec<String> = services
                 .iter()
                 .map(|service| match service {
+                    InstalledService::Systemd { unit, .. }
+                    | InstalledService::Launchd { label: unit }
+                        if is_removed_server(unit) =>
+                    {
+                        format!("{unit} runs a separate MCP server, which Rho 4.0 removed")
+                    }
                     InstalledService::Systemd {
                         unit,
                         enabled: true,
@@ -276,29 +261,29 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
                     InstalledService::Task { name } => format!("scheduled task {name} installed"),
                 })
                 .collect();
-            let disabled: Vec<&str> = services
+            let fixes: Vec<String> = services
                 .iter()
                 .filter_map(|service| match service {
+                    // Run now, it only logs the commands that replace it.
+                    InstalledService::Systemd { unit, .. } if is_removed_server(unit) => Some(format!(
+                        "check its log for the commands to replace it: `journalctl --user -u {unit}`"
+                    )),
+                    InstalledService::Launchd { label } if is_removed_server(label) => {
+                        Some("check its log for the commands to replace it".to_owned())
+                    }
                     InstalledService::Systemd {
                         unit,
                         enabled: false,
-                    } => Some(*unit),
+                    } => Some(format!(
+                        "run `systemctl --user enable --now {unit}` to start it at every login"
+                    )),
                     InstalledService::Systemd { enabled: true, .. }
                     | InstalledService::Launchd { .. }
                     | InstalledService::Task { .. } => None,
                 })
                 .collect();
-            if !disabled.is_empty() {
-                let enable = disabled
-                    .iter()
-                    .map(|unit| format!("`systemctl --user enable --now {unit}`"))
-                    .collect::<Vec<_>>()
-                    .join(" and ");
-                return row(
-                    DoctorStatus::Warn,
-                    summaries.join("; "),
-                    format!("run {enable} to start it at every login"),
-                );
+            if !fixes.is_empty() {
+                return row(DoctorStatus::Warn, summaries.join("; "), fixes.join("; "));
             }
             let hints: Vec<String> = services
                 .iter()
@@ -321,6 +306,12 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
             row(DoctorStatus::Warn, "unknown".into(), reason.clone())
         }
     }
+}
+
+/// Whether `service` is what a person saved for the MCP server Rho 3 ran as
+/// a process of its own.
+fn is_removed_server(service: &str) -> bool {
+    [SYSTEMD_UNIT, LAUNCHD_LABEL].contains(&service)
 }
 
 /// The row for the daemon's environment. Network and daemon settings that
