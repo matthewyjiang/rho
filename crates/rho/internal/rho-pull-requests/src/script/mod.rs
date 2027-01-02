@@ -20,7 +20,7 @@ mod forge;
 pub mod host;
 mod links;
 
-pub(crate) use forge::{Look, ScriptForge, SLOW_FAILURE};
+pub(crate) use forge::{Look, ScriptForge};
 pub use links::{too_long, web_host, Links};
 
 #[cfg(all(test, unix))]

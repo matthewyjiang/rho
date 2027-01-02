@@ -463,7 +463,7 @@ async fn list_answers_for_every_forge_by_host() {
             missing_builtin("codeberg.org", "Forgejo", "tea"),
             missing_builtin("git.cafe", "GitCafe", "cafe"),
             missing_builtin("gitea.com", "Gitea", "tea"),
-            missing_builtin("gitlab.com", "GitLab", "glab"),
+            missing_builtin("gitlab.com", "GitLab", "glab").with_actions(GH_ACTIONS.to_vec()),
             gh_forge(
                 "signed.example.com",
                 on_path,
@@ -498,7 +498,7 @@ async fn list_answers_though_a_forge_hangs() {
             missing_builtin("codeberg.org", "Forgejo", "tea"),
             missing_builtin("git.cafe", "GitCafe", "cafe"),
             missing_builtin("gitea.com", "Gitea", "tea"),
-            missing_builtin("gitlab.com", "GitLab", "glab"),
+            missing_builtin("gitlab.com", "GitLab", "glab").with_actions(GH_ACTIONS.to_vec()),
         ]
     );
 }
@@ -592,7 +592,7 @@ esac
             missing_builtin("codeberg.org", "Forgejo", "tea"),
             missing_builtin("git.cafe", "GitCafe", "cafe"),
             missing_builtin("gitea.com", "Gitea", "tea"),
-            missing_builtin("gitlab.com", "GitLab", "glab"),
+            missing_builtin("gitlab.com", "GitLab", "glab").with_actions(GH_ACTIONS.to_vec()),
         ]
     );
 

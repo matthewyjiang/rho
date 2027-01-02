@@ -826,7 +826,7 @@
           "description": "Its page on the forge."
         },
         "viewer": {
-          "description": "The login the adapter read it as, whose own posts are not news to\nit.",
+          "description": "The login the adapter read it as, whose own posts are not news to\nit. Empty when it couldn't tell this time: no post is news then.",
           "type": [
             "string",
             "null"
@@ -1069,6 +1069,14 @@
         "id": {
           "description": "The same on every read, and unlike any other post's on the pull\nrequest. A forge that numbers comments and reviews apart needs a\nprefix, such as `review-7`.",
           "type": "string"
+        },
+        "internal": {
+          "default": false,
+          "description": "Whether not everyone who sees the pull request sees it, as a note for\nthe project's members. rho then keeps it out of shared channels.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "url": {
           "anyOf": [

@@ -2245,8 +2245,8 @@ Git failing before a stream opens gets `HostCallFailed` with git's words; failin
 A forge is what serves the pull requests of one host, such as `gh` for github.com. A daemon that names the `forges` feature chooses the forge from a pull request's host, so a client sends no program: it serves `rho/forge/list` and `rho/forge/act`, and gives a pull request's `actions`. An earlier daemon answers both methods `MethodNotFound`: ask the user to update rho. The first forge that applies serves a host:
 
 1. An [extension](/integrations/forge-adapters) that names the host, the user's own before a built-in one.
-2. On the daemon machine, `gh` for github.com and `glab` for gitlab.com.
-3. For any other host, the first program that is signed in to it: that of an extension for every server it is signed in to, as `tea`, then `gh`.
+2. On the daemon machine, `gh` for github.com.
+3. For any other host, the first program that is signed in to it: that of an extension for every server it is signed in to, as `glab` or `tea`, then `gh`.
 
 These calls run the forge's program with the login environment of `rho/host/info`, never letting it prompt, but for `rho/forge/show`, which reads as the daemon's own reads do, in the daemon's environment. Each has 60 seconds in all (`FORGE_DEADLINE_SECS`), past which it gets `HostCallFailed` saying so. The daemon logs each with the pull request it names, or the scheme, host and path of the URL, never a URL's query, a comment, a patch or a token.
 

@@ -183,7 +183,7 @@ When you share a Git project with a channel, the bot can also read its pull requ
 - Asking it to stop watching a pull request stops that for the whole channel.
 - It still posts if whoever asked lost access meanwhile, or you took the folder away.
 - The bot can't comment, review, merge or rerun anything, and it can't read issues.
-- It leaves out review comments you haven't sent yet and GitLab's internal notes. An [extension](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
+- It leaves out review comments you haven't sent yet and GitLab's internal notes. An [extension](/integrations/forge-adapters) for another host marks such comments as `internal`; the bot can tell any it doesn't mark.
 - It doesn't work for folders on a linked machine yet.
 
 ## Web access

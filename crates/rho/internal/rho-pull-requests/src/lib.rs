@@ -37,7 +37,6 @@ mod forge;
 mod forges;
 mod gh;
 mod gh_query;
-mod gitlab;
 mod inbox;
 mod interest;
 mod line;

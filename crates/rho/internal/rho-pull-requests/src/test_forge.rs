@@ -283,7 +283,6 @@ impl ScriptedForge {
             missing: Vec::new(),
             failed_branches: Vec::new(),
             failed_prs: Vec::new(),
-            out_of_reach: None,
         })
     }
 }

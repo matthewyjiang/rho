@@ -983,41 +983,56 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
         on.map(|script| script.name).collect()
     };
     assert_eq!(entry().status, Status::Enabled);
-    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+    assert_eq!(
+        on(),
+        ["built-in/gitcafe", "built-in/gitea", "built-in/gitlab"]
+    );
 
     let reviewed = entry();
     set_enabled(&reviewed, /*enabled*/ false).unwrap();
     assert_eq!(entry().status, Status::Disabled);
-    assert_eq!(on(), ["built-in/gitcafe"]);
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitlab"]);
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     set_enabled(&entry(), /*enabled*/ true).unwrap();
-    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+    assert_eq!(
+        on(),
+        ["built-in/gitcafe", "built-in/gitea", "built-in/gitlab"]
+    );
 
     let own = home.path().join("extensions/gitea.star");
     fs::create_dir_all(own.parent().unwrap()).unwrap();
     fs::write(&own, host_file("git.example", "")).unwrap();
     assert_eq!(entry().id, "user/gitea");
-    assert_eq!(on(), ["built-in/gitcafe"]);
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitlab"]);
     set_enabled(&entry(), /*enabled*/ true).unwrap();
-    assert_eq!(on(), ["user/gitea", "built-in/gitcafe"]);
+    assert_eq!(on(), ["user/gitea", "built-in/gitcafe", "built-in/gitlab"]);
     // An edit needs approval again, and a new variable is no mere code change.
     fs::write(&own, host_file("git.example", ", env=['TOKEN']")).unwrap();
     assert_eq!(entry().status, Status::Changed);
-    assert_eq!(on(), ["built-in/gitcafe"]);
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitlab"]);
     fs::remove_file(&own).unwrap();
-    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+    assert_eq!(
+        on(),
+        ["built-in/gitcafe", "built-in/gitea", "built-in/gitlab"]
+    );
 
     // Nor does a folder that can't be listed take them away.
     fs::remove_dir(own.parent().unwrap()).unwrap();
     fs::write(own.parent().unwrap(), "").unwrap();
-    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+    assert_eq!(
+        on(),
+        ["built-in/gitcafe", "built-in/gitea", "built-in/gitlab"]
+    );
 
     // Nor do approvals that can't be read.
     let approvals = home.path().join("state/extensions/user");
     fs::remove_dir_all(&approvals).unwrap();
     fs::write(&approvals, "").unwrap();
     assert!(inventory::inspect(home.path()).is_err());
-    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+    assert_eq!(
+        on(),
+        ["built-in/gitcafe", "built-in/gitea", "built-in/gitlab"]
+    );
 }
 
 // Covers: two extensions answering for one host, and a host file that also handles

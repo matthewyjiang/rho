@@ -14,6 +14,7 @@ use crate::{
     model::{
         ChangeKey, CheckRun, CheckStatus, MergeMethod, Mergeable, Post, PrDetail, PrId, PrState,
         PrSummary, RepoHead, RepoId, Review, Rollup, Thread, ThreadSide, ThreadState, Verdict,
+        Viewer,
     },
     patch::{Changes, Cutter, FILE_START},
 };
@@ -314,7 +315,7 @@ pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: Vec::new(),
-        viewer: super::super::model::Viewer::Unspecified,
+        viewer: Viewer::Unspecified,
         merged_by: None,
         merge_commit: None,
         actions: offers.actions.clone(),
@@ -384,10 +385,11 @@ pub(crate) fn detail(
                 OrLater::Known(_) | OrLater::Later(_) => None,
             })
             .collect(),
-        viewer: answer.viewer.map_or(
-            super::super::model::Viewer::Unspecified,
-            super::super::model::Viewer::Login,
-        ),
+        viewer: match answer.viewer {
+            None => Viewer::Unspecified,
+            Some(login) if login.is_empty() => Viewer::Unavailable,
+            Some(login) => Viewer::Login(login),
+        },
         merged_by: answer.merged_by,
         merge_commit: answer.merge_commit.map(String::from),
         actions: offers.actions.clone(),
@@ -495,7 +497,6 @@ fn post(answer: format::Post, page: &str) -> Post {
             _ => Verdict::Commented,
         }),
         url: answer.url.map_or_else(|| page.to_owned(), String::from),
-        // The format has no word for it.
-        restricted: false,
+        restricted: answer.internal,
     }
 }

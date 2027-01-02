@@ -15,7 +15,6 @@ use tokio::time::Instant;
 use super::{
     forge::Forge,
     gh::{GhCli, ReadError},
-    gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
     script::{
         call::CallFailed,
@@ -46,11 +45,9 @@ const SIGNED_IN_FOR: Duration = Duration::from_secs(60);
 /// it is read when someone asks for a pull request of a workspace whose
 /// `origin` is there.
 pub struct ForgeRegistry {
-    /// The built-in `gh`, for every host nothing else serves that it is
-    /// signed in to.
+    /// The built-in `gh`, for github.com and every host nothing else serves
+    /// that it is signed in to.
     gh: Arc<dyn Forge>,
-    /// Providers trusted without configuration, shared by reads and machine calls.
-    builtins: BTreeMap<String, Arc<dyn Forge>>,
     /// Gives a script's programs their environment.
     login: Arc<UserLogin>,
     /// Asked before every answer, so turning one on or off applies at once.
@@ -98,16 +95,8 @@ impl ForgeRegistry {
     }
 
     fn new(gh: Arc<dyn Forge>, login: Arc<UserLogin>) -> Self {
-        let builtins = BTreeMap::from([
-            (GITHUB.to_owned(), Arc::clone(&gh)),
-            (
-                GITLAB.to_owned(),
-                Arc::new(GitLabForge(Arc::clone(&login))) as Arc<dyn Forge>,
-            ),
-        ]);
         Self {
             gh,
-            builtins,
             login,
             read_scripts: None,
             scripts: Mutex::default(),
@@ -132,7 +121,6 @@ impl ForgeRegistry {
     pub async fn as_of_now(&self) -> Self {
         Self {
             gh: Arc::clone(&self.gh),
-            builtins: self.builtins.clone(),
             login: Arc::clone(&self.login),
             read_scripts: None,
             scripts: Mutex::new(self.scripts_now().await),
@@ -142,7 +130,7 @@ impl ForgeRegistry {
     /// The forge that serves `host`, in lowercase:
     ///
     /// 1. the script that names it, the user's own before a built-in one;
-    /// 2. the built-in provider for github.com or gitlab.com;
+    /// 2. the built-in `gh` for github.com;
     /// 3. a script for every server its program is signed in to, if it is to
     ///    `host`, the user's own first;
     /// 4. the built-in `gh` while `gh_signed_in` says it holds a sign-in for
@@ -215,7 +203,8 @@ impl ForgeRegistry {
     fn trusted_among(&self, scripts: &Scripts, host: &str) -> Option<Served> {
         let (source, forge) = match scripts.by_host.get(host) {
             Some((from, forge)) => (*from, forge),
-            None => (ForgeSource::BuiltIn, self.builtins.get(host)?),
+            None if host == GITHUB => (ForgeSource::BuiltIn, &self.gh),
+            None => return None,
         };
         Some(Served {
             host: host.to_owned(),
@@ -267,7 +256,8 @@ impl ForgeRegistry {
     /// The forges of the trusted hosts, in order.
     pub async fn trusted(&self) -> Vec<Served> {
         let scripts = self.scripts_now().await;
-        let hosts: BTreeSet<&String> = self.builtins.keys().chain(scripts.by_host.keys()).collect();
+        let named = scripts.by_host.keys().map(String::as_str);
+        let hosts: BTreeSet<&str> = named.chain([GITHUB]).collect();
         hosts
             .into_iter()
             .filter_map(|host| self.trusted_among(&scripts, host))
@@ -409,7 +399,7 @@ impl Scripts {
 /// Why nothing can be done on `host`, which no forge serves, for people.
 pub(crate) fn no_forge(host: &str) -> String {
     format!(
-        "Nothing on this machine is signed in to {host}, so Rho can't read its pull requests. Sign in with `gh auth login --hostname {host}` for GitHub Enterprise or `tea login add` for Gitea and Forgejo. Any other Git host needs an extension."
+        "Nothing on this machine is signed in to {host}, so Rho can't read its pull requests. Sign in with `gh auth login --hostname {host}` for GitHub Enterprise, `glab auth login --hostname {host}` for GitLab, or `tea login add` for Gitea and Forgejo. Any other Git host needs an extension."
     )
 }
 

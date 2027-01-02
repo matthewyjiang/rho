@@ -238,14 +238,14 @@ fn web(url: String) -> Option<String> {
     WebUrl::try_from(url).ok().map(String::from)
 }
 
-/// The PR `#N`, `N` or `owner/name#N` names in a workspace whose `origin` is
+/// The PR `#N`, `N` or `owner/name#N`, or one with GitLab's `!`, names in a workspace whose `origin` is
 /// a repository of an adapter's host.
 fn shorthand(text: &str, origin: &RepoId) -> Option<Named> {
     // Prose.
     if text.contains(char::is_whitespace) {
         return None;
     }
-    let (repo, number) = match text.split_once('#') {
+    let (repo, number) = match text.split_once(['#', '!']) {
         None => (origin.clone(), text),
         Some(("", number)) => (origin.clone(), number),
         Some((path, number)) => {
@@ -291,12 +291,17 @@ const KEPT: &AsciiSet = &NON_ALPHANUMERIC
 /// the links it has ([`names_as_made_up`]).
 fn made_up(pr: &PrId) -> Option<String> {
     let RepoId { host, owner, name } = &pr.repo;
-    let path: Vec<String> = owner
-        .split('/')
-        .chain([name.as_str()])
+    let path = in_path(&format!("{owner}/{name}"));
+    web(format!("https://{host}/{path}#{}", pr.number))
+}
+
+/// `owner`, which may hold `/`, or a name, as parts of a URL's path.
+pub(super) fn in_path(owner: &str) -> String {
+    let parts = owner.split('/');
+    let encoded: Vec<String> = parts
         .map(|part| utf8_percent_encode(part, KEPT).to_string())
         .collect();
-    web(format!("https://{host}/{}#{}", path.join("/"), pr.number))
+    encoded.join("/")
 }
 
 /// Whether `target` is the URL rho makes up for `pr`.

@@ -162,7 +162,10 @@ async fn gitlab_checkout_and_links_keep_the_subgroup() {
         },
     );
     let forges =
-        ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::given(Default::default())));
+        ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::given(Default::default())))
+            .with_scripts(Box::new(|| {
+                Box::pin(std::future::ready(crate::script::host::built_in()))
+            }));
     let checkout = resolve(&forges, dir.path(), Worktree::Shared)
         .await
         .unwrap();
