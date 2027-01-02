@@ -396,7 +396,7 @@ impl Delivery {
             Self::Chat | Self::Reaction => {
                 let added = sandbox
                     .rho("tool-call")
-                    .args(["bot", "add", "--name", "Pip"])
+                    .args(["bot", "new", "Pip"])
                     .output()
                     .unwrap();
                 assert!(added.status.success(), "{added:?}");

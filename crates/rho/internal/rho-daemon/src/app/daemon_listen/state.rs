@@ -97,8 +97,8 @@ impl NetworkState {
         .with_problem(self.problem.clone())
     }
 
-    /// The store the daemon's own MCP server reads its tokens, webhooks and
-    /// remotes from; `None` where it runs none.
+    /// The store the daemon's own MCP server reads its tokens and webhooks
+    /// from; `None` where it runs none.
     pub(in crate::app) fn mcp_store(&self) -> Option<Arc<dyn CredentialStore>> {
         self.mcp_store.get().cloned()
     }

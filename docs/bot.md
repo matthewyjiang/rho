@@ -58,13 +58,7 @@ A reply stays here unless you ask or allow the bot to post to a linked channel. 
 
 Check the external message before you choose **Send this message now**. Review the bot, server, channel, members to notify and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the members listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. By default, you confirm each message separately.
 
-**Require approval for posts** is that question. It is on for each bot and channel until you turn it off for a channel you trust:
-
-```bash
-rho bot approval agents             # show both approval settings
-rho bot approval agents posts off   # post there without asking
-rho bot approval agents posts on
-```
+**Ask before posting** is that question. It is on for each bot and channel until you turn it off for a channel you trust: pick the channel in `rho bot settings`.
 
 **With it off, the message goes out before you see it.** The bot reads what other people write: recent channel messages, its shared memory, files and web pages. Any of it can mislead the bot, so it could post something wrong or private where you asked for something else. Everyone who can read the channel sees it, and Rho can't take it back. Leave it on for a channel with people you don't know.
 
@@ -86,7 +80,7 @@ What it finds is background and gives nobody in a channel a permission. From a c
 
 ## Discord
 
-Choose **Connect Discord** in `rho bot settings`, or run `rho bot add discord`.
+Choose **Connect Discord** in `rho bot settings`.
 
 1. Create an app on the page that opens. On its Bot page, reset the token and copy it.
 2. Paste the token. Rho keeps it with its other credentials, and turns on that the bot may read what messages say.
@@ -97,7 +91,7 @@ When you set up Discord, Rho leaves an existing profile picture alone. For an em
 
 Select **Update Discord picture** when saving a look to replace the picture on Discord. The look saves immediately. If Discord asks Rho to wait, Rho retries with the latest picture, even after a restart. Saving a look without the box checked cancels a waiting update. Renaming alone leaves it alone.
 
-Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run `rho bot add discord` again.
+Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, choose **Discord**, then **Replace token** in `rho bot settings`.
 
 ### Who may do what
 
@@ -164,15 +158,7 @@ Rho reaches Discord through the HTTP proxy in `HTTPS_PROXY` or `ALL_PROXY`, exce
 
 ## Folders it can read
 
-```bash
-rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/shop
-rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site
-rho bot --id "$BOT_ID" can-read agents workstation:~/code/shop
-rho bot list
-rho bot --id "$BOT_ID" can-read agents ~/.rho/projects/site --rm
-```
-
-Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot list` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
+In `rho bot settings`, pick the channel, then **Folders**. Choose each project separately, or enter its full path, such as `~/code/shop`, or `workstation:~/code/shop` for a folder on a linked machine. `rho bot list` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
 
 Sharing a lead's notes doesn't share its projects, even if the lead worked there recently. A read grant allows no writes. What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
 
@@ -202,13 +188,7 @@ When you share a Git project with a channel, the bot can also read its pull requ
 
 ## Web access
 
-```bash
-rho bot web agents       # show it
-rho bot web agents on    # let the bot use the web in this channel
-rho bot web agents off
-```
-
-It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a call already under way finishes, which can hold several searches or pages. What it read stays in the conversation.
+Turn on **Web access** for a channel in `rho bot settings`. It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off takes effect at once, even during an answer, but a call already under way finishes, which can hold several searches or pages. What it read stays in the conversation.
 
 **What it risks**
 
@@ -233,11 +213,7 @@ Pages and search results stay with the channel conversation. Deleting the channe
 
 ## Commands
 
-```bash
-rho bot shell agents       # show it, and whether this machine can
-rho bot shell agents on    # let the bot run commands in this channel
-rho bot shell agents off
-```
+Turn on **Shell access** for a channel in `rho bot settings`.
 
 With it on, the bot can run commands such as `git log`, `git diff` or a script on the Git projects you share with the channel, without asking you. It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. Turning it off counts from the next command.
 
@@ -267,9 +243,9 @@ Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc),
 |---|---|
 | **Linux** | Git in `/usr/bin`, [bubblewrap](https://github.com/containers/bubblewrap), systemd with a user session, and a kernel that lets bubblewrap create user namespaces. Ubuntu 24.04 needs [one more step](#ubuntu-2404). |
 | **macOS** | macOS 15 or later, and Apple's command line tools for Git (`xcode-select --install`). |
-| **Windows** | Windows 11 and Git for Windows. It was tried on version 26H2. On some others it doesn't work, and `rho bot shell` says so. It needs a prebuilt Rho: one from `cargo install` runs no commands, as its sandbox would report to Microsoft. |
+| **Windows** | Windows 11 and Git for Windows. Tested on version 26H2; on some other versions it doesn't work, and `rho bot settings` says so. It needs a prebuilt Rho: one from `cargo install` runs no commands, as its sandbox would report to Microsoft. |
 
-Where something is missing, `rho bot shell` says what, and nothing runs. On Windows, commands are PowerShell's rather than `bash`'s. For folders on a linked machine there is no shell yet.
+If something is missing, `rho bot settings` says what when you turn shell access on, and nothing runs. On Windows, commands run in PowerShell rather than `bash`. For folders on a linked machine there is no shell yet.
 
 ### Ubuntu 24.04
 
@@ -285,19 +261,13 @@ The first installs Ubuntu's package of extra AppArmor profiles, the second adds 
 
 ## Message an existing lead
 
-In your own terminal, choose one existing local lead by its full session ID. This doesn't share any files or give the channel access to that session.
-
-```bash
-rho bot --id "$BOT_ID" lead agents "$LEAD_SESSION_ID"
-rho bot --id "$BOT_ID" lead agents            # check the destination
-rho bot --id "$BOT_ID" lead agents --rm       # stop accepting handoffs
-```
+In `rho bot settings`, pick the channel, then **Lead**, and choose one of this machine's leads. **No lead** stops accepting handoffs. This doesn't share any files or give the channel access to that session.
 
 The lead must accept daemon turns and match the current built-in lead definition. A custom agent called `lead` doesn't count. After an upgrade, a lead that kept older instructions may no longer qualify. Choose another eligible local lead and check the destination again. If the lead is busy or still stopping a turn, the request waits until that turn settles. A queued message hasn't been delivered yet.
 
 With `work` access, mention the bot directly in a new message in the channel: “@Pip, please ask our lead to investigate the failed nightly test. Include the steps we tried.” No command or session ID is needed. The bot can propose a contextual message through `start_work` with `target` set to `lead` and a `task`, instead of naming a project `folder`. It can't choose which lead receives it. The message can be a reply or have attachments, and another bot with `work` access can ask too. An @ in a thread, one written while the bot was offline, a quoted message and history can't request a handoff.
 
-Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. The approval blocks agent answers, but it does not verify a human at the keyboard.
+Each bot has its own designation and approvals, even in the same Discord channel. As with other Rho approvals, Rho trusts the frontend and operating system account. The approval blocks agent answers, but it does not verify a human at the keyboard.
 
 When approval is required, check the bot's Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send it, or deny it. The lead gets the original message and the proposed task, and keeps its existing permissions.
 
@@ -314,7 +284,7 @@ A person or bot with **Can start work** can mention the bot directly in a new me
 - A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
 - `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The bot is told if the lead replies, and posts about it.
 
-**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its Rho chat before starting a session or sending the task to the lead. `rho bot approval agents work off` turns that off, and `rho bot approval agents` shows it. In the terminal, press `Tab` in `rho bot chat` to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
+**Ask before work starts** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its Rho chat before starting a session or sending the task to the lead. Turn it off for a channel in `rho bot settings`. In the terminal, press `Tab` in the bot's chat to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
 Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The worker or lead gets both, but a worker on a linked machine gets only the proposed task.
 
@@ -328,12 +298,7 @@ Work that would run in Auto runs in **Supervised** instead, where writes and com
 
 ### Default mode
 
-**Default mode** is the mode for new work from a channel. Each channel has its own, and it is **Auto** until you change it:
-
-```bash
-rho bot mode agents              # show it
-rho bot mode agents supervised   # or allow_edits, auto, bypass
-```
+**Default mode** is the mode for new work from a channel. Each channel has its own, and it is **Auto** until you change it in `rho bot settings`.
 
 | Default mode | Work you ask for | Work anyone else asks for |
 | --- | --- | --- |
@@ -376,21 +341,13 @@ The bot also keeps a log at `~/.rho/bot/log.md` for your Rho chat and its channe
 
 ## Delete it
 
-Run `rho bot remove NAME` to delete a bot. To remove just a channel or disconnect Discord, use `rho bot settings NAME`. The equivalent script commands are:
+Run `rho bot remove NAME` to delete a bot. To remove just a channel or disconnect Discord, use `rho bot settings NAME`. Each says what it deletes and asks first; `rho bot remove NAME --yes` skips the question.
 
-```bash
-rho bot channel rm agents
-rho bot rm discord
-rho bot rm
-```
-
-Each says what it deletes and asks first; `--yes` skips the question.
-
-| Command | Deletes | Keeps |
+| What you remove | Deletes | Keeps |
 | --- | --- | --- |
-| `rho bot channel rm` | the channel's conversations, earlier ones too, and its folder | the Rho chat and the memory |
-| `rho bot rm discord` | that for every channel, and the token | the Rho chat and the memory |
-| `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
+| A channel | the channel's conversations (including earlier ones) and its folder | the Rho chat and memory |
+| Discord | all channels' conversations and folders, and the token | the Rho chat and memory |
+| The bot | everything for the bot | nothing |
 
 Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot list` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
@@ -411,24 +368,12 @@ What Rho does with it:
 
 ## From scripts
 
-Without a terminal, `rho bot` lists your bots. `rho bot --json` and `rho bot list --json` print the same JSON document. Keep the ID from that list and put `--id` before the command, for example `rho bot --id "$BOT_ID" set --name Robin`. Renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot. Without a terminal, an ambiguous name gives an error listing the matching IDs.
+Without a terminal, `rho bot` lists your bots. `rho bot --json` and `rho bot list --json` print the same JSON document. A script can also create a bot with `rho bot new NAME` and delete one with `rho bot remove NAME --yes`. Use the ID from the list when a name is ambiguous: renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot.
 
-You can omit `--id` with one bot. Name a channel or an account by its name or its id.
-
-```bash
-rho bot add discord < token.txt
-rho bot channel
-rho bot channel add agents
-rho bot access agents john ask
-rho bot can-read agents ~/code/shop
-rho bot web agents on
-rho bot --json
-```
-
-`rho bot add discord` exits with `75` when the bot is added but could not connect yet; Rho keeps trying. `rho bot access agents` lists who has access and who else wrote among the last 100 messages.
+Discord, channels, access and everything else in `rho bot settings` need a terminal. Rho 4.0 removed the commands that set them from a script, such as `rho bot add discord`, `rho bot access` and `rho bot can-read`.
 
 ### In an agent's shell
 
-There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval, the mode work runs in, web access or whether the bot runs commands, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+There, `rho bot` lists your bots and refuses to change them. This keeps an agent from being talked into it by something it reads.
 
 It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.

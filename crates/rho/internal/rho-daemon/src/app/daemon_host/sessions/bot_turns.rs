@@ -149,7 +149,7 @@ impl Sessions {
                 "That folder is a Discord channel's. `rho bot` opens its one session."
             }
             (Some((_, BotPlace::Chat)), _) => {
-                "That folder is the bot's. `rho bot chat` opens its one session."
+                "That folder is the bot's. `rho bot open` opens its one session."
             }
         };
         Err(RpcError::new(ErrorCode::InvalidParams, refused))

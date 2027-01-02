@@ -64,7 +64,7 @@ pub(super) async fn open(
         prompt: _,
         // Where the TUI draws; the session never sees it.
         minimal: _,
-        // `None`, or `rho bot chat`, whose session `startup` names.
+        // `None`, or `rho bot open`, whose session `startup` names.
         command: _,
     } = cli;
     if config_path.is_some() {

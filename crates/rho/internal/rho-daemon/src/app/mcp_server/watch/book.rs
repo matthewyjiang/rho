@@ -99,14 +99,20 @@ impl WatchBook {
     /// `max_watches` sessions, and a start for each. Each watch follows
     /// again, which says afresh whether it stalls or waits for its
     /// session's machine, so the errors it stalled with, and why it waited,
-    /// are cleared.
+    /// are cleared. A 3.x hub's watch of a remote's session stays in the file
+    /// as it is, for a Rho that still has remotes, and runs nothing.
     pub(super) fn resume(mut file: WatchFile, max_watches: u32) -> (Self, Vec<Start>) {
-        for watch in &mut file.watches {
+        for watch in file.watches.iter_mut().filter(|watch| watch.is_own()) {
             watch.error = None;
             watch.waiting = None;
         }
         file.max_watches = Some(max_watches);
-        let rows = file.watches.clone();
+        let rows: Vec<_> = file
+            .watches
+            .iter()
+            .filter(|watch| watch.is_own())
+            .cloned()
+            .collect();
         let mut book = Self {
             file,
             max_watches,
@@ -170,7 +176,6 @@ impl WatchBook {
         &mut self,
         token: &str,
         webhook: String,
-        server: Option<String>,
         now: &WaitResult,
         read: Revision,
     ) -> Result<Watched, OverBudget> {
@@ -192,29 +197,23 @@ impl WatchBook {
             session: key.1,
             token: key.0,
             webhook,
-            server,
+            server: None,
             reported,
             error: None,
             waiting: None,
         })))
     }
 
-    /// The watch of `notify`, with `slot`, of `session` on `server`, whose
+    /// The watch of `notify`, with `slot`, of `session`, whose
     /// turn the call just started: from the turn's start.
-    pub(super) fn notify(
-        &mut self,
-        slot: Slot,
-        session: SessionId,
-        webhook: String,
-        server: Option<String>,
-    ) -> Start {
+    pub(super) fn notify(&mut self, slot: Slot, session: SessionId, webhook: String) -> Start {
         let token = slot.token.clone();
         self.release(slot);
         self.upsert(WatchRecord {
             session,
             token,
             webhook,
-            server,
+            server: None,
             reported: None,
             error: None,
             waiting: None,
@@ -227,9 +226,7 @@ impl WatchBook {
         self.running.remove(key);
         self.revisions.remove(key);
         let before = self.file.watches.len();
-        self.file
-            .watches
-            .retain(|watch| (&watch.token, &watch.session) != (&key.0, &key.1));
+        self.file.watches.retain(|watch| !is_row_of(watch, key));
         self.file.watches.len() != before
     }
 
@@ -364,7 +361,6 @@ impl WatchBook {
             watching: Watching {
                 session: row.session,
                 webhook: row.webhook,
-                server: row.server,
                 reported: row.reported,
             },
         }
@@ -379,7 +375,7 @@ impl WatchBook {
         self.file
             .watches
             .iter_mut()
-            .find(|watch| (&watch.token, &watch.session) == (&key.0, &key.1))
+            .find(|watch| is_row_of(watch, key))
     }
 
     /// The sessions `token`'s budget counts: those it watches, and those it
@@ -389,7 +385,7 @@ impl WatchBook {
             .file
             .watches
             .iter()
-            .filter(|watch| watch.token == token)
+            .filter(|watch| watch.token == token && watch.is_own())
             .map(|watch| &watch.session);
         let pending = self
             .pending
@@ -398,6 +394,12 @@ impl WatchBook {
             .map(|(_, session)| session);
         watched.chain(pending).collect()
     }
+}
+
+/// Whether `watch` is this server's row of the watch `key`. A 3.x hub's of a
+/// remote's session never is, so nothing changes or forgets it.
+fn is_row_of(watch: &WatchRecord, key: &Key) -> bool {
+    watch.is_own() && (&watch.token, &watch.session) == (&key.0, &key.1)
 }
 
 /// Takes one from `key`'s count, dropping it at zero.

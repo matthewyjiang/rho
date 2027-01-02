@@ -110,8 +110,7 @@ impl StoredSet for PairingCodeSet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DeviceName {
     /// The name the pairing chose ([`Self::chosen`]): a token of that name
-    /// is replaced once the code is redeemed, as `rho daemon bridge pair`
-    /// replaces one, never before.
+    /// is replaced once the code is redeemed, never before.
     Chosen(String),
     /// The device names itself when it redeems the code, and a name
     /// another device holds gets a suffix: it never replaces a token.

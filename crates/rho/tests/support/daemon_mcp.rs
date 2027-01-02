@@ -9,9 +9,7 @@
 //! into the sessions it starts is in [`caller`]; how every call goes
 //! through the daemon, which counts each holder's sessions in one table, is
 //! in [`act`]; a token driving a session a person opened is in [`reach`];
-//! webhook watches are in
-//! [`webhooks`]; a hub driving another machine's server is in [`remotes`];
-//! an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
+//! webhook watches are in [`webhooks`]; an HTTP server upgrading in place is in [`upgrade`]; the HTTP server
 //! saying the requests it refuses is in [`refusals`].
 
 use std::{path::PathBuf, process::Stdio};
@@ -52,9 +50,6 @@ mod reach;
 
 #[path = "daemon_mcp_refusals.rs"]
 mod refusals;
-
-#[path = "daemon_mcp_remotes.rs"]
-mod remotes;
 
 #[path = "daemon_mcp_upgrade.rs"]
 mod upgrade;
@@ -750,8 +745,8 @@ type Stderr = tokio::io::Lines<BufReader<tokio::process::ChildStderr>>;
 
 /// `command` run as `rho mcp serve --http` on a free loopback port, with
 /// `args`: the process, its stderr after the line saying where it listens,
-/// and its endpoint URL. Lines before that one, such as a hub's note that
-/// remotes are deprecated, are skipped, and shown if it never comes.
+/// and its endpoint URL. Lines before that one
+/// are skipped, and shown if it never comes.
 async fn listening(
     command: std::process::Command,
     args: &[&str],

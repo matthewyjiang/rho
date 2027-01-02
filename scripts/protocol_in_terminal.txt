@@ -65,30 +65,30 @@ rho/auth/login_cancel tui
 rho/auth/login_finished tui
 rho/auth/login_prompt tui
 rho/auth/logout tui
-rho/bot/add cli: rho bot add
-rho/bot/changed cli: rho bot add discord
-rho/bot/channel/add cli: rho bot channel add
-rho/bot/channel/can_read cli: rho bot can-read
-rho/bot/channel/default_mode cli: rho bot mode
-rho/bot/channel/lead cli: rho bot lead
-rho/bot/channel/level cli: rho bot access
+rho/bot/add cli: rho bot new
+rho/bot/changed cli: rho bot settings
+rho/bot/channel/add cli: rho bot settings
+rho/bot/channel/can_read cli: rho bot settings
+rho/bot/channel/default_mode cli: rho bot settings
+rho/bot/channel/lead cli: rho bot settings
+rho/bot/channel/level cli: rho bot settings
 rho/bot/channel/open gap: opening a channel's session with the bot
-rho/bot/channel/post_approval cli: rho bot approval
-rho/bot/channel/remove cli: rho bot channel rm
-rho/bot/channel/shell_access cli: rho bot shell
-rho/bot/channel/web_access cli: rho bot web
-rho/bot/channel/work_approval cli: rho bot approval
-rho/bot/channel/writers cli: rho bot access
-rho/bot/channels cli: rho bot channel
-rho/bot/discord/add cli: rho bot add discord
-rho/bot/discord/remove cli: rho bot rm discord
+rho/bot/channel/post_approval cli: rho bot settings
+rho/bot/channel/remove cli: rho bot settings
+rho/bot/channel/shell_access cli: rho bot settings
+rho/bot/channel/web_access cli: rho bot settings
+rho/bot/channel/work_approval cli: rho bot settings
+rho/bot/channel/writers cli: rho bot settings
+rho/bot/channels cli: rho bot settings
+rho/bot/discord/add cli: rho bot settings
+rho/bot/discord/remove cli: rho bot settings
 rho/bot/get cli: rho bot list
 rho/bot/linked/folder no: between machines
 rho/bot/linked/read no: between machines
-rho/bot/open cli: rho bot chat
-rho/bot/removal cli: rho bot rm
-rho/bot/remove cli: rho bot rm
-rho/bot/set cli: rho bot set
+rho/bot/open cli: rho bot open
+rho/bot/removal cli: rho bot remove
+rho/bot/remove cli: rho bot remove
+rho/bot/set cli: rho bot settings
 rho/browser/close no: a terminal can't show the browser
 rho/browser/control no: a terminal can't show the browser
 rho/browser/cursor no: a terminal can't show the browser

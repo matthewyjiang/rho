@@ -49,7 +49,6 @@ use rmcp::transport::{
 };
 
 use super::{
-    remotes::{Servers, CALL_TIMEOUT},
     server_id,
     settings::Terms,
     shared_reads::SharedReads,
@@ -57,7 +56,7 @@ use super::{
     token_store::Accounts,
     tokens::TokenSet,
     watch::{WatchMode, Watches, WhyOff},
-    DaemonControl, SessionTools, Transport,
+    DaemonControl, SessionTools, Transport, CALL_TIMEOUT,
 };
 use crate::app::{
     http_connection::{self, Body, HalfSent},
@@ -73,7 +72,7 @@ use rho_sessions::app::session_policy::Limits;
 const LOG: ServerLog = ServerLog::Stderr("rho mcp serve");
 
 /// The longest the MCP HTTP server waits for calls under way before
-/// re-executing in place: one forwarded call (`CALL_TIMEOUT`) plus 20 s to
+/// re-executing in place: one call (`CALL_TIMEOUT`) plus 20 s to
 /// flush its answer.
 const DRAIN_TIMEOUT: Duration = CALL_TIMEOUT.saturating_add(Duration::from_secs(20));
 
@@ -118,7 +117,6 @@ type Service = StreamableHttpService<SessionTools, Sessions>;
 pub(crate) struct HttpMcp {
     control: DaemonControl,
     tokens: Arc<SharedReads<TokenSet>>,
-    servers: Servers,
     limits: Limits,
     watches: WatchMode,
     uses: UseRecorder,
@@ -133,7 +131,7 @@ pub(crate) struct HttpMcp {
 
 impl HttpMcp {
     /// A server that logs to `log`, on `terms`, with its tokens, webhook
-    /// targets and remotes in `accounts` and its files in `dir`, `<rho
+    /// targets in `accounts` and its files in `dir`, `<rho
     /// home>/mcp-serve`, reaching the daemon through `control`. Fails where
     /// the watches in `dir` cannot be read. Blocking, within a runtime.
     pub(crate) fn new(
@@ -172,7 +170,6 @@ impl HttpMcp {
     ) -> Self {
         Self {
             control,
-            servers: Servers::new(terms.name, accounts.clone()),
             limits: terms.limits,
             watches,
             uses: UseRecorder::start(dir.clone(), accounts.clone()),
@@ -213,7 +210,6 @@ impl HttpMcp {
                 watches: self.watches.clone(),
                 uses: self.uses.clone(),
             },
-            servers: self.servers.clone(),
             environment,
             limits: self.limits,
         };

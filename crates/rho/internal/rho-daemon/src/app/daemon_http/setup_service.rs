@@ -89,7 +89,7 @@ pub enum NoPairWith {
     Unreadable(#[from] anyhow::Error),
 }
 
-/// Why `rho daemon bridge pair` cannot pair with what is installed.
+/// Why a device cannot pair with what is installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Unpairable {
     #[error("no bridge is installed; set one up with `rho daemon bridge setup`")]
@@ -104,8 +104,7 @@ pub enum Unpairable {
     Unrecorded,
 }
 
-/// Where a client pairs with the bridge, and where the bridge listens, so
-/// `rho daemon bridge pair` can check it accepts a new token.
+/// Where a client pairs with the bridge, and where the bridge listens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairWith {
     pub url: BridgeUrl,

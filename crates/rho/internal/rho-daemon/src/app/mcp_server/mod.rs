@@ -28,10 +28,6 @@
 //! other call still goes to the core unchanged. A server that does not keep
 //! the rho home's watches, because another one does, lists none of them.
 //!
-//! A server with remotes is a hub (`remotes/`): every tool takes `server`,
-//! and a call for another machine goes to that machine's server. The hub
-//! keeps the watches of remote sessions itself, so remotes need no webhook.
-//!
 //! The daemon runs the HTTP server itself on the addresses it listens on
 //! (`app::daemon_listen`), by the same code (`http_server::HttpMcp`).
 //!
@@ -39,14 +35,14 @@
 //! `rho/mcp/get` (`status/`): how its clients reach it while it runs, and
 //! over HTTP each token's last use and the client that made it.
 
-use std::sync::Arc;
+use std::time::Duration;
 
 use rmcp::transport::{async_rw::AsyncRwTransport, common::http_header::HEADER_SESSION_ID};
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-        InitializeRequestParams, InitializeResult, ListToolsResult, MetaObject,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+        InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
+        ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
     ErrorData, RoleServer, ServerHandler,
@@ -61,8 +57,6 @@ use rho_sessions::session::command::Action;
 
 mod control;
 mod http_server;
-mod lasts;
-pub mod remotes;
 mod settings;
 pub(super) mod shared_reads;
 mod status;
@@ -76,15 +70,12 @@ pub mod webhooks;
 pub use control::DaemonControl;
 pub use http_server::{serve_http, HttpOptions, ENDPOINT};
 pub(super) use http_server::{HttpMcp, HttpMcpAddress};
-use lasts::Lasts;
-use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
 pub use settings::Settings;
 pub(super) use settings::Terms;
 pub use status::forget as forget_token_uses;
 pub(crate) use status::read as read_status;
 pub(super) use status::Registration;
 use status::{RecordedTransport, UseRecorder, UsedBy};
-use token_store::Accounts;
 use tool::ServedTool;
 use watch::{WatchMode, Watches};
 
@@ -101,8 +92,6 @@ const INSTRUCTIONS: &str = "Start, drive, and follow rho agent sessions through 
 pub(super) struct SessionTools {
     control: DaemonControl,
     transport: Transport,
-    /// This server, by name, and the remotes it reaches.
-    servers: Servers,
     /// The environment the sessions a call starts or prompts run with, the
     /// call's context set in it: this process's, or what the listen record
     /// gives its address.
@@ -245,7 +234,6 @@ impl ServerHandler for SessionTools {
     ) -> Result<ListToolsResult, ErrorData> {
         self.note_use(&context, request_client(&context).as_ref());
         let watching = self.transport.watches().is_some();
-        let machines = self.servers.load(Arrival::of(&context.meta)).await;
         let mut tools: Vec<Tool> = ServedTool::core_actions()
             .map(|action| {
                 let schema = action.input_schema();
@@ -254,18 +242,11 @@ impl ServerHandler for SessionTools {
                 } else {
                     schema
                 };
-                tool(
-                    action,
-                    machines.with_server(ServedTool::Core(action), schema),
-                )
+                tool(action, schema)
             })
             .collect();
         if watching {
-            tools.extend(watch::watch_tools().map(|(served, mut tool)| {
-                let schema = machines.with_server(served, (*tool.input_schema).clone());
-                tool.input_schema = Arc::new(schema);
-                tool
-            }));
+            tools.extend(watch::watch_tools());
         }
         Ok(ListToolsResult::with_all_items(tools))
     }
@@ -284,81 +265,48 @@ impl ServerHandler for SessionTools {
         .ok_or_else(|| {
             ErrorData::invalid_params(format!("no tool named {:?}", request.name), None)
         })?;
-        let arrival = Arrival::of(&context.meta);
-        let caller = match arrival {
-            Arrival::Direct => self.caller(&context)?,
-            // Served on this machine's sessions, never sent on over a link.
-            Arrival::Forwarded(_) => self.caller(&context)?.here_only(),
-        };
-        let control = match arrival {
-            // A hub's watch asks on nobody's call.
-            Arrival::Forwarded(Asked::ByWatch) => self.control.running_only(),
-            Arrival::Direct | Arrival::Forwarded(Asked::ByCall) => self.control.clone(),
-        };
-        let machines = self.servers.load(arrival).await;
-        let arguments = request.arguments.unwrap_or_default();
+        let caller = self.caller(&context)?;
         let call = Asker {
-            control: &control,
+            control: &self.control,
             caller: &caller,
         };
-        let result = match self.dispatch(call, &machines, tool, arguments).await {
+        let arguments = request.arguments.unwrap_or_default();
+        let result = match self.dispatch(call, tool, arguments).await {
             Ok(value) => {
                 let text = serde_json::to_string_pretty(&value)
                     .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
                 CallToolResult::success(vec![ContentBlock::text(text)])
             }
-            // Refusals and failures go to the model, which can act on them,
-            // and say whether they last, which a hub's watch reads.
-            Err((error, lasts)) => {
-                let result = CallToolResult::error(vec![ContentBlock::text(error)]);
-                match lasts {
-                    Lasts::ForGood => {
-                        result.with_meta(Some(MetaObject(serde_json::Map::from_iter([(
-                            LASTING.to_owned(),
-                            serde_json::Value::Bool(true),
-                        )]))))
-                    }
-                    Lasts::ForNow => result,
-                }
-            }
+            // Refusals and failures go to the model, which can act on them.
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
         };
         Ok(result.into())
     }
 }
 
 impl SessionTools {
-    /// Runs `tool` for `call`'s caller on the one of `machines` its
-    /// `arguments` name.
+    /// Runs `tool` with `arguments` for `call`'s caller.
     async fn dispatch(
         &self,
         call: Asker<'_>,
-        machines: &Machines,
         tool: ServedTool,
-        mut arguments: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<serde_json::Value, (String, Lasts)> {
-        let target = match machines
-            .route(tool, &mut arguments)
-            .map_err(|error| (error.to_string(), error.lasts()))?
-        {
-            Route::Every => return Ok(machines.list_every(call, arguments).await),
-            Route::One(target) => target,
-        };
-        let mut result = match (&self.transport, tool) {
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        match (&self.transport, tool) {
             (Transport::Http { watches, .. }, tool) => watches
-                .call(call, tool, arguments, &target)
+                .call(call, tool, arguments)
                 .await
-                .map_err(|error| (error.to_string(), error.lasts()))?,
-            (Transport::Stdio { .. }, ServedTool::Core(action)) => target
-                .call(call, action, arguments)
+                .map_err(|error| error.to_string()),
+            (Transport::Stdio { .. }, ServedTool::Core(action)) => call
+                .control
+                .call(call.caller, action, arguments)
                 .await
-                .map_err(|error| (error.to_string(), error.lasts()))?,
+                .map_err(|error| error.to_string()),
             // `call_tool` refused these already.
             (Transport::Stdio { .. }, ServedTool::Watch | ServedTool::Unwatch) => {
-                return Err((format!("no tool named {:?}", tool.name()), Lasts::ForGood))
+                Err(format!("no tool named {:?}", tool.name()))
             }
-        };
-        machines.stamp(&mut result, &target, tool);
-        Ok(result)
+        }
     }
 }
 
@@ -368,6 +316,13 @@ fn tool(action: Action, schema: serde_json::Map<String, serde_json::Value>) -> T
         ToolAnnotations::with_title(action.name()).read_only(action.needs() == Access::Read);
     Tool::new(action.name(), action.description(), schema).with_annotations(annotations)
 }
+
+/// The longest one call may take.
+//
+// Tripwire. The longest call answered on purpose is a `wait` of up to 50 s
+// (`MAX_WAIT_SECS`); twenty seconds over that covers the way to the daemon
+// and, for a linked machine's session, a slow link.
+const CALL_TIMEOUT: Duration = Duration::from_secs(70);
 
 /// Who asks for one call, and how the call reaches the daemon's session
 /// control.
@@ -408,7 +363,6 @@ pub async fn serve_stdio(
             grant: Box::new(OutsideGrant::local(access, id)),
             context,
         },
-        servers: Servers::new(terms.name, Accounts::rho()),
         environment,
         limits: terms.limits,
     };

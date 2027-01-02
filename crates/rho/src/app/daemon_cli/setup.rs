@@ -1,9 +1,8 @@
-//! `rho daemon bridge setup`, `pair` and `remove`, and `rho daemon service on`
+//! `rho daemon bridge setup` and `remove`, and `rho daemon service on`
 //! and `off`: they set the bridge up with
 //! [`daemon_http::setup`](rho_daemon::app::daemon_http::setup) and say what they
-//! did. Setup prints a pairing string ([`rho_protocol::Pairing`]) once. Pair,
-//! deprecated for `rho machines pair`, prints a string for another device,
-//! under a token of its own. Remove undoes setup. The service is the one that
+//! did. Setup prints a pairing string ([`rho_protocol::Pairing`]) once. Remove
+//! undoes setup. The service is the one that
 //! keeps the daemon running, alone.
 //!
 //! Re-running setup converges, though the named token is rotated, since only its
@@ -18,13 +17,11 @@ use rho_providers::credentials::CredentialStoreBackend;
 use crate::{app::separate_servers::mcp_service_note, cli::BridgeSetupArgs};
 use rho_daemon::app::{
     daemon_http::{
-        bridge_store, device_pair,
-        self_check::{self, Check},
+        bridge_store, device_pair, self_check,
         server::RECHECK_INTERVAL,
         setup::{
-            address_gone, bridge_service, keep_running, keep_running_after_logout, keyring_warning,
-            pair_with, plan, service_text, stop_bridge, store_to_name, turn_on, InstallFailed,
-            Listen, Plan,
+            bridge_service, keep_running, keep_running_after_logout, keyring_warning, plan,
+            service_text, stop_bridge, store_to_name, turn_on, InstallFailed, Listen, Plan,
         },
         setup_overlay::find_overlay,
         setup_service::{self, Installed, PairWith},
@@ -85,7 +82,7 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, config: Option<PathBuf>) -> an
     {
         eprintln!("{warning}");
     }
-    let bridge = accepting(serving, store, "rho daemon bridge setup").context(
+    let bridge = accepting(serving, store).context(
         "the bridge is on, but nothing was paired; `rho daemon bridge remove` turns it off",
     )?;
     issue_pairing(&bridge, &plan.url, token)?;
@@ -108,16 +105,14 @@ struct Accepting {
 }
 
 /// The bridge that is `serving`, when it reads its tokens from `store`;
-/// refused when it reads another, naming `again`, the command to run with
-/// that one.
+/// refused when it reads another.
 fn accepting(
     serving: self_check::Serving,
     store: CredentialStoreBackend,
-    again: &str,
 ) -> anyhow::Result<Accepting> {
     if serving.backend != store {
         anyhow::bail!(
-            "the bridge on this rho home (pid {}) reads its tokens from the {} credential store, not the {} store this command uses; if you changed the store since it started, restart it (`rho daemon restart` if the daemon serves it), else run `{again}` with the RHO_CREDENTIAL_STORE and --config it was set up with",
+            "the bridge on this rho home (pid {}) reads its tokens from the {} credential store, not the {} store this command uses; if you changed the store since it started, restart it (`rho daemon restart` if the daemon serves it), else run `rho daemon bridge setup` with the RHO_CREDENTIAL_STORE and --config it was set up with",
             serving.pid,
             serving.backend.as_str(),
             store.as_str(),
@@ -146,41 +141,6 @@ fn issue_pairing(_accepting: &Accepting, url: &BridgeUrl, name: &str) -> anyhow:
         "{}",
         Pairing::new(url.clone(), token, device_pair::machine_name())
     );
-    Ok(())
-}
-
-/// `rho daemon bridge pair`: pairs device `name` with the bridge setup
-/// installed, leaving the service as it is. Deprecated: it says so on
-/// stderr, leaving stdout to the pairing string scripts read.
-// NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
-pub(crate) async fn pair(name: &str, config: Option<PathBuf>) -> anyhow::Result<()> {
-    validate_name("token", name)?;
-    eprintln!(
-        "`rho daemon bridge pair` is deprecated and goes away in the next major release: `rho machines pair --name {name}` replaces it, with a one-time code instead of a long-lived token (scripts add --json)"
-    );
-    let (service, _home) = bridge_service()?;
-    let target = pair_with(&service)?;
-    // A token rotated for a bridge that is down, or would refuse it, cuts
-    // its device off for nothing.
-    let rho_home = DaemonPaths::of_this_process()?.home;
-    let serving = match self_check::check(&rho_home, target.listen).await? {
-        Check::Serving(serving) => serving,
-        Check::AddressGone => anyhow::bail!("{}", address_gone(target.listen)),
-        Check::NotServing => anyhow::bail!(
-            "no bridge on this rho home serves on {}; turn it on with `rho daemon service on`, or see `rho daemon status`",
-            target.listen
-        ),
-    };
-    let store = ConfigRepository::new(config).open_credential_store()?;
-    let bridge = accepting(serving, store, "rho daemon bridge pair")?;
-    issue_pairing(&bridge, &target.url, name)?;
-    eprintln!(
-        "paired {name:?} with the bridge at {}; paste the line above in Rho UI on that device. It is shown only this once: running pair again with this name replaces it.",
-        target.url
-    );
-    if let Some(warning) = bridge.unreached {
-        eprintln!("{warning}");
-    }
     Ok(())
 }
 

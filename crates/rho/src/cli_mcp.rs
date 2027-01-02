@@ -38,10 +38,8 @@ pub enum McpCommand {
     /// `--http` is deprecated; use `rho mcp setup` instead.
     /// Every tool reaches the machines linked with this one (`rho machines
     /// link`) too: `new` and `list` name one with `machine`, and the other
-    /// tools a session as `<machine>:<id>`. Remotes from `rho mcp remote
-    /// add`, which add `server` to every tool, still work but are
-    /// deprecated. No tool answers a session's approvals or plan
-    /// approvals: those wait for a person.
+    /// tools a session as `<machine>:<id>`. No tool answers a session's
+    /// approvals or plan approvals: those wait for a person.
     Serve(McpServeArgs),
     /// Have the daemon serve MCP over HTTP itself from now on, with the
     /// options of `rho mcp serve`, and keep it running (`rho daemon service
@@ -61,14 +59,6 @@ pub enum McpCommand {
     Webhook {
         #[command(subcommand)]
         command: McpWebhookCommand,
-    },
-    // NEXT_MAJOR(cli): remove rho mcp remote and the server argument; the mesh replaces them.
-    /// Deprecated: link the machines instead (`rho machines link`). Manage
-    /// the other machines' `rho mcp serve --http` that this machine's `rho
-    /// mcp serve` drives as a hub.
-    Remote {
-        #[command(subcommand)]
-        command: McpRemoteCommand,
     },
     /// Store or delete the secrets MCP servers read through
     /// `env_from_secret` and `headers_from_secret`, kept in the rho
@@ -136,9 +126,8 @@ pub struct McpServeArgs {
     /// token carries its own scope instead.
     #[arg(long, value_enum, conflicts_with = "http")]
     pub scope: Option<McpTokenScope>,
-    /// The name this machine goes by: what webhook news says it is from,
-    /// and what `server` names it when the server has remotes, which are
-    /// deprecated. Defaults to the host name.
+    /// Name for this machine, shown as the source in webhook notifications.
+    /// Defaults to the hostname.
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
     /// With `--http`, how many sessions each token may watch at once,
@@ -230,38 +219,6 @@ pub enum McpWebhookCommand {
     },
     /// Delete webhook NAME; watches that use it are dropped before their
     /// next POST.
-    Remove {
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-}
-
-#[derive(Subcommand, Clone, Debug)]
-pub enum McpRemoteCommand {
-    /// Add remote NAME, or replace it, reading the secret of the token it
-    /// issued this machine from stdin, and check that it answers:
-    /// `ssh NAME '~/.local/bin/rho mcp token rotate hub --scope write
-    /// --workspace DIR' | rho mcp remote add NAME --url URL`, with the full
-    /// path of `rho` on NAME, which a non-interactive SSH shell may not
-    /// have on its PATH.
-    Add {
-        /// The remote's name, which `server` takes and webhook news names.
-        #[arg(value_name = "NAME")]
-        name: String,
-        /// The remote's MCP endpoint, such as
-        /// http://100.92.10.4:8765/mcp: https, or http to a loopback or
-        /// private network address.
-        #[arg(long, value_name = "URL")]
-        url: String,
-    },
-    /// List the remotes: their names and URLs. Never their secrets.
-    List {
-        /// Print one JSON document instead of text rows.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Delete remote NAME; watches of its sessions are dropped before
-    /// their next POST.
     Remove {
         #[arg(value_name = "NAME")]
         name: String,

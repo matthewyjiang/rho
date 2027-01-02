@@ -103,7 +103,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     ],
     /*smoke*/ false,
 )
-.with_args(&["bot", "chat"])
+.with_args(&["bot", "open"])
 .with_setup(|home| save_bot(home, r#"{"bot":{"name":"Pip","face":"cat"}}"#));
 
 fn two_bots(home: &IsolatedHome) -> Result<()> {

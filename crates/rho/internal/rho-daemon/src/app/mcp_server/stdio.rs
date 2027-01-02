@@ -11,7 +11,7 @@ use rmcp::{
 };
 use tokio::{sync::watch, time::Instant};
 
-use super::remotes::CALL_TIMEOUT;
+use super::CALL_TIMEOUT;
 
 /// Serves `service` over `inner` until its input ended and its calls finished.
 pub(super) async fn serve<T>(service: impl ServerHandler, inner: T) -> anyhow::Result<()>

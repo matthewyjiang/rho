@@ -43,7 +43,7 @@ enum StartupSession<'a> {
     List,
     /// `--resume <ID>`: local-then-global id prefix resolution.
     ById(&'a str),
-    /// `rho bot chat`: the private chat of the machine's bot.
+    /// `rho bot open`: the private chat of the machine's bot.
     BotChat(crate::cli::BotTarget<'a>),
     /// `--continue`: the newest session in the current workspace.
     Latest(SessionTarget),

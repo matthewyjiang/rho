@@ -62,7 +62,7 @@ Rho UI has rules of its own for `ws://`: loopback and Tailscale are fine as they
 
 Some overlays don't route a machine's own address back to it. NetBird's userspace client on macOS sends traffic for the Mac's own NetBird IP into its tunnel instead of to loopback, so a connection from the Mac to that IP never completes, and even `ssh` to it hangs. Other machines still reach the bridge there.
 
-Rho doesn't need that connection. Setup, `rho machines pair`, `rho machines link` and `rho daemon bridge pair` learn from the bridge's own record that it serves, then try to connect from this machine for at most 5 seconds. Unless the connection is refused or nothing holds the port, either of which means nothing listens there, a failure doesn't stop them: they still print the pairing or link string and warn on stderr:
+Rho doesn't need that connection. Setup, `rho machines pair` and `rho machines link` learn from the bridge's own record that it serves, then try to connect from this machine for at most 5 seconds. Unless the connection is refused or nothing holds the port, either of which means nothing listens there, a failure doesn't stop them: they still print the pairing or link string and warn on stderr:
 
 ```console
 $ rho daemon bridge setup
@@ -144,18 +144,12 @@ rho machines pair
 
 It turns the bridge on if it isn't on yet, prints a pairing string with a [one-time code](#pairing-from-a-connected-client), and a QR code of it in a terminal, and waits for the device to take it ([Machines](/mesh#devices)). The device names itself, or `--name laptop` names it. The string is version 2, which Rho UI reads from 0.10 on; an earlier Rho UI asks to be updated. `rho machines` lists the paired devices, and `rho machines unpair <name>` unpairs one.
 
-### `rho daemon bridge pair` (deprecated) {#bridge-pair}
-
-`rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
-
-It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it rotates anything, it checks the bridge as setup does. Without a bridge installed, it refuses and points you to setup. If the bridge isn't serving, it refuses before rotating anything and says how to turn it on. Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. With a bridge set up by a rho from before pair existed, it asks you to run setup again first.
-
 ### Pairing from a connected client
 
 A client already connected to the machine, over ssh or the bridge, can pair a new device without a terminal on the machine. It asks the daemon for a one-time code with `rho/device/pair` ([protocol](/protocol#pairing-a-device)) and shows the answer as a pairing string and a QR code. The new device [redeems the code](#redeeming-a-code) on the bridge for a token of its own.
 
 - **One-time and short-lived.** The code is 128 random bits, good once and for 10 minutes. The daemon keeps only its hash, in the bridge's credential store, and drops expired codes.
-- **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
+- **Names.** The device names itself when it redeems the code, and a name another device already holds gets a suffix rather than replacing it. A client or script (`rho machines pair --name <name> --json`) can choose the name when it asks for the code instead; a device already paired under that name is then replaced, but only once the code is redeemed.
 - **Needs a bridge set up here.** The pairing string carries the address setup recorded, so the daemon refuses to pair until `rho daemon bridge setup` has run with this rho.
 
 The code is a secret until it is used: show it only to the person pairing the device.
@@ -209,7 +203,7 @@ A pairing string is `rho_pair_<version>_` and the base64url of a JSON object:
 
 | Version | Object | Printed by |
 | --- | --- | --- |
-| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup`, the deprecated `rho daemon bridge pair` |
+| 1 | `{"url", "token", "name"}`: the bridge's address, a long-lived token, the machine's name | `rho daemon bridge setup` |
 | 2 | `{"url", "code", "name"}`: the bridge's address, a [one-time code](#pairing-from-a-connected-client) to [redeem](#redeeming-a-code), the machine's name; a link string adds `"kind": "link"` and `daemon_id` | `rho/device/pair`, as `rho machines pair` asks it; `rho/mesh/link_code` for a link string |
 
 A client that reads only version 1 refuses a version-2 string as one from a newer rho and asks to be updated. A version-2 string with `"kind": "link"` links another machine ([Machines](/mesh)) and names the daemon that minted it, which must answer as that `daemon_id`. A client that does not know `kind` reads it as a device's string, and the bridge refuses its code at `POST /pair`; a `kind` the client does not know otherwise is refused.
