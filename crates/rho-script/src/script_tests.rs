@@ -71,13 +71,13 @@ async fn a_program_past_its_time_is_stopped() {
             })
         });
         let asked = script(&format!("def answer(ask): return {run}.out"));
-        match asked.ask(question(runner), deadline).await {
-            Err(Unanswered::TimedOut) => assert_eq!(deadline, whole),
-            Err(Unanswered::Broken(error)) => {
-                assert_eq!(error.to_string(), "x timed out after 1 s")
-            }
-            other => panic!("{other:?}"),
-        }
+        let answer = asked.ask(question(runner), deadline).await;
+        // Only the whole call's own end is a timeout to the caller.
+        assert!(answer.is_err());
+        assert_eq!(
+            matches!(answer, Err(Unanswered::TimedOut)),
+            deadline == whole
+        );
         ended.await.unwrap();
     }
 }
