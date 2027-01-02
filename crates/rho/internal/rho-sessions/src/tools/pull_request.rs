@@ -6,7 +6,7 @@
 //! session gets an inbox, so only it gets these tools, and it can start a
 //! watch only where the daemon wakes it ([`PullRequestInbox::may_watch`]).
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use rho_sdk::{
     model::ToolSpec,
@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use super::sdk_registry::{StaticToolBundle, ToolCaller};
 use rho_bot::ChannelSession;
+use rho_other_agents::presentation::age::Age;
 use rho_pull_requests::{
     CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
     PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
@@ -477,9 +478,9 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
                     Rollup::Unsaid => "checks unknown",
                 };
                 format!(
-                    "{}, {checks}, read {} ago",
+                    "{}, {checks}, read {}",
                     PrState::word(*state),
-                    ago(*age)
+                    Age::from(*age).long()
                 )
             }
             None => "not read yet".to_owned(),
@@ -500,18 +501,6 @@ fn listed_text(listed: &[ListedPullRequest]) -> String {
 /// `1 comment`, `3 comments`.
 fn counted(count: u32, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// `45 s`, `12 min`, `2 h 5 min`.
-fn ago(age: Duration) -> String {
-    let seconds = age.as_secs();
-    if seconds < 60 {
-        format!("{seconds} s")
-    } else if seconds < 3600 {
-        format!("{} min", seconds / 60)
-    } else {
-        format!("{} h {} min", seconds / 3600, seconds % 3600 / 60)
-    }
 }
 
 #[cfg(test)]

@@ -11,19 +11,17 @@ use crate::tui::{
     Theme,
 };
 use ratatui::text::{Line, Span};
+use rho_other_agents::presentation::age::Age;
 impl Node {
     /// How long: the turn's time while one runs, else since it changed.
     pub(super) fn time(&self) -> String {
-        let secs = match (self.state, self.turn) {
-            (SessionState::Working, Some(turn)) => turn.as_secs(),
-            _ if self.since == 0 => return String::new(),
-            _ => rho_other_agents::subagent::unix_now_secs().saturating_sub(self.since),
-        };
-        match secs {
-            0..60 => format!("{secs}s"),
-            60..3_600 => format!("{}m", secs / 60),
-            3_600..86_400 => format!("{}h", secs / 3_600),
-            _ => format!("{}d", secs / 86_400),
+        match (self.state, self.turn) {
+            (SessionState::Working, Some(turn)) if turn.as_secs() < 60 => {
+                format!("{}s", turn.as_secs())
+            }
+            (SessionState::Working, Some(turn)) => Age::from(turn).bare(),
+            _ if self.since == 0 => String::new(),
+            _ => Age::since(self.since, rho_other_agents::subagent::unix_now_secs()).bare(),
         }
     }
 }

@@ -6,10 +6,11 @@
 
 use std::{fs, io, path::Path, str::FromStr};
 
-use crate::edit_lock::{acquire_edit_lock, EditFileLock};
+use crate::edit_lock::acquire_edit_lock;
 use rho_atomic_file::{
     remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
+use rho_providers::file_lock::FileLock;
 
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition,
@@ -800,7 +801,7 @@ pub(super) fn canonical_definition_contents(
 }
 
 /// Share the stable instruction-file sidecar lock with other local editors.
-pub(super) fn acquire_agent_file_lock(path: &Path) -> Result<EditFileLock, SaveDefinitionError> {
+pub(super) fn acquire_agent_file_lock(path: &Path) -> Result<FileLock, SaveDefinitionError> {
     acquire_edit_lock(path).map_err(|error| match error.kind() {
         io::ErrorKind::WouldBlock => SaveDefinitionError::Busy,
         _ => SaveDefinitionError::Write(error.to_string()),

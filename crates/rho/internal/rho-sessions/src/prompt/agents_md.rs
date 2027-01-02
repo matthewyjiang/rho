@@ -7,13 +7,11 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Result};
+use rho_providers::file_lock::FileLock;
 
 use sha2::{Digest, Sha256};
 
-use crate::{
-    edit_lock::{acquire_lock_file, EditFileLock},
-    settled_file,
-};
+use crate::{edit_lock::acquire_lock_file, settled_file};
 use rho_atomic_file::{replace_regular_if_unchanged, ReplacedAccess, Replacement};
 
 /// Append one instruction under a stable cross-process lock covering the entire
@@ -77,7 +75,7 @@ fn read_whole(path: &Path) -> Result<Option<String>> {
 /// write, without waiting: one held elsewhere fails with
 /// [`ErrorKind::WouldBlock`]. A link's target is locked too, since it
 /// may be a project's instructions that a session there appends to.
-pub fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<EditFileLock>> {
+pub fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<FileLock>> {
     // Create the parent first so every caller canonicalizes the same
     // directory into the same lock key, even on the first write.
     if let Some(parent) = path.parent() {

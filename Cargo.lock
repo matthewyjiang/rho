@@ -5655,6 +5655,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "flate2",
+ "fs2",
  "futures-util",
  "gethostname",
  "hex",

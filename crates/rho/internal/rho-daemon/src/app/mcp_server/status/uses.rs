@@ -22,7 +22,7 @@ use std::{
 };
 
 use anyhow::Context;
-use fs2::FileExt;
+use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
@@ -150,7 +150,7 @@ fn update(dir: &Path, change: impl FnOnce(&mut TokenUses)) -> anyhow::Result<()>
         .open(&lock_path)
         .with_context(|| format!("could not open {}", lock_path.display()))?;
     // Held only for one read and one write, by servers of this rho home.
-    FileExt::lock_exclusive(&lock)
+    let _lock = FileLock::acquire(lock)
         .with_context(|| format!("could not lock {}", lock_path.display()))?;
     let mut uses = load(dir);
     change(&mut uses);

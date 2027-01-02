@@ -12,33 +12,23 @@ use std::{
     path::Path,
 };
 
-use rho_providers::paths::KEPT_IN_STATE;
+use rho_providers::{file_lock::FileLock, paths::KEPT_IN_STATE};
 
-/// The lock, or a share of it, until dropped.
+/// A share of the lock, until dropped.
 #[must_use]
 pub struct HomeLock {
-    file: Option<File>,
-}
-
-impl Drop for HomeLock {
-    /// Closing the file isn't enough: a child process that is just starting
-    /// still has it open.
-    fn drop(&mut self) {
-        if let Some(file) = &self.file {
-            let _ = fs2::FileExt::unlock(file);
-        }
-    }
+    _lock: Option<FileLock>,
 }
 
 /// Takes a share of the lock of `rho_home`, waiting out a move under way.
 /// Blocking. Take it before asking where anything in the home is. A home
 /// where it can't be taken, such as a read-only one, is used without.
 pub fn share(rho_home: &Path) -> HomeLock {
-    let file = open(rho_home)
-        .and_then(|file| fs2::FileExt::lock_shared(&file).map(|()| file))
+    let lock = open(rho_home)
+        .and_then(FileLock::acquire_shared)
         .inspect_err(|error| tracing::warn!(%error, "could not lock the Rho home"))
         .ok();
-    HomeLock { file }
+    HomeLock { _lock: lock }
 }
 
 fn open(rho_home: &Path) -> io::Result<File> {
@@ -64,10 +54,8 @@ pub fn move_into_state(rho_home: &Path) {
     if old.is_empty() {
         return;
     }
-    let alone =
-        open(rho_home).and_then(|file| fs2::FileExt::try_lock_exclusive(&file).map(|()| file));
-    let _alone = match alone {
-        Ok(file) => HomeLock { file: Some(file) },
+    let _alone = match open(rho_home).and_then(FileLock::try_acquire) {
+        Ok(lock) => lock,
         Err(error) => {
             tracing::info!(%error, "could not tidy the Rho home now");
             return;

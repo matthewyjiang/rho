@@ -35,12 +35,12 @@
 
 use std::{
     collections::HashMap,
-    fs::File,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use rho_protocol::SessionId;
+use rho_providers::file_lock::FileLock;
 use serde_json::{Map, Value};
 use tokio::task::AbortHandle;
 
@@ -176,7 +176,7 @@ struct State {
     /// The task running each watch the book runs.
     tasks: HashMap<Key, AbortHandle>,
     /// The store's lock, held until [`Watches::close`].
-    lock: Option<File>,
+    lock: Option<FileLock>,
 }
 
 impl State {
@@ -247,12 +247,7 @@ impl Watches {
             state.lock.take()
         };
         self.writer.close();
-        if let Some(held) = held {
-            // A process started meanwhile may hold a copy of the file.
-            if let Err(error) = fs2::FileExt::unlock(&held) {
-                tracing::warn!(target: "rho_coding_agent::app::mcp_server::watch", %error, "could not give up the webhook watches");
-            }
-        }
+        drop(held);
     }
 
     /// What the server's instructions add about watches.

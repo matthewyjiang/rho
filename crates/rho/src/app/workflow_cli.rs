@@ -24,7 +24,7 @@ use rho_workflow::{
 };
 use serde::Serialize;
 
-use super::{automation, cli_config};
+use super::{automation, cli_config, confirm};
 use rho_sessions::app::{
     agent_binding::{root_host_tools, settlement, LaunchTools},
     config_repository::ConfigRepository,
@@ -403,11 +403,7 @@ fn confirm_exact_plan(yes: bool, action: &str) -> anyhow::Result<()> {
             anyhow::bail!("workflow confirmation requires --yes outside an interactive terminal")
         }
         ConfirmationRequirement::Prompt => {
-            eprint!("Confirm {action}? [y/N] ");
-            io::stderr().flush()?;
-            let mut response = String::new();
-            io::stdin().read_line(&mut response)?;
-            if matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            if confirm::ask(&format!("Confirm {action}?"), &mut io::stderr())? {
                 Ok(())
             } else {
                 anyhow::bail!("workflow was not confirmed")

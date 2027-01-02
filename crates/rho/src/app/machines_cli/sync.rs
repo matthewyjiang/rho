@@ -695,7 +695,7 @@ fn agrees_to_stop(view: &View, how: Stop, yes: bool, what: &str) -> anyhow::Resu
         }
         question.push_str(&format!("{allows}\n"));
     }
-    question.push_str(&format!("stop syncing on {on}? {then} [y/N] "));
+    question.push_str(&format!("stop syncing on {on}? {then}"));
     super::go_ahead(yes, &question, &format!("{this} still syncs"), what)
 }
 

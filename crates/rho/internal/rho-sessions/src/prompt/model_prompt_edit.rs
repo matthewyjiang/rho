@@ -7,11 +7,12 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
+use rho_providers::file_lock::FileLock;
 use serde::Serialize;
 use tempfile::{NamedTempFile, TempDir};
 
 use super::model_prompts::{self, ModelPromptCatalog, ModelPromptMode, NamedModel};
-use crate::edit_lock::{acquire_lock_file, EditFileLock};
+use crate::edit_lock::acquire_lock_file;
 use rho_atomic_file::{ensure_writable, replace_if_unchanged, ReplacedAccess, Replacement};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -247,7 +248,7 @@ fn ensure_editable(path: &Path) -> Result<()> {
 /// on drop: a child process spawned elsewhere in Rho shares this lock until
 /// it execs, so closing the handle alone can leave the catalog locked for the
 /// next save.
-pub fn lock_catalog(directory: &Path) -> io::Result<EditFileLock> {
+pub fn lock_catalog(directory: &Path) -> io::Result<FileLock> {
     let path = directory.join(".edit.lock");
     if fs::symlink_metadata(&path)
         .is_ok_and(|metadata| metadata.is_symlink() || !metadata.is_file())
@@ -261,7 +262,7 @@ pub fn lock_catalog(directory: &Path) -> io::Result<EditFileLock> {
 }
 
 /// [`lock_catalog`] for the editor, whose person reads the error.
-fn lock_for_editor(directory: &Path) -> Result<EditFileLock> {
+fn lock_for_editor(directory: &Path) -> Result<FileLock> {
     lock_catalog(directory).map_err(|error| {
         let hint = match error.kind() {
             ErrorKind::WouldBlock => "; another edit may be saving",

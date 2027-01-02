@@ -40,6 +40,7 @@ use anyhow::Context as _;
 use rho_providers::credentials::{
     CredentialResult, CredentialStore, CredentialStoreBackend, FileCredentialStore,
 };
+use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
 use crate::update::process_runs;
@@ -223,7 +224,7 @@ fn lock_path(state_dir: &Path) -> PathBuf {
 
 /// The lock a change of the record holds for its read and its write,
 /// released when the file drops, also if this process dies.
-fn lock(state_dir: &Path) -> anyhow::Result<std::fs::File> {
+fn lock(state_dir: &Path) -> anyhow::Result<FileLock> {
     let lock = lock_path(state_dir);
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -231,8 +232,7 @@ fn lock(state_dir: &Path) -> anyhow::Result<std::fs::File> {
         .write(true)
         .open(&lock)
         .with_context(|| format!("could not open {}", lock.display()))?;
-    fs2::FileExt::lock_exclusive(&lock).context("could not lock the bridge's record")?;
-    Ok(lock)
+    FileLock::acquire(lock).context("could not lock the bridge's record")
 }
 
 fn write(
@@ -269,8 +269,7 @@ pub fn recorded(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
     // no change yet.
     let _lock = match std::fs::File::open(lock_path(state_dir)) {
         Ok(lock) => {
-            fs2::FileExt::lock_shared(&lock).context("could not lock the bridge's record")?;
-            Some(lock)
+            Some(FileLock::acquire_shared(lock).context("could not lock the bridge's record")?)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error).context("could not open the lock of the bridge's record"),

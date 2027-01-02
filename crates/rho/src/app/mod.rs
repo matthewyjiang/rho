@@ -8,6 +8,7 @@ mod bot_cli;
 mod browser_cli;
 mod cli_config;
 mod cli_logging;
+mod confirm;
 mod daemon_cli;
 mod daemon_start_report;
 mod detach;

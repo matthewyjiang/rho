@@ -3,7 +3,6 @@
 //! (#1776).
 
 use std::{
-    fs::File,
     future::Future,
     io,
     path::{Path, PathBuf},
@@ -14,6 +13,7 @@ use std::{
 };
 
 use rho_protocol::{ClientError, ClientHello};
+use rho_providers::file_lock::FileLock;
 
 use super::{
     client::{connect, ConnectError, Connection, DAEMON_RESTART_TIMEOUT},
@@ -388,12 +388,11 @@ async fn wait_while_held(
 }
 
 /// Blocks (off the async runtime) until this caller holds the spawn lock.
-async fn lock_spawn(path: &Path) -> Result<File, SpawnError> {
+async fn lock_spawn(path: &Path) -> Result<FileLock, SpawnError> {
     let lock_path = path.to_path_buf();
-    let locked = tokio::task::spawn_blocking(move || -> io::Result<File> {
+    let locked = tokio::task::spawn_blocking(move || -> io::Result<FileLock> {
         let file = platform::open_lock_file(&lock_path)?;
-        fs2::FileExt::lock_exclusive(&file)?;
-        Ok(file)
+        FileLock::acquire(file)
     })
     .await
     .unwrap_or_else(|error| Err(io::Error::other(error)));

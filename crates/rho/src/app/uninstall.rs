@@ -16,6 +16,7 @@ use std::{
 
 #[path = "uninstall_plan.rs"]
 mod planning;
+use super::confirm::ask_from;
 use planning::{plan, validate_path, Installation, Removal, RemovalPlan, TargetKind};
 
 struct Paths {
@@ -128,27 +129,6 @@ fn managed_instruction(managed: &ManagedInstallation, paths: &Paths) -> String {
     }
 }
 
-fn confirm(purge: bool, input: &mut impl BufRead, output: &mut impl Write) -> Result<bool> {
-    loop {
-        let prompt = if purge {
-            "Uninstall Rho and permanently delete local config, sessions, and file-backed credentials? [y/N] "
-        } else {
-            "Uninstall Rho? [y/N] "
-        };
-        write!(output, "{prompt}")?;
-        output.flush()?;
-        let mut answer = String::new();
-        if input.read_line(&mut answer)? == 0 {
-            return Ok(false);
-        }
-        match answer.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => return Ok(true),
-            "" | "n" | "no" => return Ok(false),
-            _ => writeln!(output, "enter y or n")?,
-        }
-    }
-}
-
 /// Prints what uninstalling does and asks for confirmation. Returns the
 /// plan to carry out, or `None` when there is nothing to do, on a dry run,
 /// and when the user declined.
@@ -231,7 +211,12 @@ fn review(
         writeln!(output, "dry run: nothing stopped or removed")?;
         return Ok(None);
     }
-    if !confirm(purge, input, output)? {
+    let question = if purge {
+        "Uninstall Rho and permanently delete local config, sessions, and file-backed credentials?"
+    } else {
+        "Uninstall Rho?"
+    };
+    if !ask_from(question, input, output)? {
         writeln!(output, "uninstall cancelled; nothing stopped or removed")?;
         return Ok(None);
     }

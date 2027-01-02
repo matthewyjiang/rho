@@ -236,18 +236,14 @@ fn require_home(home: Option<&Path>) -> anyhow::Result<&Path> {
 }
 
 fn confirm_remove(name: &str) -> anyhow::Result<bool> {
-    use std::io::{self, IsTerminal, Write};
+    use std::io::{self, IsTerminal};
     if !rho_sessions::stdio::stdin_is_terminal() || !io::stdout().is_terminal() {
         anyhow::bail!(
             "refusing to remove `{name}` without --yes when not running in an interactive terminal"
         );
     }
-    print!("remove plugin `{name}`? [y/N] ");
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    let answer = answer.trim();
-    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
+    let question = format!("remove plugin `{name}`?");
+    Ok(super::confirm::ask(&question, &mut io::stdout())?)
 }
 
 #[derive(Serialize)]

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use rho_other_agents::presentation::format_updated_ago;
+use rho_other_agents::presentation::age::Age;
 use rho_other_agents::subagent::{self, RunState, RunStatus};
 use rho_sessions::presentation::label::short_id;
 use rho_sessions::subagent_storage::{self, RunningRun};
@@ -419,7 +419,7 @@ fn elapsed_field(candidate: &AttachCandidate, now: u64) -> DetailField {
     );
     match candidate.status.finished_at {
         Some(finished_at) if candidate.state().is_terminal() => {
-            field.with_note(format!("finished {}", format_updated_ago(finished_at, now)))
+            field.with_note(format!("finished {}", Age::since(finished_at, now).short()))
         }
         _ => field,
     }

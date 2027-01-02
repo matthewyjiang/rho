@@ -9,11 +9,12 @@ use std::{
 };
 
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError, SettingEntry, SettingKey};
+use rho_providers::file_lock::FileLock;
 use sha2::{Digest, Sha256};
 
 use rho_sessions::{
     config::{ConfigDocument, SaveError, SavedChange},
-    edit_lock::{acquire_edit_lock, EditFileLock},
+    edit_lock::acquire_edit_lock,
     toml_text::TomlProblem,
 };
 
@@ -119,7 +120,7 @@ impl Contents {
 /// lock, so what it saves between [`Edit::open`]'s read and
 /// [`Edit::write`] is kept, with the change made on top.
 pub(super) struct Edit {
-    _lock: EditFileLock,
+    _lock: FileLock,
     path: PathBuf,
     /// The file as it was read; the change edits it in place, and
     /// [`Edit::write`] makes it what the file then holds.
@@ -128,7 +129,7 @@ pub(super) struct Edit {
     saved: Option<SavedChange>,
 }
 
-pub(super) fn edit_lock(path: &Path) -> Result<EditFileLock, RpcError> {
+pub(super) fn edit_lock(path: &Path) -> Result<FileLock, RpcError> {
     acquire_edit_lock(path).map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock {
             RpcError::new(

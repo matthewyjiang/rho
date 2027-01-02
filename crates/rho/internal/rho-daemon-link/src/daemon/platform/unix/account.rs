@@ -2,12 +2,13 @@
 //! 0600 file in the home the passwd database gives the effective uid.
 
 use std::{
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
 use anyhow::Context;
+use rho_providers::file_lock::FileLock;
 
 use rho_host_process::user_login::unix::account_home;
 
@@ -45,7 +46,7 @@ pub(super) fn lock_path_in(
 
 /// Opens the account lock file `path`, creating it private, and takes its
 /// exclusive lock, waiting for another holder.
-pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<File> {
+pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<FileLock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -64,9 +65,8 @@ pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<File> {
             path.display()
         );
     }
-    fs2::FileExt::lock_exclusive(&file)
-        .with_context(|| format!("could not lock {what} mutations at {}", path.display()))?;
-    Ok(file)
+    FileLock::acquire(file)
+        .with_context(|| format!("could not lock {what} mutations at {}", path.display()))
 }
 
 #[cfg(test)]

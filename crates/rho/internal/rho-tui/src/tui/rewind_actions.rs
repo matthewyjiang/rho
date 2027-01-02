@@ -7,7 +7,7 @@ use rho_protocol::{
 
 use crate::tui::{daemon_requests::REWIND_FAILED, DefaultTerminal};
 
-use rho_other_agents::subagent::unix_now_secs;
+use rho_other_agents::{presentation::age::Age, subagent::unix_now_secs};
 use rho_sessions::{
     commands::CommandInvocation,
     presentation::label::plural,
@@ -351,23 +351,12 @@ impl App {
     }
 }
 
-/// How long before `now` the unix second `at` was: `3 min ago`.
-fn age(at: u64, now: u64) -> String {
-    let past = usize::try_from(now.saturating_sub(at)).unwrap_or(usize::MAX);
-    match past {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", past / 60),
-        3600..86_400 => format!("{} ago", plural(past / 3600, "hour")),
-        _ => format!("{} ago", plural(past / 86_400, "day")),
-    }
-}
-
 /// `turn`'s row in the list of turns to rewind.
 fn rewind_item(turn: RewindTurn, now: u64) -> PickerItem {
     let RewindTurn { checkpoint, prompt } = turn;
     let mut blocks = vec![DetailBlock::Muted(format!(
         "{} · {}",
-        age(checkpoint.finalized_at, now),
+        Age::since(checkpoint.finalized_at, now).long(),
         plural(checkpoint.file_count, "file")
     ))];
     // Above the prompt, which may be long.

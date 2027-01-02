@@ -16,9 +16,10 @@ use rho_protocol::{
     WorktreeInFolderLoss, WorktreeListParams, WorktreeLoss, WorktreeRefusal, WorktreeToDelete,
 };
 
-use super::human_bytes;
+use super::{super::confirm, human_bytes};
 use rho_daemon_link::daemon::ConnectAs;
 use rho_daemon_link::daemon_connect::{self, Reach};
+use rho_other_agents::presentation::age::Age;
 
 /// A folder that can be deleted, and what the person is told of it.
 struct Picked {
@@ -133,7 +134,8 @@ async fn delete(
         .map_or(0, |since| since.as_secs());
     print!("{}", describe(&picked, &sizes, titles, now));
     std::io::stdout().flush()?;
-    if !yes && !confirmed(picked.len())? {
+    let question = format!("Delete {}?", counted(picked.len() as u64, "worktree"));
+    if !yes && !confirm::ask(&question, &mut std::io::stderr())? {
         // As the person wants, so no failure.
         println!("left {} as is", counted(picked.len() as u64, "worktree"));
         return Ok(round);
@@ -265,7 +267,9 @@ fn describe(
     let mut text = String::new();
     for (Picked { folder, loss, .. }, size) in picked.iter().zip(sizes) {
         let title = folder.session.as_ref().and_then(|id| titles.get(id));
-        let used = folder.used_at.map(|at| used(at, now));
+        let used = folder
+            .used_at
+            .map(|at| format!("used {}", Age::since(at, now).long()));
         let heading: Vec<String> = title
             .map(|title| shown(title))
             .into_iter()
@@ -383,17 +387,6 @@ pub(super) fn counted(count: u64, what: &str) -> String {
     format!("{count} {what}{plural}")
 }
 
-fn used(at: u64, now: u64) -> String {
-    let past = now.saturating_sub(at);
-    let (count, unit) = match past {
-        0..60 => return "used just now".to_owned(),
-        60..3600 => (past / 60, "minute"),
-        3600..86_400 => (past / 3600, "hour"),
-        _ => (past / 86_400, "day"),
-    };
-    format!("used {} ago", counted(count, unit))
-}
-
 /// Why a folder can't be deleted.
 fn refusal(why: &WorktreeRefusal) -> String {
     match why {
@@ -425,15 +418,6 @@ pub(super) fn shown(text: &str) -> String {
     text.chars()
         .map(|char| if char.is_control() { ' ' } else { char })
         .collect()
-}
-
-fn confirmed(count: usize) -> anyhow::Result<bool> {
-    eprint!("Delete {}? [y/N] ", counted(count as u64, "worktree"));
-    std::io::stderr().flush()?;
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line)?;
-    let answer = line.trim();
-    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 #[cfg(test)]

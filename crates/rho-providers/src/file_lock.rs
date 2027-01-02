@@ -1,43 +1,67 @@
-//! Cross-platform exclusive advisory file locking.
+//! Locks on a file between processes.
 //!
-//! Generic infrastructure shared by everything that compare-and-replaces a
-//! file across processes (the file credential store, Claude rate-limit state).
-//! Callers pick a wait policy explicitly: [`FileLock::acquire`] blocks until the
-//! lock is free, [`FileLock::acquire_with_retry`] gives up after a bounded wait
-//! so a wedged holder cannot stall a caller forever.
+//! For a lock file beside what it guards, never for the guarded file itself:
+//! on Windows a locked file can't be read through another handle. Callers
+//! pick how long they wait for another holder: [`FileLock::acquire`] until it
+//! lets go, [`FileLock::acquire_with_retry`] for a while, and
+//! [`FileLock::try_acquire`] only as long as a starting child may hold it.
 
 use std::{fs::File, io, thread, time::Duration};
 
-/// Exclusive advisory lock, released when the value is dropped.
+/// How often [`FileLock::try_acquire`] tries again, [`FORK_HOLD_POLL`] apart.
 ///
-/// The lock owns its file handle: dropping the guard unlocks and closes it.
+/// A child this or another process is just starting shares its open files
+/// until it runs its own program, and so a lock whose holder ended without
+/// unlocking. Measured for the daemon's lock: 0.43 ms at most over 15,000
+/// releases, so this is a tripwire of about 100 times that. Only a lock
+/// someone really holds pays it, its refusal coming that much later.
+const FORK_HOLD_RETRIES: u32 = 50;
+const FORK_HOLD_POLL: Duration = Duration::from_millis(1);
+
+/// An advisory lock, released when the value is dropped.
+///
+/// Dropping unlocks before it closes the file: a child that is just starting
+/// may still share the file, and closing alone would leave it the lock.
+#[derive(Debug)]
 pub struct FileLock {
     file: File,
 }
 
 impl FileLock {
-    /// Block until the exclusive lock is held.
+    /// Blocks until `file` is locked for this holder alone.
     pub fn acquire(file: File) -> io::Result<Self> {
-        lock_exclusive_blocking(&file)?;
+        fs2::FileExt::lock_exclusive(&file)?;
         Ok(Self { file })
     }
 
-    /// Take the lock, retrying while another holder has it.
-    ///
-    /// Sleeps `delay` between attempts and returns the busy error after
-    /// `attempts` retries. Interruptions are retried without counting against
-    /// the delay budget's sleep.
+    /// Blocks until `file` is locked beside other shared holders, such as
+    /// readers, with no [`Self::acquire`] held.
+    pub fn acquire_shared(file: File) -> io::Result<Self> {
+        fs2::FileExt::lock_shared(&file)?;
+        Ok(Self { file })
+    }
+
+    /// Takes the lock unless someone holds it, which fails as
+    /// [`io::ErrorKind::WouldBlock`].
+    pub fn try_acquire(file: File) -> io::Result<Self> {
+        Self::acquire_with_retry(file, FORK_HOLD_RETRIES, FORK_HOLD_POLL)
+    }
+
+    /// Takes the lock, trying again `attempts` times, `delay` apart, while
+    /// someone holds it. Fails as [`io::ErrorKind::WouldBlock`] after that.
     pub fn acquire_with_retry(file: File, attempts: u32, delay: Duration) -> io::Result<Self> {
         let mut remaining = attempts;
         loop {
-            match try_lock_exclusive(&file) {
+            match fs2::FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { file }),
-                // Interruptions are transient: retry immediately without
-                // consuming the busy-retry budget or sleeping.
+                // Transient, so it costs no attempt.
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) if is_lock_busy(&error) => {
+                Err(error) if is_held(&error) => {
                     if remaining == 0 {
-                        return Err(error);
+                        return Err(io::Error::new(
+                            io::ErrorKind::WouldBlock,
+                            "another process holds the lock",
+                        ));
                     }
                     remaining -= 1;
                     thread::sleep(delay);
@@ -50,148 +74,15 @@ impl FileLock {
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        let _ = unlock_file(&self.file);
+        let _ = fs2::FileExt::unlock(&self.file);
     }
 }
 
-fn lock_exclusive_blocking(file: &File) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK},
-            System::IO::OVERLAPPED,
-        };
-
-        // OVERLAPPED must be zeroed; Default is not guaranteed to zero reserved fields.
-        let mut overlapped = unsafe { std::mem::zeroed::<OVERLAPPED>() };
-        let result = unsafe {
-            LockFileEx(
-                file.as_raw_handle(),
-                LOCKFILE_EXCLUSIVE_LOCK,
-                0,
-                1,
-                0,
-                &mut overlapped,
-            )
-        };
-        if result == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = file;
-        Ok(())
-    }
-}
-
-fn try_lock_exclusive(file: &File) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{
-            Foundation::GetLastError,
-            Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY},
-            System::IO::OVERLAPPED,
-        };
-
-        let mut overlapped = unsafe { std::mem::zeroed::<OVERLAPPED>() };
-        let result = unsafe {
-            LockFileEx(
-                file.as_raw_handle(),
-                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-                0,
-                1,
-                0,
-                &mut overlapped,
-            )
-        };
-        if result != 0 {
-            return Ok(());
-        }
-        let code = unsafe { GetLastError() };
-        Err(io::Error::from_raw_os_error(code as i32))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = file;
-        Ok(())
-    }
-}
-
-fn unlock_file(file: &File) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::{Storage::FileSystem::UnlockFileEx, System::IO::OVERLAPPED};
-
-        let mut overlapped = unsafe { std::mem::zeroed::<OVERLAPPED>() };
-        let result = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut overlapped) };
-        if result == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = file;
-        Ok(())
-    }
-}
-
-/// True when the error means another holder currently owns the lock.
-fn is_lock_busy(error: &io::Error) -> bool {
-    if error.kind() == io::ErrorKind::WouldBlock {
-        return true;
-    }
-    // Windows ERROR_LOCK_VIOLATION / ERROR_BUSY often map as Other, and
-    // EWOULDBLOCK and EAGAIN are identical on many unix targets.
-    #[cfg(windows)]
-    {
-        const ERROR_LOCK_VIOLATION: i32 = 33;
-        const ERROR_BUSY: i32 = 170;
-        matches!(
-            error.raw_os_error(),
-            Some(ERROR_LOCK_VIOLATION | ERROR_BUSY)
-        )
-    }
-    #[cfg(unix)]
-    {
-        matches!(
-            error.raw_os_error(),
-            Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN
-        )
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        false
-    }
+/// Whether the error says that another holder has the lock. Windows has a
+/// code of its own for it, which std maps to no kind.
+fn is_held(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 #[cfg(test)]

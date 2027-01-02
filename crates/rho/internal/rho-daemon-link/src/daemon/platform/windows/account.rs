@@ -4,7 +4,7 @@
 
 use std::{
     ffi::OsString,
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io,
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::Context;
+use rho_providers::file_lock::FileLock;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE},
     Security::TOKEN_QUERY,
@@ -64,7 +65,7 @@ fn account_home() -> io::Result<PathBuf> {
 
 /// Opens the account lock file `path`, creating it private, and takes its
 /// exclusive lock, waiting for another holder.
-pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<File> {
+pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<FileLock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -72,7 +73,6 @@ pub fn lock_account_file(path: &Path, what: &str) -> anyhow::Result<File> {
         .truncate(false)
         .open(path)
         .with_context(|| format!("could not open {what} mutation lock {}", path.display()))?;
-    fs2::FileExt::lock_exclusive(&file)
-        .with_context(|| format!("could not lock {what} mutations at {}", path.display()))?;
-    Ok(file)
+    FileLock::acquire(file)
+        .with_context(|| format!("could not lock {what} mutations at {}", path.display()))
 }
