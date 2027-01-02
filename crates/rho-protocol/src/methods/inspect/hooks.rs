@@ -147,12 +147,6 @@ pub enum HookStatus {
     /// It belongs to a project file the session does not trust, so it does
     /// not run.
     Untrusted,
-    /// Its file loads, but another hooks file a session would load is
-    /// invalid, so a session runs no hooks at all. Only a daemon of an
-    /// earlier minor sends it, in [`crate::HOOKS_LIST`].
-    ///
-    /// NEXT_MAJOR(rho-protocol): remove HookStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.
-    Disabled,
     /// Its file defines it, but the session does not run it as defined: the
     /// file changed since the session loaded its hooks. Reloading them loads
     /// it.
@@ -168,8 +162,7 @@ pub enum HookStatus {
     Stale,
     /// Its file sets `enabled = false`, so it does not run. The file's
     /// status wins over it: a hook of an untrusted file is
-    /// [`HookStatus::Untrusted`], and one of a disabled file
-    /// [`HookStatus::Disabled`], whether or not it is on.
+    /// [`HookStatus::Untrusted`], whether or not it is on.
     Off,
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.

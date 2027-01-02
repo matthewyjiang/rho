@@ -1896,7 +1896,6 @@ A server also has `seen` once a session on this daemon has started it as it is c
 - `loaded`: a session loads it; its hooks are `active`, or `off` when the file sets their `enabled = false`. `missing` lists the entries that do not run because something in them is wrong, each a `MissingHook`: the file's `path`, the entry's `hook` id when it has a usable one, the `error`, and `may_block`, whether it blocks tools, or may. A daemon of an earlier minor sends no `missing` and calls such a file `invalid`.
 - `untrusted`: the project's file, which a session skips because the client does not trust the project; its hooks are `untrusted`, `enabled` or not. An `error` says why it could not be read or parsed, or what is wrong with its first wrong hook, when either is so.
 - `invalid`: a file a session would load could not be read or parsed; its `error` says why. A session runs none of its hooks.
-- `disabled`: a file that would load, but `by` names the `invalid` file that stops a session loading any hooks; its hooks are `disabled`, `enabled` or not. Only a daemon of an earlier minor sends it.
 
 An `error` leaves out the file's path, which `path` gives, as the `invalid` and `skipped_untrusted` files of `rho/session/report`'s `hooks` report do.
 
