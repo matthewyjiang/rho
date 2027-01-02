@@ -167,4 +167,4 @@ rho extensions check demo.star --command 'git status' --failed
 
 ## When a file changes
 
-An approval covers the exact script you reviewed. Even a code-only edit stops it on the next command. An in-flight command keeps its original version. The next `enable` shows the previous programs and log folders if they changed, or says the permissions are unchanged. Older user approvals covered permissions only: run `rho extensions enable demo` once to approve the current file.
+An approval covers the exact script you reviewed. Even a code-only edit stops it on the next command. An in-flight command keeps its original version. The next `enable` shows the previous programs and log folders if they changed, or says the permissions are unchanged. Older approvals covered permissions only: run `rho extensions enable demo` once to approve the current file.
