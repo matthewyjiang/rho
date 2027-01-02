@@ -58,9 +58,9 @@ fn options_reject_invalid_states_and_accept_typed_overrides() {
 #[test]
 fn credentials_are_redacted_and_mismatches_fail_before_execution() {
     let secret = "sk-provider-secret";
-    let credential = ProviderCredential::AnthropicApiKey(SecretString::new(secret));
+    let credential = ProviderCredential::GoogleApiKey(SecretString::new(secret));
     let debug = format!("{credential:?}");
-    assert!(debug.contains("anthropic-api-key"));
+    assert!(debug.contains("google-api-key"));
     assert!(debug.contains("[REDACTED]"));
     assert!(!debug.contains(secret));
 

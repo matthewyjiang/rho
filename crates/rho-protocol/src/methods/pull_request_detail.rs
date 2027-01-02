@@ -178,8 +178,8 @@ pub enum PullRequestMergeMethod {
     Squash,
     Rebase,
     /// A method a newer daemon sends, or a newer client asks
-    /// [`super::FORGE_ACT`] or [`super::FORGE_PULL_REQUEST_ACT`] for, which
-    /// answer [`crate::ErrorCode::InvalidParams`].
+    /// [`super::FORGE_ACT`] for, which answers
+    /// [`crate::ErrorCode::InvalidParams`].
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,

@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use super::*;
 use crate::provider::{
-    ANTHROPIC_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
+    provider_descriptor, ProviderAuthKind, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
     OPENAI_API_KEY_ACCOUNT,
 };
 
@@ -13,7 +13,12 @@ use crate::provider::{
 fn persisted_keyring_account_names_are_stable() {
     assert_eq!(SERVICE, "rho");
     assert_eq!(OPENAI_API_KEY_ACCOUNT, "provider:openai:api-key");
-    assert_eq!(ANTHROPIC_API_KEY_ACCOUNT, "provider:anthropic:api-key");
+    // A provider from a file, which says no account of its own.
+    let declared = provider_descriptor("anthropic").unwrap().auth_modes[0].auth_kind;
+    let ProviderAuthKind::ApiKey { account, .. } = declared else {
+        panic!("expected an API key, got {declared:?}");
+    };
+    assert_eq!(account, "provider:anthropic:api-key");
     assert_eq!(CODEX_TOKENS_ACCOUNT, "provider:openai-codex:tokens");
     assert_eq!(
         GITHUB_COPILOT_TOKENS_ACCOUNT,

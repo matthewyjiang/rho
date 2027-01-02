@@ -18,7 +18,6 @@ use super::{
     overlay_panel::OverlayPanelFrame,
     palette::PaletteRow,
     panel_host::DockHits,
-    picker::OverlayHits,
     screen_layout::ScreenLayout,
     side_chat::SideOverlayFrame,
     tool_card_hover::{ToolCardHit, ToolCardTarget},
@@ -34,7 +33,8 @@ pub(super) enum PointerMap {
         body: Rect,
         copy: Option<Arc<CopyHit>>,
     },
-    Picker(Arc<OverlayHits>),
+    /// What is clicked in it, the picker keeps.
+    Picker,
     Panel(Arc<OverlayPanelFrame>),
     Side(Arc<SideOverlayFrame>),
 }
@@ -58,7 +58,7 @@ impl PointerMap {
         match self {
             Self::Session(hits) => &hits.docks,
             Self::Dock(hits) => std::slice::from_ref(hits),
-            Self::Setup { .. } | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => &[],
+            Self::Setup { .. } | Self::Picker | Self::Panel(_) | Self::Side(_) => &[],
         }
     }
 
@@ -73,7 +73,7 @@ impl PointerMap {
             Self::Setup { body, copy } => {
                 copy.as_ref()?.text_at(*body, /*start*/ 0, column, row)
             }
-            Self::Dock(_) | Self::Picker(_) | Self::Panel(_) | Self::Side(_) => None,
+            Self::Dock(_) | Self::Picker | Self::Panel(_) | Self::Side(_) => None,
         }
     }
 }

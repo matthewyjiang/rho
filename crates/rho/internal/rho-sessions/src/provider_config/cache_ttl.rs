@@ -11,13 +11,7 @@ impl ProviderConfigs {
     /// ([`Self::prompt_cache_ttl`]).
     ///
     /// Receipt: the shortest documented one, Anthropic's.
-    pub const DEFAULT_PROMPT_CACHE_TTL: Duration = Self::ANTHROPIC_PROMPT_CACHE_TTL;
-
-    /// Prompt-cache TTL on Anthropic's own API (`anthropic`).
-    ///
-    /// Receipt: Anthropic's prompt-caching guide keeps an `ephemeral` prefix,
-    /// which is what Rho asks for, 5 minutes after its latest use.
-    const ANTHROPIC_PROMPT_CACHE_TTL: Duration = Duration::from_secs(300);
+    pub const DEFAULT_PROMPT_CACHE_TTL: Duration = Duration::from_secs(300);
 
     /// Prompt-cache TTL behind CLIProxyAPI (`cliproxyapi`).
     ///
@@ -54,11 +48,10 @@ impl ProviderConfigs {
             .host(provider)
             .and_then(|endpoint| endpoint.prompt_cache_ttl);
         configured.or(match provider {
-            "anthropic" => Some(Self::ANTHROPIC_PROMPT_CACHE_TTL),
             "openai" => Some(Self::OPENAI_PROMPT_CACHE_TTL),
             "openai-codex" => Some(Self::OPENAI_CODEX_PROMPT_CACHE_TTL),
             CliProxyApi::NAME => Some(Self::CLIPROXYAPI_PROMPT_CACHE_TTL),
-            _ => None,
+            provider => rho_providers::provider::prompt_cache_ttl(provider),
         })
     }
 

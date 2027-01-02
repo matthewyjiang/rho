@@ -130,18 +130,6 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
             Applies::Immediately,
         )
     };
-    // The daemon changes it only through `rho/auth/choose_store`. Not
-    // flagged, as a daemon from before `read_only` sends it.
-    let store = SettingSpec {
-        category: "providers".into(),
-        section: None,
-        ..spec(
-            "behavior.credential_store",
-            "Credential store",
-            SettingKind::Text,
-            Applies::Restart,
-        )
-    };
     // Another method changes it, and the daemon says so.
     let locked = SettingSpec {
         category: "providers".into(),
@@ -174,7 +162,7 @@ pub(in crate::tui) fn settings() -> DaemonSettings {
                 label: "Providers".into(),
             },
         ],
-        settings: vec![mode, model, shell, threshold, store, locked],
+        settings: vec![mode, model, shell, threshold, locked],
         file_only: Vec::new(),
     };
     let agent = values(
@@ -273,8 +261,7 @@ fn setting(namespace: SettingsNamespace, key: &str) -> Option<ConfigRow> {
 
 // Covers: the root lists each agent category that has settings, in schema
 // order, then the `tui` client's; an empty category would open a blank page.
-// A `read_only` setting is left out, and so is the credential store from a
-// daemon that predates the flag; their category goes with them.
+// A `read_only` setting is left out, and its category goes with it.
 // Owner: daemon settings schema → `/config` rows (pure).
 #[test]
 fn root_rows_list_every_category_with_settings() {

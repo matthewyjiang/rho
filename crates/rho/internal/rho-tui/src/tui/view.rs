@@ -19,7 +19,6 @@ use super::{
     conversation::{Header, Rows},
     first_run::HeaderHints,
     palette::PaletteFrame,
-    picker::picker_overlay_frame,
     pointer_map::{Hits, PointerMap, SessionHits},
     render::truncate_one_line,
     request_band::TextCaret,
@@ -560,17 +559,15 @@ impl App {
                 // The choice cursor tracks scrolling focus, not a text insertion point.
                 ComposerMode::InlineChoice(modal) if !modal.edits_text() => Some(None),
                 ComposerMode::Input if self.chat.focus.on_cards() => Some(None),
-                ComposerMode::Picker(picker) => picker_overlay_frame(picker, area).map(|overlay| {
-                    // Clear punches host defaults; fixed themes must repaint their surface
-                    // or light schemes leave dark holes under dark body ink.
-                    frame.render_widget(Clear, overlay.outer);
-                    frame.render_widget(
-                        Paragraph::new(overlay.lines).style(Theme::surface()),
-                        overlay.outer,
-                    );
-                    map = Some(PointerMap::Picker(overlay.hits.into()));
-                    overlay.cursor
-                }),
+                ComposerMode::Picker(picker) if picker.is_overlay() => {
+                    let at = self.last_mouse_position.map(Position::from);
+                    if let ComposerMode::Picker(picker) = self.input_ui.composer_mut() {
+                        picker.draw_box(frame, area, at);
+                    }
+                    map = Some(PointerMap::Picker);
+                    // The box places its own cursor.
+                    Some(None)
+                }
                 ComposerMode::Side => {
                     self.prepare_side_overlay_for_paint(area)
                         .map(|mut overlay| {

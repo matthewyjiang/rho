@@ -5,8 +5,8 @@ use rho_protocol::{
     methods::{
         SharedChoice, SharedClassifier, SharedCount, SharedEffect, SharedFollowParams, SharedItem,
         SharedLocal, SharedMachine, SharedOnlyHereParams, SharedRecord, SharedRestore,
-        SharedSetParams, SharedSetQuery, SharedSettings, SharedSetup, SharedStatus,
-        SharedUnavailable, SharedValue, SharedWriter,
+        SharedSetParams, SharedSettings, SharedSetup, SharedStatus, SharedUnavailable, SharedValue,
+        SharedWriter,
     },
     DaemonId, DaemonIdentity, LinkGrant, LinkState, LinkedMachine, ModelSelection, SettingChange,
     SettingKey, SettingValue,
@@ -421,14 +421,14 @@ fn each_decision_asks_for_exactly_what_the_person_saw() {
     let publish = |value: &SharedValue, seen, local: Option<SharedLocal>| {
         // What it doesn't publish from here, it names as what it replaces.
         let replaces = (local.is_none()).then(|| self::local(here.clone()));
-        let edit = SharedSetParams::Edit {
+        Request::Publish(SharedSetParams::Edit {
             writer: writer(HERE),
             item: SettingKey::new(TIMEOUT),
             seen,
             value: value.clone(),
             local,
-        };
-        Request::Publish(SharedSetQuery::new(edit, replaces))
+            replaces,
+        })
     };
     let one = |status| item(TIMEOUT, Some(here.clone()), vec![from_mac.clone()], status);
     let effects = vec![mode("supervised", "bypass")];

@@ -20,7 +20,7 @@ use crate::{
     credentials::CredentialStore,
     model::{ModelError, ReasoningCapabilities},
     provider::{self, ProviderAuthKind},
-    providers::bedrock::{anthropic_model_id, BedrockAuth, SignedRequest},
+    providers::bedrock::{anthropic_model_id, BedrockAuth, SignedRequest, CLAUDE_LIST},
 };
 
 const MAX_PAGES: usize = 20;
@@ -154,7 +154,7 @@ fn record(provider: &str, summary: ProfileSummary) -> Option<ProviderModelRecord
     let model = summary.inference_profile_id;
     let anthropic = anthropic_model_id(&model)?;
     // Bedrock has no capabilities API.
-    let reasoning_capabilities = super::cached_anthropic_thinking_mode(anthropic)
+    let reasoning_capabilities = super::cached_anthropic_thinking_mode(CLAUDE_LIST, anthropic)
         .map_or(ReasoningCapabilities::NotConfigurable, |mode| {
             mode.reasoning_capabilities()
         });

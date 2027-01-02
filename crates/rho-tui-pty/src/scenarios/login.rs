@@ -124,7 +124,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     },
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "Paste a key from your Anthropic Console.",
+        text: "Get a key at",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),

@@ -17,12 +17,12 @@ use rho_pull_requests::ScriptedForge;
 use rho_sessions::tools::ui::{Found, WaitingItem, WaitingItemId};
 
 /// The category of a push's `body`, and what the device opens in it.
-fn open(body: &str) -> (String, rho_protocol::SurfacePushContent) {
+fn open(body: &str) -> (String, rho_protocol::PushContent) {
     let mut body: serde_json::Value = serde_json::from_str(body).unwrap();
     let sealed = serde_json::from_value(body["rho"].take()).unwrap();
     // The private half of `OneDevice`'s key.
     let key = "gFeZHu-PHxrxj0qUkdFqHOMz9pXU24442nWXXER44Ps";
-    let opened = rho_protocol::open_surface_push(key, &sealed).unwrap();
+    let opened = rho_protocol::open_push(key, &sealed).unwrap();
     let category = body["aps"]["category"].as_str().unwrap();
     (category.to_owned(), opened)
 }
@@ -65,11 +65,11 @@ async fn what_waits_is_pushed_once_without_its_session_loaded() {
         (
             Grace::Began,
             "rho.surface",
-            rho_protocol::SurfacePushContent::new(
+            rho_protocol::PushContent::Surfaces(rho_protocol::SurfacePush::new(
                 rho_protocol::SessionId::new(session.as_str()),
                 "",
                 "Which store?",
-            )
+            ))
         )
     );
 }
@@ -102,7 +102,11 @@ async fn a_push_that_reached_no_device_lets_the_next_question_try() {
     }
 
     let bodies = sent.sent.lock().unwrap().clone();
-    let asked: Vec<String> = bodies.iter().map(|body| open(body).1.question).collect();
+    let question = |body: &String| match open(body).1 {
+        rho_protocol::PushContent::Surfaces(push) => push.question,
+        other => panic!("a surface's push, not {other:?}"),
+    };
+    let asked: Vec<String> = bodies.iter().map(question).collect();
     assert_eq!(asked, ["lost", "arrives"]);
 }
 

@@ -6,12 +6,13 @@ use rho_providers::{
         builder::{ProviderBuildOptions, ProviderCredential},
         factory::build_sdk_provider_explicit,
         openai::auth::Auth,
+        openai_compatible::CompatibleAuth,
     },
     reasoning::ReasoningLevel,
 };
 use rho_sdk::{
     model::{ContentBlock, Message},
-    CancellationToken, ProviderRequestUsageRecording, SecretString, SessionId,
+    CancellationToken, ProviderRequestUsageRecording, SessionId,
 };
 use serde_json::Value;
 use tokio::{
@@ -129,7 +130,7 @@ async fn a_second_call_reuses_the_first_ones_blocks_on_anthropic() {
     let session = SessionId::new();
     let mut calls = Vec::new();
     for history in histories() {
-        let key = ProviderCredential::AnthropicApiKey(SecretString::new("test-key"));
+        let key = ProviderCredential::OpenAiCompatible(CompatibleAuth::ApiKey("test-key".into()));
         let body = sent("anthropic", "claude-sonnet-4-5", key, &session, &history).await;
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 1);

@@ -9,7 +9,6 @@ use super::{
     agent_rail::{AgentRailTarget, ChildTarget},
     history_cache::HistoryLineSlice,
     notices::Notice,
-    picker::PickerMouseEvent,
     pointer_map::PointerMap,
     render::TRANSCRIPT_LEADING_GUTTER,
     window::Route,
@@ -104,10 +103,8 @@ impl App {
                 self.handle_side_overlay_mouse(kind, side, column, row, now);
                 return Ok(());
             }
-            PointerMap::Picker(hits) => {
-                if let Some(event) = PickerMouseEvent::from_kind(kind, now) {
-                    self.route_picker_mouse(event, column, row, Some(hits));
-                }
+            PointerMap::Picker => {
+                self.handle_picker_mouse(kind, at, now);
                 return Ok(());
             }
             PointerMap::Setup { .. } => {
@@ -121,9 +118,7 @@ impl App {
                     }
                     MouseEventKind::Down(MouseButton::Right) => self.paste_clipboard_text(),
                     MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                        if let Some(event) = PickerMouseEvent::from_kind(kind, now) {
-                            self.route_picker_mouse(event, column, row, None);
-                        }
+                        self.wheel_inline_picker(kind);
                     }
                     _ => {}
                 }
@@ -169,7 +164,7 @@ impl App {
                 } else {
                     1
                 };
-                if self.route_picker_mouse(PickerMouseEvent::Wheel(delta), column, row, None)
+                if self.wheel_inline_picker(kind)
                     || self.handle_palette_mouse(
                         kind,
                         &ctx.palette,

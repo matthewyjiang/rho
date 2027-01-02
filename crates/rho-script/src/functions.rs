@@ -204,6 +204,6 @@ fn made<'v, T: serde::de::DeserializeOwned + schemars::JsonSchema>(
     heap: Heap<'v>,
 ) -> anyhow::Result<Value<'v>> {
     let most = EngineLimits::default().max_heap_bytes;
-    let fields = serde_json::from_str(&to_json_text(fields, most, None)?)?;
+    let fields = serde_json::from_str(&to_json_text(fields, most, /*filter*/ None)?)?;
     Ok(heap.alloc(Thing::of::<T>().call(fields)?))
 }

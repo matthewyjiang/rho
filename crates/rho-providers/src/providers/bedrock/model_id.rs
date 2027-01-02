@@ -5,6 +5,9 @@
 //! profile, and optionally inside an ARN. Model policy (thinking, effort,
 //! catalog metadata) is keyed by the Anthropic id.
 
+/// The provider whose model list says how Claude models think.
+pub(crate) const CLAUDE_LIST: &str = "anthropic";
+
 /// The Anthropic model id `bedrock_id` serves, such as
 /// `claude-sonnet-4-5-20250929` for `us.anthropic.claude-sonnet-4-5-20250929-v1:0`.
 /// `None` for an id that does not name an Anthropic model, such as an

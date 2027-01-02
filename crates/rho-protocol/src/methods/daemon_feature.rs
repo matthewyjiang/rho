@@ -104,8 +104,8 @@ pub enum DaemonFeature {
     /// version ([`crate::RefusedConnection`]). A daemon that does not name
     /// it answers them with [`crate::ErrorCode::MethodNotFound`].
     DaemonUpdate,
-    /// It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`],
-    /// [`super::FORGE_PULL_REQUEST_ACT`] and [`super::FORGE_FETCH`]. A daemon that does not name it answers them
+    /// It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`]
+    /// and [`super::FORGE_FETCH`]. A daemon that does not name it answers them
     /// with [`crate::ErrorCode::MethodNotFound`].
     HostForge,
     /// It marks a question it gave the session that started the asking
@@ -514,7 +514,7 @@ pub enum DaemonFeature {
     /// and which machines still have to stop
     /// ([`super::SharedSetup::stopping`]), and checks what the person saw
     /// ([`super::SharedStopParams::allows`],
-    /// [`super::SharedSetQuery::replaces`]). An earlier daemon leaves the
+    /// `replaces` of [`super::SharedSetParams::Edit`]). An earlier daemon leaves the
     /// first two out and ignores the others.
     ///
     /// # Next major

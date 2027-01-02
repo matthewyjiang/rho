@@ -24,7 +24,7 @@
 //! push tells no one. What the bot asks and what a turn asks have spells of
 //! their own.
 
-use rho_protocol::{self as wire, InputRequestId, PushContent, SessionId};
+use rho_protocol::{self as wire, InputRequestId, PushContent, RequestPush, SessionId};
 
 use rho_bot::asked_by_bot;
 
@@ -34,7 +34,7 @@ use rho_bot::asked_by_bot;
 pub(crate) struct Due {
     pub(crate) session: SessionId,
     pub(crate) request: InputRequestId,
-    /// What the request asked ([`PushContent::fingerprint`]); `None` for an
+    /// What the request asked ([`RequestPush::fingerprint`]); `None` for an
     /// ask JSON cannot hold, whose push then carries no sealed content.
     pub(crate) fingerprint: Option<rho_protocol::AskFingerprint>,
     pub(crate) category: Category,
@@ -195,7 +195,7 @@ impl Due {
     /// The content to seal, titled `title`, cut to fit a notification;
     /// `None` when even cut it does not, or the ask has no fingerprint.
     pub(crate) fn content(&self, title: &str) -> Option<PushContent> {
-        let mut content = PushContent::new(
+        let mut push = RequestPush::new(
             self.session.clone(),
             self.request,
             self.fingerprint.clone()?,
@@ -203,9 +203,9 @@ impl Due {
             &self.question,
         );
         if let Some(choices) = &self.choices {
-            content = content.with_choices(choices.clone());
+            push = push.with_choices(choices.clone());
         }
-        content.fit(rho_protocol::PUSH_CONTENT_MAX_BYTES)
+        PushContent::Request(push).fit(rho_protocol::PUSH_CONTENT_MAX_BYTES)
     }
 }
 

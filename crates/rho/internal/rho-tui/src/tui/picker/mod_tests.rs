@@ -151,74 +151,6 @@ fn literal_filter_matches_typed_text_in_row_order() {
     }
 }
 
-// Covers: the wheel and absolute scrollbar jumps scroll the nav viewport
-// without moving the selection, clamp to the overflow range, and keyboard
-// navigation afterwards brings the window back to the selection with minimal
-// movement.
-// Owner: tui picker nav scroll policy
-#[test]
-fn nav_wheel_scroll_is_independent_of_selection() {
-    let items = (0..20).map(|i| item(&format!("item-{i:02}"))).collect();
-    let mut picker = UiPicker::new("list", items, PickerAction::ViewAgent);
-    let viewport = 5;
-    assert_eq!(picker.nav_window_start(viewport), 0);
-
-    picker.scroll_nav_by(6, viewport);
-    assert_eq!(picker.nav_window_start(viewport), 6);
-    assert_eq!(picker.selected, 0, "wheel must not move the selection");
-
-    picker.scroll_nav_by(100, viewport);
-    assert_eq!(picker.nav_window_start(viewport), 15, "clamps to max start");
-
-    picker.scroll_nav_to(9, viewport);
-    assert_eq!(picker.nav_window_start(viewport), 9);
-    picker.scroll_nav_to(100, viewport);
-    assert_eq!(picker.nav_window_start(viewport), 15);
-    assert_eq!(picker.selected, 0, "jumps keep the selection");
-
-    picker.select_next();
-    assert_eq!(picker.selected, 1);
-    assert_eq!(
-        picker.nav_window_start(viewport),
-        1,
-        "keyboard navigation snaps the window back to the selection"
-    );
-}
-
-// Covers: a click goes to the row last painted, not a newer window that
-// hasn't reached the screen. Headers are not items and clicking pins the view.
-// Owner: picker geometry; the PTY cannot interleave a click before repaint.
-#[test]
-fn click_selects_the_painted_row_and_keeps_its_window() {
-    use super::{input::apply_overlay_pointer, overlay::render_picker_overlay, PickerMouseEvent};
-    let items = (0..60)
-        .map(|i| {
-            let mut it = item(&format!("row-{i}"));
-            it.section = Some("GROUP".into());
-            it
-        })
-        .collect();
-    let mut picker = UiPicker::new("list", items, PickerAction::ViewAgent);
-    let area = ratatui::layout::Rect::new(0, 0, 80, 24);
-    let hits = render_picker_overlay(&picker, area).hits;
-    let nav = hits.layout.nav_body_rect();
-    let click = PickerMouseEvent::Click(std::time::Instant::now());
-    assert_eq!(
-        apply_overlay_pointer(&mut picker, &hits, click, nav.x, nav.y),
-        None
-    );
-
-    let viewport = hits.layout.nav_viewport_rows();
-    picker.scroll_nav_by(3, viewport);
-    let hits = render_picker_overlay(&picker, area).hits;
-    picker.scroll_nav_by(1, viewport);
-    assert_eq!(
-        apply_overlay_pointer(&mut picker, &hits, click, nav.x, nav.y + 1),
-        Some(3)
-    );
-    assert_eq!(picker.nav_window_start(viewport), 3);
-}
-
 // Covers: one wheel step down from no selection is the first row.
 // Owner: pure unit (picker selection)
 #[test]
@@ -255,26 +187,4 @@ fn restore_cursor_keeps_nearby_match_after_removal() {
         "row-07",
         "cursor should advance to the next surviving neighbor"
     );
-}
-
-// Covers: the wrapped-detail cache keys on detail content, so replacing an
-// item's detail in place never serves the previous item's rows.
-// Owner: picker detail layout
-#[test]
-fn detail_cache_refreshes_when_detail_changes_in_place() {
-    let mut first = item("alpha");
-    first.detail = Some("before".into());
-    let mut picker = UiPicker::new("list", vec![first], PickerAction::ViewAgent);
-    let text = |picker: &UiPicker| {
-        picker.wrapped_detail_lines(40)[0]
-            .spans
-            .iter()
-            .map(|span| span.content.to_string())
-            .collect::<String>()
-    };
-    assert_eq!(text(&picker), "before");
-
-    // Same length, same slot: the old length+pointer key would miss this.
-    picker.items[0].detail = Some("after!".into());
-    assert_eq!(text(&picker), "after!");
 }

@@ -276,7 +276,7 @@ pub fn provider_model_capabilities_need_refresh(provider: &str, model: &str) -> 
     }
     let capabilities_are_known = match provider {
         "ollama" => ollama_capabilities_are_known as fn(&CachedCapabilityRow) -> bool,
-        "anthropic" => anthropic_capabilities_are_known,
+        _ if provider::listed_thinking(provider).is_some() => anthropic_capabilities_are_known,
         _ => return false,
     };
     let model = canonicalize_cached_model_id(provider, model);
@@ -299,10 +299,8 @@ fn resolve_capability_row(provider: &str, model: &str) -> Option<CachedCapabilit
 }
 
 fn fallback_capability_model<'a>(provider: &str, model: &'a str) -> Option<&'a str> {
-    match provider {
-        "anthropic" => anthropic::dated_parent_model(model),
-        _ => None,
-    }
+    provider::listed_thinking(provider)?;
+    anthropic::dated_parent_model(model)
 }
 
 struct CachedCapabilityRow {
@@ -472,7 +470,6 @@ async fn fetch_model_records(
         Some(ProviderModelRefreshKind::OpenAi) => {
             records_from_models(fetch_openai_models(provider, store).await?)
         }
-        Some(ProviderModelRefreshKind::Anthropic) => anthropic::fetch(provider, store).await?,
         Some(ProviderModelRefreshKind::Google) => {
             records_from_models(google::fetch(provider, load_api_key_auth(provider, store)?).await?)
         }
@@ -491,9 +488,9 @@ async fn fetch_model_records(
             let api_base = discovery_api_base(descriptor, endpoint)?;
             openai_compatible::fetch_paid(descriptor, auth_mode, api_base, store).await?
         }
-        Some(ProviderModelRefreshKind::AnthropicCompatible) => {
+        Some(ProviderModelRefreshKind::Anthropic) => {
             let api_base = discovery_api_base(descriptor, endpoint)?;
-            anthropic::fetch_compatible(provider, api_base, store).await?
+            anthropic::fetch(provider, api_base, store).await?
         }
         Some(ProviderModelRefreshKind::Bedrock) => {
             bedrock::fetch(provider, auth_mode, endpoint, store).await?

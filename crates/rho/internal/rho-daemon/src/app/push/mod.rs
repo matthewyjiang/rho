@@ -27,9 +27,7 @@ use std::{
 
 use anyhow::Context as _;
 use rho_daemon_link::daemon::DaemonPaths;
-use rho_protocol::{
-    seal_push, seal_surface_push, PushContent, SealedPush, SessionId, SurfacePushContent,
-};
+use rho_protocol::{seal_push, PushContent, SealedPush, SessionId, SurfacePush};
 use rho_sessions::credential_store::DaemonCredentialStore;
 use serde_json::json;
 
@@ -218,13 +216,7 @@ pub(crate) struct Notification {
     /// Which earlier notification it replaces: the last with the same.
     collapse_id: String,
     /// `None` when none fits: the device shows the clear alert alone.
-    content: Option<Content>,
-}
-
-/// What a device opens, by what the notification is about.
-enum Content {
-    Request(PushContent),
-    Surfaces(SurfacePushContent),
+    content: Option<PushContent>,
 }
 
 impl Notification {
@@ -242,7 +234,7 @@ impl Notification {
                     hashed_id(&due.session)
                 }
             },
-            content: due.content(title).map(Content::Request),
+            content: due.content(title),
         }
     }
 
@@ -250,7 +242,7 @@ impl Notification {
     /// `title`. It replaces an earlier one of its kind, never one about a
     /// request, which may be answered from the lock screen.
     pub(crate) fn surfaces(session: SessionId, title: &str, question: &str) -> Self {
-        let content = SurfacePushContent::new(session.clone(), title, question);
+        let content = PushContent::Surfaces(SurfacePush::new(session.clone(), title, question));
         Self {
             // No app offers an action for it: there is no request to answer.
             category: "rho.surface",
@@ -258,9 +250,7 @@ impl Notification {
                 "surfaces of {}",
                 session.as_str()
             )),
-            content: content
-                .fit(rho_protocol::PUSH_CONTENT_MAX_BYTES)
-                .map(Content::Surfaces),
+            content: content.fit(rho_protocol::PUSH_CONTENT_MAX_BYTES),
             session,
         }
     }
@@ -421,12 +411,8 @@ const APNS_MAX_BYTES: usize = 4096;
 /// pass APNs's 4 KB, as with a very long machine name: the device then
 /// shows the clear alert alone rather than nothing.
 fn body(machine: &str, notification: &Notification, key: &str) -> String {
-    let sealed = notification.content.as_ref().map(|content| match content {
-        Content::Request(content) => seal_push(key, content),
-        Content::Surfaces(content) => seal_surface_push(key, content),
-    });
-    let sealed: Option<SealedPush> = sealed.and_then(|sealed| {
-        sealed
+    let sealed: Option<SealedPush> = notification.content.as_ref().and_then(|content| {
+        seal_push(key, content)
             .inspect_err(|error| {
                 tracing::warn!(target: "rho_coding_agent::app::push", "could not seal a push to the device's key: {error}");
             })

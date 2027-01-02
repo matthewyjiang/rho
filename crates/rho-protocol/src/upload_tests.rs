@@ -18,10 +18,7 @@ struct Source {
 impl UploadSource for Source {
     type Reader = &'static [u8];
     fn descriptor(&self) -> UploadFile {
-        UploadFile {
-            bytes: self.bytes,
-            extension: Some("pdf".into()),
-        }
+        UploadFile::new(self.bytes).with_extension(Some("pdf".into()))
     }
     async fn open(self) -> std::io::Result<Self::Reader> {
         Ok(self.contents)
@@ -339,10 +336,7 @@ async fn upload_requires_explicit_support() {
         bytes: 0,
         contents: &[],
     };
-    let manifest = UploadBeginParams {
-        session: SessionId::new("s"),
-        files: vec![file.descriptor()],
-    };
+    let manifest = UploadBeginParams::new(SessionId::new("s"), vec![file.descriptor()]);
     assert!(matches!(
         client
             .upload_attachments(manifest.session.clone(), vec![file], pending(), |_| {})
@@ -607,10 +601,7 @@ async fn upload_cancel_at_eof_does_not_open_the_next_file() {
     impl UploadSource for Eager {
         type Reader = Self;
         fn descriptor(&self) -> UploadFile {
-            UploadFile {
-                bytes: 0,
-                extension: None,
-            }
+            UploadFile::new(0)
         }
         fn open(self) -> impl Future<Output = std::io::Result<Self>> + Send {
             assert!(self.0.is_some(), "opened next file after cancel");

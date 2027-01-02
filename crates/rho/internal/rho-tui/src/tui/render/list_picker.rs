@@ -7,7 +7,9 @@ use super::{styled_line, truncate_one_line, wrap_line_at_whitespace, LineFill};
 use crate::tui::{
     composer_chrome::wrap_footer_parts,
     composer_pointer::{ComposerHit, PickerRowTarget},
-    picker::{label_column_width, picker_item_rows, PickerDetail, RowLayout, RowWidthMode},
+    picker::{
+        detail_lines, label_column_width, picker_item_rows, PickerDetail, RowLayout, RowWidthMode,
+    },
     theme::Theme,
     PickerItem, UiPicker,
 };
@@ -77,7 +79,6 @@ pub(in crate::tui) fn list_picker_frame(
         &matching_indices,
         picker.selected,
         row_layout,
-        /*hovered_row*/ None,
     );
     let said_by_row = item_rows
         .row_items
@@ -200,10 +201,13 @@ fn list_picker_detail_lines(
     if wraps {
         let rows = picker_visible_item_cap(scope_rows, rows, /*detail_rows*/ 1, footer_rows);
         return picker
-            .wrapped_detail_lines(inner_width)
-            .iter()
+            .selected_detail()
+            .map_or_else(
+                || vec![Line::default()],
+                |detail| detail_lines(detail, inner_width.max(1)),
+            )
+            .into_iter()
             .take(rows)
-            .cloned()
             .map(|mut line| {
                 line.spans.insert(0, Span::raw(indent));
                 line

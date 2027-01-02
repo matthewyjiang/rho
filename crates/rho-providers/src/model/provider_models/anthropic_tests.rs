@@ -7,7 +7,7 @@ use crate::{
 
 use super::{
     add_listed_page, finalize_models, model_list_truncated, policy, records_from_listed_models,
-    AnthropicModelsResponse, ListedModelFilter, ModelListContinuation,
+    AnthropicModelsResponse, ModelListContinuation,
 };
 
 fn list_page(id: &str, has_more: bool, last_id: Option<&str>) -> AnthropicModelsResponse {
@@ -29,13 +29,7 @@ fn collect_pages(
         if index >= max_pages {
             return Err(model_list_truncated(max_pages));
         }
-        match add_listed_page(
-            &mut models,
-            "anthropic",
-            page,
-            after_id.as_deref(),
-            ListedModelFilter::ClaudeOnly,
-        ) {
+        match add_listed_page(&mut models, "anthropic", page, after_id.as_deref()) {
             ModelListContinuation::Done => return Ok(finalize_models(models)),
             ModelListContinuation::Next {
                 after_id: next_after_id,
@@ -74,18 +68,13 @@ fn list_payload_keeps_or_defaults_capabilities_for_the_request_builder() {
             {
                 "id": "claude-missing-caps",
                 "display_name": "Missing"
-            },
-            {
-                "id": "not-claude",
-                "display_name": "ignored",
-                "capabilities": {"thinking": {"supported": true}}
             }
         ],
         "has_more": false
     }))
     .unwrap();
 
-    let records = records_from_listed_models("anthropic", response, ListedModelFilter::ClaudeOnly);
+    let records = records_from_listed_models("anthropic", response);
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].model.model, "claude-opus-5");
     assert_eq!(records[0].model.context_window, Some(1_000_000));
@@ -102,29 +91,6 @@ fn list_payload_keeps_or_defaults_capabilities_for_the_request_builder() {
     assert!(
         policy::capabilities_json_is_known(Some(&records[1].raw_json.to_string())),
         "omitted API caps must still count as a known empty object"
-    );
-}
-
-// Covers: Anthropic-compatible hosts keep non-claude ids from /models
-// Owner: anthropic model discovery
-#[test]
-fn compatible_list_keeps_non_claude_ids() {
-    let response: AnthropicModelsResponse = serde_json::from_value(json!({
-        "data": [
-            { "id": "MiniMax-M3", "display_name": "MiniMax-M3" },
-            { "id": "MiniMax-M2.7", "display_name": "MiniMax-M2.7" }
-        ],
-        "has_more": false
-    }))
-    .unwrap();
-
-    let records = records_from_listed_models("minimax", response, ListedModelFilter::All);
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| record.model.model.as_str())
-            .collect::<Vec<_>>(),
-        ["MiniMax-M3", "MiniMax-M2.7"]
     );
 }
 
@@ -210,8 +176,7 @@ fn records_from_page_projects_advertised_reasoning_levels() {
             "has_more": false
         }))
         .unwrap_or_else(|error| panic!("{name}: parse models page: {error}"));
-        let records =
-            records_from_listed_models("anthropic", response, ListedModelFilter::ClaudeOnly);
+        let records = records_from_listed_models("anthropic", response);
         assert_eq!(records.len(), 1, "{name}");
         assert_eq!(records[0].model.reasoning_capabilities, expected, "{name}");
     }

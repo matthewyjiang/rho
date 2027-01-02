@@ -29,11 +29,7 @@ pub trait ForgeService: Send + Sync {
     }
 
     /// Answers `rho/forge/act`.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): rename ForgeService::act_by_host to act once rho/forge/pull_request/act, whose method holds the name, is removed.
-    fn act_by_host(
+    fn act(
         &self,
         caller: Caller,
         params: ForgeActParams,
@@ -82,16 +78,6 @@ pub trait ForgeService: Send + Sync {
         unsupported(FORGE_STATUS)
     }
 
-    /// Answers `rho/forge/pull_request/act`.
-    fn act(
-        &self,
-        caller: Caller,
-        params: ForgePullRequestActParams,
-    ) -> impl Future<Output = Result<ForgePullRequestActResponse, RpcError>> + Send {
-        let _ = (caller, params);
-        unsupported(FORGE_PULL_REQUEST_ACT)
-    }
-
     /// Answers `rho/forge/fetch`.
     fn fetch(
         &self,
@@ -106,12 +92,11 @@ pub trait ForgeService: Send + Sync {
 /// An `rho/forge/*` call whose params decoded.
 pub(crate) enum ForgeCall {
     List(ForgeListParams),
-    ActByHost(ForgeActParams),
+    Act(ForgeActParams),
     Diff(ForgeDiffParams),
     Artifacts(ForgeArtifactsParams),
     Show(ForgeShowParams),
     Status(ForgeStatusParams),
-    Act(ForgePullRequestActParams),
     Fetch(ForgeFetchParams),
 }
 
@@ -124,12 +109,11 @@ impl ForgeCall {
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
             FORGE_LIST => decode_params::<ForgeList>(params).map(Self::List),
-            FORGE_ACT => decode_params::<ForgeAct>(params).map(Self::ActByHost),
+            FORGE_ACT => decode_params::<ForgeAct>(params).map(Self::Act),
             FORGE_DIFF => decode_params::<ForgeDiffMethod>(params).map(Self::Diff),
             FORGE_ARTIFACTS => decode_params::<ForgeArtifacts>(params).map(Self::Artifacts),
             FORGE_SHOW => decode_params::<ForgeShow>(params).map(Self::Show),
             FORGE_STATUS => decode_params::<ForgeStatus>(params).map(Self::Status),
-            FORGE_PULL_REQUEST_ACT => decode_params::<ForgePullRequestAct>(params).map(Self::Act),
             FORGE_FETCH => decode_params::<ForgeFetch>(params).map(Self::Fetch),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -147,18 +131,13 @@ impl ForgeCall {
         let call = caller.clone();
         match self {
             Self::List(params) => call.answer::<ForgeList>(forge.list(caller, params).await),
-            Self::ActByHost(params) => {
-                call.answer::<ForgeAct>(forge.act_by_host(caller, params).await)
-            }
+            Self::Act(params) => call.answer::<ForgeAct>(forge.act(caller, params).await),
             Self::Diff(params) => call.answer::<ForgeDiffMethod>(forge.diff(caller, params).await),
             Self::Artifacts(params) => {
                 call.answer::<ForgeArtifacts>(forge.artifacts(caller, params).await)
             }
             Self::Show(params) => call.answer::<ForgeShow>(forge.show(caller, params).await),
             Self::Status(params) => call.answer::<ForgeStatus>(forge.status(caller, params).await),
-            Self::Act(params) => {
-                call.answer::<ForgePullRequestAct>(forge.act(caller, params).await)
-            }
             Self::Fetch(params) => call.answer::<ForgeFetch>(forge.fetch(caller, params).await),
         }
     }

@@ -7,7 +7,6 @@
 use crate::{openai_compatible_dialect::OpenAiCompatibleDialect, system_one::SystemOneLimits};
 
 pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
-pub(crate) const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
 pub(crate) const GOOGLE_API_KEY_ACCOUNT: &str = "provider:google:api-key";
 pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
 pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
@@ -58,12 +57,7 @@ pub(crate) enum ProviderRuntime {
         auth_mode: OpenAiRuntimeAuth,
     },
     /// Hosts that need a default API base, including first-party Anthropic
-    /// Messages hosts such as MiniMax.
-    ///
-    /// `ProviderRuntime::Anthropic` is pinned to `api.anthropic.com` and has
-    /// no `default_api_base`. Until that runtime grows one, Anthropic-compatible
-    /// vendors stay on this variant so they share endpoint resolution with
-    /// other first-party compatible hosts. `dialect` is only read on the Chat
+    /// Messages hosts. `dialect` is only read on the Chat
     /// Completions construction path.
     OpenAiCompatible {
         dialect: OpenAiCompatibleDialect,
@@ -73,7 +67,6 @@ pub(crate) enum ProviderRuntime {
         /// ignore this and construct as [`OpenAiCompatibleApi`].
         catalog_construction: CatalogConstruction,
     },
-    Anthropic,
     /// Anthropic models on Bedrock: the runtime's Messages API, signed with
     /// SigV4 from AWS CLI credentials.
     Bedrock,
@@ -99,7 +92,6 @@ impl ProviderRuntime {
                 ..
             } => catalog_construction,
             Self::OpenAi { .. }
-            | Self::Anthropic
             | Self::Bedrock
             | Self::Google
             | Self::GithubCopilot
@@ -118,7 +110,6 @@ impl ProviderRuntime {
                 default_api_base, ..
             } => Some(default_api_base),
             Self::OpenAi { .. }
-            | Self::Anthropic
             | Self::Bedrock
             | Self::Google
             | Self::GithubCopilot
@@ -201,6 +192,7 @@ pub(crate) enum UnknownEffortPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProviderModelRefreshKind {
     OpenAi,
+    /// Anthropic `/models` at the resolved API base.
     Anthropic,
     Google,
     GithubCopilot,
@@ -208,11 +200,6 @@ pub(crate) enum ProviderModelRefreshKind {
     /// [`Self::OpenAiCompatible`] minus models models.dev prices at $0 for
     /// input and output.
     OpenAiCompatiblePaid,
-    /// Anthropic `/models` against the descriptor's resolved API base.
-    ///
-    /// Unlike [`Self::Anthropic`], this does not pin `api.anthropic.com` or
-    /// drop non-`claude-` ids.
-    AnthropicCompatible,
     /// Bedrock inference profiles that serve Anthropic models.
     Bedrock,
     /// Native Ollama `/api/tags` + `/api/show`, falling back to `/v1/models`.
@@ -619,10 +606,10 @@ pub use custom_openai_compatible::{
 pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
 pub(crate) use provider_files::{
-    accepts_gzip, extension_name, login_method_name, session_header, shared_api_key_auths,
-    DeclaredThinking, ThinkingLevels,
+    accepts_gzip, extension_name, listed_thinking, login_method_name, session_header,
+    shared_api_key_auths, DeclaredThinking, ThinkingLevels,
 };
-pub use provider_files::{key_page, KeyPage};
+pub use provider_files::{key_page, prompt_cache_ttl, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {

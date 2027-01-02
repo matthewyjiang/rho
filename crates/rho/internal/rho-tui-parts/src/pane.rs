@@ -1,4 +1,5 @@
-//! A docked pane with a header, optional field, footer and scrolling body.
+//! A docked pane with a header, or a bordered box. Both have an optional
+//! field, a footer and a scrolling body.
 use crate::{Action, BarLook, Hits, RowFill, Scroll};
 use ratatui::{
     layout::{Constraint, Layout, Margin, Position, Rect},
@@ -21,9 +22,117 @@ pub struct Pane {
     bar: BarLook,
     header: Rect,
     pointer: Option<Position>,
+    line: Style,
+    /// Cells on each side of the body that a rule covers to meet the border.
+    edge: u16,
 }
 
 impl Pane {
+    /// A bordered box with its title in the top border, so it has no header.
+    /// The caller shortens a title that is too long for `area`.
+    pub fn boxed(
+        frame: &mut Frame<'_>,
+        area: Rect,
+        title: &str,
+        look: PaneLook,
+        pointer: Option<Position>,
+    ) -> Self {
+        frame.render_widget(Clear, area);
+        let mut block = Block::bordered()
+            .border_style(look.line)
+            .style(look.surface);
+        if !title.is_empty() {
+            block = block.title(Span::styled(format!(" {title} "), look.line));
+        }
+        let body = block.inner(area);
+        frame.render_widget(block, area);
+        Self {
+            body,
+            bar: look.bar,
+            header: Rect::default(),
+            pointer,
+            line: look.line,
+            edge: 1,
+        }
+    }
+
+    /// The same pane with `body` for its body, to draw in a part of it alone.
+    pub fn at(&self, body: Rect) -> Self {
+        Self { body, ..*self }
+    }
+
+    /// Takes `rows` off the top of the body, with a rule under them.
+    pub fn above(&mut self, frame: &mut Frame<'_>, rows: u16) -> Rect {
+        let [section, rule, body] = Layout::vertical([
+            Constraint::Length(rows),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(self.body);
+        self.rule(frame, rule);
+        self.body = body;
+        section
+    }
+
+    /// Takes `rows` off the bottom of the body, with a rule over them.
+    pub fn below(&mut self, frame: &mut Frame<'_>, rows: u16) -> Rect {
+        let [body, rule, section] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(1),
+            Constraint::Length(rows),
+        ])
+        .areas(self.body);
+        self.rule(frame, rule);
+        self.body = body;
+        section
+    }
+
+    fn rule(&self, frame: &mut Frame<'_>, row: Rect) {
+        if row.is_empty() {
+            return;
+        }
+        let ends = if self.edge > 0 {
+            ("├", "┤")
+        } else {
+            ("", "")
+        };
+        let text = format!("{}{}{}", ends.0, "─".repeat(row.width.into()), ends.1);
+        let row = Rect::new(
+            row.x - self.edge,
+            row.y,
+            row.width + 2 * self.edge,
+            row.height,
+        );
+        frame.render_widget(Span::styled(text, self.line), row);
+    }
+
+    /// Splits the body, `left` cells wide on its left, by a line that joins
+    /// the rules or borders right above and below it.
+    pub fn columns(&self, frame: &mut Frame<'_>, left: u16) -> [Rect; 2] {
+        let [left, gap, right] = Layout::horizontal([
+            Constraint::Length(left),
+            Constraint::Length(3),
+            Constraint::Fill(1),
+        ])
+        .areas(self.body);
+        if gap.width < 3 || gap.height == 0 {
+            return [left, right];
+        }
+        let x = gap.x + 1;
+        let buffer = frame.buffer_mut();
+        for y in gap.top()..gap.bottom() {
+            buffer[(x, y)].set_symbol("│").set_style(self.line);
+        }
+        let joins = [(gap.y.checked_sub(1), "┬"), (Some(gap.bottom()), "┴")];
+        for (y, join) in joins {
+            let cell = y.and_then(|y| buffer.cell_mut(Position::new(x, y)));
+            if let Some(cell) = cell.filter(|cell| cell.symbol() == "─") {
+                cell.set_symbol(join);
+            }
+        }
+        [left, right]
+    }
+
     pub fn draw(
         frame: &mut Frame<'_>,
         area: Rect,
@@ -51,6 +160,8 @@ impl Pane {
             bar: look.bar,
             pointer,
             header,
+            line: look.line,
+            edge: 0,
         }
     }
 
