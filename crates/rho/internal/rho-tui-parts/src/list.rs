@@ -35,11 +35,13 @@ impl List {
         let active = selected
             .and_then(|at| self.items.get(at))
             .map(|item| item.start..item.end + extra);
-        let visible = scroll.visible(
-            self.height + extra,
-            usize::from(area.height),
-            active.clone(),
-        );
+        let height = usize::from(area.height);
+        // Nothing else can scroll back to the heading above the first item.
+        let reveal = active.clone().map(|item| match selected {
+            Some(0) if item.end <= height => 0..item.end,
+            _ => item,
+        });
+        let visible = scroll.visible(self.height + extra, height, reveal);
         let end = |item: &Range<usize>| {
             item.end
                 + if active.as_ref().is_some_and(|a| item.start >= a.start) {
