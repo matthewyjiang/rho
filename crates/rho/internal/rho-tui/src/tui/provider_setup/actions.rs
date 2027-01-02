@@ -1,4 +1,4 @@
-use super::{form::Form, SaveFailure};
+use super::{form::Form, SaveFailure, SetupFailure};
 use crate::tui::{
     background_tasks::{SessionOutput, TaskId},
     daemon_failure::ask_on,
@@ -59,10 +59,7 @@ impl App {
                 )
             })
         {
-            self.fail_sign_in(
-                "login failed",
-                "Update Rho to use this sign-in method.".into(),
-            );
+            self.report_setup_failure(SetupFailure::Unsupported);
             return Ok(());
         }
         let login = method.kind == SetupKind::Login && method.fields.is_empty();
@@ -106,14 +103,14 @@ impl App {
         &mut self,
         mut form: Box<Form>,
     ) -> anyhow::Result<()> {
-        let link = self.info.session.daemon.connected_link().await?;
-        let params = rho_protocol::ProviderListParams::for_setup(
-            rho_protocol::ClientEnvironment::of_this_process(),
-        );
-        let entries = ask_on::<rho_protocol::methods::ProviderList>(&link, &params)
-            .await?
-            .providers;
-        self.provider_offers = entries;
+        self.provider_offers = match self.fetch_provider_offers().await {
+            Ok(entries) => entries,
+            Err(failure) => {
+                self.report_setup_failure(failure);
+                self.open_provider_form(form);
+                return Ok(());
+            }
+        };
         if let Some(method) = self
             .setup_method(&form.method.target.id)
             .filter(|m| m.target.saved == form.method.target.saved)
@@ -123,10 +120,7 @@ impl App {
             choice.focus_option(choice.options.len() - 1);
             self.show_login_choice(choice, InlineChoicePending::ProviderForm(form));
         } else {
-            self.fail_sign_in(
-                "login failed",
-                "Settings changed elsewhere. Reopen to review before saving.".into(),
-            );
+            self.report_setup_failure(SetupFailure::Changed);
         }
         Ok(())
     }
@@ -286,7 +280,7 @@ impl App {
             }
             Err(SaveFailure::Refused(message)) => form.error = Some((None, message)),
             Err(SaveFailure::Unknown) => {
-                self.fail_sign_in("login failed", "Connection lost while saving; it may still have saved. Check settings before trying again.".into());
+                self.report_setup_failure(SetupFailure::Unconfirmed);
                 if let Some(step) = self.setup_step() {
                     self.open_setup_step(step);
                 }

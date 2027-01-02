@@ -303,10 +303,7 @@ impl App {
                     .selected_by
                     != rho_protocol::StoreSelectedBy::Default
             {
-                self.fail_sign_in(
-                    "login failed",
-                    "Settings changed elsewhere. Reopen to review before saving.".into(),
-                );
+                self.report_setup_failure(super::provider_setup::SetupFailure::Changed);
                 self.open_provider_form(form.clone());
                 return Ok(());
             }

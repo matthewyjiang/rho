@@ -20,13 +20,61 @@ pub(super) enum SaveFailure {
     Unknown,
 }
 
+pub(super) enum SetupFailure {
+    Changed,
+    Unconfirmed,
+    Unsupported,
+    Catalog,
+}
+
 pub(super) struct Loaded {
     purpose: LoginPurpose,
     requested: Option<String>,
-    result: anyhow::Result<Vec<ProviderEntry>>,
+    result: Result<Vec<ProviderEntry>, SetupFailure>,
 }
 
 impl App {
+    pub(super) fn report_setup_failure(&mut self, failure: SetupFailure) {
+        let (notice, transcript) = match failure {
+            SetupFailure::Changed => (
+                "Settings changed elsewhere. Reopen to review before saving.",
+                "could not save provider settings: settings changed elsewhere; reopen to review before saving",
+            ),
+            SetupFailure::Unconfirmed => (
+                "Connection lost while saving; it may still have saved. Check settings before trying again.",
+                "could not confirm provider settings: connection lost while saving; it may still have saved, so check settings before trying again",
+            ),
+            SetupFailure::Unsupported => (
+                "Update Rho to use this sign-in method.",
+                "could not start sign-in: update Rho to use this sign-in method",
+            ),
+            SetupFailure::Catalog => (
+                "Couldn't load providers. Try again.",
+                "could not load providers: Rho did not return the list; try again",
+            ),
+        };
+        self.note_in_setup(super::setup_screen::NoticeTone::Error, notice.into());
+        self.insert_entry(&super::Entry::Error(transcript.into()));
+        self.set_status("login failed");
+    }
+
+    fn fetch_provider_offers(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<ProviderEntry>, SetupFailure>> + use<> {
+        let link = self.info.session.daemon.connected_link();
+        async move {
+            let link = link.await.map_err(|_| SetupFailure::Catalog)?;
+            let params = ProviderListParams::for_setup(ClientEnvironment::of_this_process());
+            match ask_on::<ProviderList>(&link, &params).await {
+                Ok(response) => Ok(response.providers),
+                Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
+                    Ok(Vec::new())
+                }
+                Err(_) => Err(SetupFailure::Catalog),
+            }
+        }
+    }
+
     pub(super) fn load_providers(&mut self, purpose: LoginPurpose, requested: Option<String>) {
         self.tasks.abort(|id| *id == TaskId::Providers);
         self.provider_offers.clear();
@@ -34,29 +82,15 @@ impl App {
             InlineChoice::notice("Connecting…", ""),
             InlineChoicePending::Providers,
         );
-        let link = self.info.session.daemon.connected_link();
-        self.tasks.spawn(
-            TaskId::Providers,
-            async move {
-                let link = link.await?;
-                let params = ProviderListParams::for_setup(ClientEnvironment::of_this_process());
-                match ask_on::<ProviderList>(&link, &params).await {
-                    Ok(response) => Ok(response.providers),
-                    Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
-                        Ok(Vec::new())
-                    }
-                    Err(error) => Err(error.into()),
-                }
-            },
-            move |result| {
-                SessionOutput::Providers(Loaded {
-                    purpose,
-                    requested,
-                    result: result.unwrap_or_else(|e| Err(e.into())),
-                })
-                .into()
-            },
-        );
+        let offers = self.fetch_provider_offers();
+        self.tasks.spawn(TaskId::Providers, offers, move |result| {
+            SessionOutput::Providers(Loaded {
+                purpose,
+                requested,
+                result: result.unwrap_or(Err(SetupFailure::Catalog)),
+            })
+            .into()
+        });
     }
 
     pub(super) async fn providers_loaded(
@@ -70,8 +104,8 @@ impl App {
         }
         let entries = match loaded.result {
             Ok(entries) => entries,
-            Err(error) => {
-                self.fail_sign_in("login failed", error.to_string());
+            Err(failure) => {
+                self.report_setup_failure(failure);
                 self.show_login_choice(
                     InlineChoice::new(
                         "Select provider to login",
@@ -89,6 +123,7 @@ impl App {
                 return Ok(());
             }
         };
+        self.input_ui.set_composer(ComposerMode::Input);
         if !entries.iter().any(|entry| entry.setup.is_some()) {
             if let Some(value) = loaded.requested {
                 return self
@@ -200,10 +235,7 @@ impl App {
             offer.purpose,
             SetupPurpose::Conversation | SetupPurpose::Decision
         ) {
-            self.fail_sign_in(
-                "login failed",
-                "Update Rho to use this sign-in method.".into(),
-            );
+            self.report_setup_failure(SetupFailure::Unsupported);
             return Ok(true);
         }
         let mut items = offer
