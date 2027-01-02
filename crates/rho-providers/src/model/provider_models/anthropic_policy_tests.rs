@@ -21,7 +21,7 @@ fn missing_or_non_object_capabilities_become_empty_object() {
         matches!(
             AnthropicModelCapabilities::from_value(&capabilities_json(None))
                 .unwrap()
-                .thinking_mode("claude-haiku-4-5"),
+                .thinking_mode("anthropic", "claude-haiku-4-5"),
             AnthropicThinkingMode::Unknown {
                 off: OffThinking::Omit
             }

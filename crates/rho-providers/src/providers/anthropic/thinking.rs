@@ -5,7 +5,7 @@ use crate::{
     reasoning::ReasoningLevel,
 };
 
-use super::ANTHROPIC_ANSWER_RESERVE_TOKENS;
+use super::{super::bedrock::CLAUDE_LIST, ANTHROPIC_ANSWER_RESERVE_TOKENS};
 
 /// Construction-time thinking source for one Anthropic model.
 ///
@@ -56,8 +56,8 @@ impl ThinkingSource {
 }
 
 fn thinking_mode_for_provider(provider: &str, model: &str) -> Option<AnthropicThinkingMode> {
-    if provider == "anthropic" {
-        return provider_models::cached_anthropic_thinking_mode(model);
+    if crate::provider::listed_thinking(provider).is_some() {
+        return provider_models::cached_anthropic_thinking_mode(provider, model);
     }
     if crate::provider::provider_descriptor(provider)
         .is_some_and(|descriptor| descriptor.runtime == crate::provider::ProviderRuntime::Bedrock)
@@ -67,7 +67,7 @@ fn thinking_mode_for_provider(provider: &str, model: &str) -> Option<AnthropicTh
         // Without one, a level leaves the model's default rather than
         // guessing a thinking protocol the model may refuse.
         return Some(
-            provider_models::cached_anthropic_thinking_mode(model).unwrap_or(
+            provider_models::cached_anthropic_thinking_mode(CLAUDE_LIST, model).unwrap_or(
                 AnthropicThinkingMode::Unknown {
                     off: OffThinking::Omit,
                 },

@@ -24,6 +24,7 @@ pub(crate) static THINGS: LazyLock<Vec<Thing>> = LazyLock::new(|| {
         Thing::of::<Account>(),
         Thing::of::<Level>().first("level"),
         Thing::of::<Effort>(),
+        Thing::of::<ListedThinking>(),
         Thing::of::<Limits>(),
     ]
 });
@@ -92,6 +93,8 @@ pub struct Provider {
     pub thinking: Option<Vec<Call<Level>>>,
     /// Where to place the reasoning level in requests when levels come from models.dev.
     pub effort: Option<Call<Effort>>,
+    /// Use when the provider's own model list reports each model's reasoning capabilities (as Anthropic's does) instead of models.dev.
+    pub listed_thinking: Option<Call<ListedThinking>>,
     /// Where requests include reasoning from earlier assistant messages.
     #[serde(default)]
     pub past_thinking: PastThinking,
@@ -107,6 +110,8 @@ pub struct Provider {
     /// URL paths under `url` that accept gzip-compressed request bodies.
     #[serde(default)]
     pub gzip: Vec<String>,
+    /// How many seconds the provider keeps a cached prompt after its last use.
+    pub prompt_cache_seconds: Option<u32>,
 }
 
 /// API wire format used for provider requests.
@@ -298,6 +303,20 @@ pub struct Account {
     pub device: String,
     /// URL that issues and refreshes access tokens.
     pub token: String,
+}
+
+/// Reads reasoning capabilities from the provider's model list and fills in whether reasoning can be turned off when the list omits it.
+///
+/// Each entry matches that exact model ID and longer IDs that continue with `-` (for example, `claude-opus-5` matches `claude-opus-5-20260724` but not `claude-opus-50`). When more than one entry matches, the longest prefix wins.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename = "listed_thinking", deny_unknown_fields)]
+pub struct ListedThinking {
+    /// Model ID prefixes whose reasoning can be turned off when the provider's model list doesn't say.
+    #[serde(default)]
+    pub can_turn_off: Vec<String>,
+    /// Model ID prefixes whose reasoning is always on when the provider's model list doesn't say.
+    #[serde(default)]
+    pub always_on: Vec<String>,
 }
 
 /// Endpoint and parser for reading remaining plan quota.

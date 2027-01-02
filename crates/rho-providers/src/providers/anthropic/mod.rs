@@ -91,24 +91,7 @@ impl AnthropicProvider {
         self.max_tokens_override = Some(tokens);
     }
 
-    /// First-party Anthropic API.
-    pub(crate) fn new_with_transport(
-        model: String,
-        api_key: String,
-        client: reqwest::Client,
-        api_base: String,
-    ) -> Self {
-        Self::with_cold_max_tokens(
-            model,
-            api_key,
-            client,
-            api_base,
-            "anthropic",
-            ANTHROPIC_COLD_CATALOG_MAX_TOKENS,
-        )
-    }
-
-    /// Hosted Anthropic Messages adapter registered under `identity_provider`.
+    /// Anthropic Messages adapter registered under `identity_provider`.
     pub(crate) fn new_with_identity(
         model: String,
         api_key: String,
@@ -116,52 +99,11 @@ impl AnthropicProvider {
         api_base: String,
         identity_provider: &'static str,
     ) -> Self {
-        Self::with_cold_max_tokens(
-            model,
-            api_key,
-            client,
-            api_base,
-            identity_provider,
-            DEFAULT_MAX_TOKENS,
-        )
-    }
-
-    /// Anthropic models on Bedrock, registered under `identity_provider`.
-    pub(crate) fn new_bedrock(
-        model: String,
-        client: reqwest::Client,
-        transport: super::bedrock::BedrockTransport,
-        identity_provider: &'static str,
-    ) -> Self {
-        let mut provider = Self::with_cold_max_tokens(
-            model,
-            String::new(),
-            client,
-            String::new(),
-            identity_provider,
-            DEFAULT_MAX_TOKENS,
-        );
-        provider.bedrock = Some(transport);
-        provider
-    }
-
-    /// Replaces the built-in endpoint allowlist for Messages request bodies.
-    pub(crate) fn with_request_compression(
-        mut self,
-        compression: super::request_body::EndpointCompression,
-    ) -> Self {
-        self.compression = compression;
-        self
-    }
-
-    fn with_cold_max_tokens(
-        model: String,
-        api_key: String,
-        client: reqwest::Client,
-        api_base: String,
-        identity_provider: &'static str,
-        cold_max_tokens: u32,
-    ) -> Self {
+        // Until a limit is known: every model of such a list takes this much.
+        let cold_max_tokens = match crate::provider::listed_thinking(identity_provider) {
+            Some(_) => ANTHROPIC_COLD_CATALOG_MAX_TOKENS,
+            None => DEFAULT_MAX_TOKENS,
+        };
         Self {
             client,
             api_key,
@@ -176,6 +118,33 @@ impl AnthropicProvider {
             thinking_budget_ceiling: OnceLock::new(),
             bedrock: None,
         }
+    }
+
+    /// Anthropic models on Bedrock, registered under `identity_provider`.
+    pub(crate) fn new_bedrock(
+        model: String,
+        client: reqwest::Client,
+        transport: super::bedrock::BedrockTransport,
+        identity_provider: &'static str,
+    ) -> Self {
+        let mut provider = Self::new_with_identity(
+            model,
+            String::new(),
+            client,
+            String::new(),
+            identity_provider,
+        );
+        provider.bedrock = Some(transport);
+        provider
+    }
+
+    /// Replaces the built-in endpoint allowlist for Messages request bodies.
+    pub(crate) fn with_request_compression(
+        mut self,
+        compression: super::request_body::EndpointCompression,
+    ) -> Self {
+        self.compression = compression;
+        self
     }
 
     /// The Anthropic id that keys model policy: the model itself, or the one

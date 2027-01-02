@@ -153,7 +153,7 @@ fn anthropic_dated_snapshots_reuse_the_parent_alias_for_freshness_and_pickers() 
 
         let expected_mode = anthropic_thinking_mode_from_value("claude-opus-5", &caps).unwrap();
         assert_eq!(
-            cached_anthropic_thinking_mode("claude-opus-5-20260724"),
+            cached_anthropic_thinking_mode("anthropic", "claude-opus-5-20260724"),
             Some(expected_mode)
         );
     });

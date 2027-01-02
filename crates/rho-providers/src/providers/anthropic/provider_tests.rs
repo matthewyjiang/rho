@@ -452,11 +452,12 @@ fn cold_catalog_max_tokens_depends_on_provider_construction() {
             },
         )
     };
-    let first_party = AnthropicProvider::new_with_transport(
+    let first_party = AnthropicProvider::new_with_identity(
         "claude-opus-5-5".into(),
         "key".into(),
         provider_client(),
         "https://example.test/v1".into(),
+        "anthropic",
     );
     let hosted = AnthropicProvider::new_with_identity(
         "minimax-m3".into(),

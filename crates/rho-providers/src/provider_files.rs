@@ -1,10 +1,10 @@
 //! Built-in providers, read from `providers/*.star`.
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{collections::BTreeMap, sync::LazyLock, time::Duration};
 
 use rho_script::{
     language::{
-        Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, Login, PastThinking, Provider,
-        ToolCalls,
+        Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, ListedThinking, Login,
+        PastThinking, Provider, ToolCalls,
     },
     Call,
 };
@@ -22,6 +22,10 @@ use crate::{
 };
 
 const FILES: &[(&str, &str)] = &[
+    (
+        "anthropic.star",
+        include_str!("../providers/anthropic.star"),
+    ),
     (
         "kimi-code.star",
         include_str!("../providers/kimi-code.star"),
@@ -159,8 +163,24 @@ fn read(name: &'static str, source: &'static str) -> anyhow::Result<Vec<Declared
     extension.providers.into_iter().map(named).collect()
 }
 
+/// What a provider's file says of a model list that tells how each model
+/// thinks. `None` if its list doesn't.
+pub(crate) fn listed_thinking(provider: &str) -> Option<&'static ListedThinking> {
+    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
+    declared.listed_thinking.as_ref().map(|Call(listed)| listed)
+}
+
+/// How long a provider keeps a prompt cached after its last use, if its file
+/// says.
+pub fn prompt_cache_ttl(provider: &str) -> Option<Duration> {
+    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
+    let seconds = declared.prompt_cache_seconds?;
+    Some(Duration::from_secs(seconds.into()))
+}
+
 /// Whether a provider's file says that this address reads gzip bodies.
-pub(crate) fn accepts_gzip(url: &str) -> bool {
+pub(crate) fn accepts_gzip(url: &url::Url) -> bool {
+    let url = &url[..url::Position::AfterPath];
     DECLARED.iter().any(|provider| {
         url.strip_prefix(&provider.url)
             .is_some_and(|path| provider.gzip.iter().any(|gzip| gzip == path))
@@ -275,7 +295,7 @@ impl Declared {
                 OpenAiCompatibleApi::ChatCompletions,
             ),
             Format::Anthropic => (
-                Some(ProviderModelRefreshKind::AnthropicCompatible),
+                Some(ProviderModelRefreshKind::Anthropic),
                 OpenAiCompatibleApi::AnthropicMessages,
             ),
             // Its models answer questions and are listed apart from chat.
@@ -340,6 +360,8 @@ impl Declared {
                 Some(DeclaredThinking::Effort(effort)) if effort.off_as_none => {
                     CatalogReasoningPolicy::OffAsNone
                 }
+                // Its own list knows better than models.dev.
+                None if self.listed_thinking.is_some() => CatalogReasoningPolicy::Unknown,
                 _ => CatalogReasoningPolicy::ExactAdvertised,
             },
             default_model: self.default_model.as_deref(),

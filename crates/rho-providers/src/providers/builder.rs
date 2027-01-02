@@ -27,7 +27,6 @@ use crate::{
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
 const OPENAI_CODEX_API_BASE: &str = "https://chatgpt.com/backend-api/codex";
-const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com/v1";
 const XAI_API_BASE: &str = "https://api.x.ai/v1";
 
 /// Provider construction values derived explicitly from application config.
@@ -220,7 +219,6 @@ pub enum ProviderCredential {
     OpenAi {
         auth: Auth,
     },
-    AnthropicApiKey(SecretString),
     GoogleApiKey(SecretString),
     GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
@@ -260,7 +258,6 @@ impl fmt::Debug for ProviderCredential {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self {
             Self::OpenAi { .. } => "openai",
-            Self::AnthropicApiKey(_) => "anthropic-api-key",
             Self::GoogleApiKey(_) => "google-api-key",
             Self::GitHubCopilot(_) => "github-copilot",
             Self::Xai(_) => "xai",
@@ -328,15 +325,6 @@ impl ProviderBuilder {
                     self.options.hosted_web_search,
                     self.options.async_tools,
                 )))
-            }
-            (ProviderRuntime::Anthropic, ProviderCredential::AnthropicApiKey(api_key)) => {
-                let provider = AnthropicProvider::new_with_transport(
-                    self.options.model,
-                    api_key.into_secret(),
-                    client,
-                    endpoint.unwrap_or_else(|| ANTHROPIC_API_BASE.into()),
-                );
-                Ok(Arc::new(provider))
             }
             (
                 ProviderRuntime::Bedrock,

@@ -63,7 +63,6 @@ impl ProviderLimits {
             Ok(ProviderCredential::OpenAiCompatible(auth)) => Ok(Some(LimitsLogin(auth))),
             Ok(
                 ProviderCredential::OpenAi { .. }
-                | ProviderCredential::AnthropicApiKey(_)
                 | ProviderCredential::GoogleApiKey(_)
                 | ProviderCredential::GitHubCopilot(_)
                 | ProviderCredential::Xai(_)

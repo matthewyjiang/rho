@@ -22,7 +22,7 @@ use crate::{
 
 mod model_id;
 
-pub(crate) use model_id::anthropic_model_id;
+pub(crate) use model_id::{anthropic_model_id, CLAUDE_LIST};
 
 /// The Messages API path on the Bedrock runtime.
 const MESSAGES_PATH: &str = "/anthropic/v1/messages";

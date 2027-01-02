@@ -37,7 +37,6 @@ pub(super) fn key(
             let hint = hint.unwrap_or("Get a key at");
             format!("{hint} {url}")
         }
-        ("anthropic", _) => "Paste a key from your Anthropic Console.".into(),
         ("openai", _) => "Paste a key from the OpenAI API platform.".into(),
         ("aws-bedrock", _) => "Paste an Amazon Bedrock API key.".into(),
         _ if optional => "Ask the server owner if a key is needed.".into(),

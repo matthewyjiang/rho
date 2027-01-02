@@ -77,11 +77,6 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                 };
                 Ok(ProviderCredential::OpenAi { auth: openai_auth })
             }
-            ProviderRuntime::Anthropic => {
-                Ok(ProviderCredential::AnthropicApiKey(SecretString::new(
-                    load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
-                )))
-            }
             ProviderRuntime::Bedrock => {
                 let environment = AwsEnvironmentCredential::of_store(self.store.as_ref());
                 Ok(ProviderCredential::Aws(match selected.auth_kind {
