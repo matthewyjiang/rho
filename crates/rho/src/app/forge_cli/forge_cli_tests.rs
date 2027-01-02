@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
+use rho_protocol::forge_adapter::REFERENCE_MAX_CHARS;
 use rho_tui_pty::write_program;
 
 const URL: &str = "https://git.example.com/team/app/pulls/12";
@@ -31,7 +32,82 @@ async fn checked_against(reference: &str, body: &str) -> Report {
     let config = AdapterConfig::new(vec!["~/adapter".to_owned()], BTreeMap::new()).unwrap();
     let login = Arc::new(UserLogin::given(login));
     let adapter = Source::program("git.example.com".to_owned(), config, login);
-    check(&adapter, reference, &["ghe.example.com".to_owned()]).await
+    check(&adapter, reference, &[]).await
+}
+
+/// What a check of a script that connects git.example.com finds, next to
+/// the forges of a new home and a GitHub Enterprise host's. `says` is what it
+/// declares of its host, and its `resolve` names a pull request for anything.
+async fn checked_script(reference: &str, says: &str) -> Report {
+    let dir = TempDir::new().unwrap();
+    let named = r#"{"repo": {"owner": "team", "name": "app"}, "number": 12}"#;
+    let file = dir.path().join("review.star");
+    let source = format!(
+        r#"extension(
+    name = "Review",
+    version = "1",
+    api = "experimental-1",
+    runs = ["sh"],
+    git_hosts = {{"git.example.com": {{"name": "Review"{says}}}}},
+)
+
+def branch(ask):
+    return None
+
+def summary(ask):
+    return {named} | {{"title": "Fix", "url": "{URL}", "state": "open"}}
+
+def resolve(ask):
+    return {named}
+"#
+    );
+    std::fs::write(&file, source).unwrap();
+    let home = dir.path().to_str().unwrap();
+    let login = [("HOME", home), ("PATH", "/usr/bin:/bin")];
+    let login = login.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let login = Arc::new(UserLogin::given(login.into_iter().collect()));
+    let host = "git.example.com";
+    let forges = toml_edit::de::from_str(r#""ghe.example.com".gh = "gh""#).unwrap();
+    let others = other_hosts(host, forges, &dir.path().join(".rho"), &login)
+        .await
+        .unwrap();
+    let script = script(file.to_str().unwrap(), host).unwrap();
+    check(&Source::script(script, login), reference, &others).await
+}
+
+// Covers: a link on a host another forge serves, built in, an extension's or
+// with an entry, fails the check for that reason, and not because the script
+// doesn't claim it. The daemon never asks the script about one, though its
+// `link_hosts` name the host.
+// Owner: rho forge check
+#[tokio::test]
+async fn a_link_on_another_forges_host_is_never_the_scripts() {
+    for host in ["github.com", "gitlab.com", "gitea.com", "ghe.example.com"] {
+        let report = checked_script(
+            &format!("https://{host}/reviews/12"),
+            &format!(r#", "link_hosts": ["{host}"]"#),
+        )
+        .await;
+        let ran: Vec<(&str, usize)> = report
+            .calls
+            .iter()
+            .map(|call| (call.name.as_str(), call.findings.wrong.len()))
+            .collect();
+        assert_eq!(ran, [("describe", 1), ("pull request", 1)], "{host}");
+        assert!(!report.unresolved, "{host}");
+    }
+}
+
+// Covers: a `resolve` that rho never asks, because nothing says what it
+// reads, is a warning and doesn't fail the check.
+// Owner: rho forge check
+#[tokio::test]
+async fn a_resolve_nothing_leads_to_is_warned_about() {
+    for (says, warnings) in [("", 1), (r#", "reference_pattern": "PR-[0-9]+""#, 0)] {
+        let report = checked_script(URL, says).await;
+        assert_eq!(report.calls[0].findings.ignored.len(), warnings, "{says}");
+        assert_eq!(report.wrong(), 0, "{says}: {report}");
+    }
 }
 
 /// A summary's fields, with `more`.
@@ -134,7 +210,7 @@ esac"#,
 // the adapter claims through `resolve` alone, though rho's own forms would
 // read its URL as another repository's, and only one it doesn't claim by
 // those forms. A `resolve` that names nothing, or a reference that is
-// neither or on a host another forge serves, fails the check.
+// neither or too long to ask about, fails the check.
 // Owner: rho forge check
 #[tokio::test]
 async fn a_claimed_reference_is_checked_as_resolve_reads_it() {
@@ -143,6 +219,7 @@ async fn a_claimed_reference_is_checked_as_resolve_reads_it() {
     let nothing = r#"{"repo":{"owner":"team","name":"app"},"number":0}"#;
     let no_branch = format!("branch {NO_BRANCH}");
     let right = ["describe", "resolve", "summary", no_branch.as_str()];
+    let too_long = format!("PR-{}", "1".repeat(REFERENCE_MAX_CHARS));
     for (reference, resolved, calls, wrong) in [
         (bitbucket, named, &right[..], None),
         ("https://review.example.com/#/PR-12", named, &right, None),
@@ -156,7 +233,7 @@ async fn a_claimed_reference_is_checked_as_resolve_reads_it() {
             Some("pull request"),
         ),
         (
-            "https://ghe.example.com/reviews/12",
+            too_long.as_str(),
             named,
             &["describe", "pull request"],
             Some("pull request"),

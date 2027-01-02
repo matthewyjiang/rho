@@ -8,7 +8,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    forge_adapter::{read_description, read_detail, read_summary},
+    forge_adapter::{read_description, read_detail, read_summary, REFERENCE_MAX_CHARS},
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
     ClientEnvironment, PullRequestDetail, PullRequestMergeable, PullRequestRepoHead,
     PullRequestReview, PullRequestRollup, PullRequestSummary, PullRequestTrouble,
@@ -1215,10 +1215,10 @@ async fn a_linked_pull_request_reads_through_its_hosts_adapter() {
 // Covers: a link on an adapter's link hosts, or an id its pattern matches,
 // names the pull request its `resolve` gives, on the adapter's host; a
 // look-alike host isn't claimed; a claimed reference `resolve` answers null
-// for is not found, never read as GitHub's; one two adapters claim is
-// refused; other references keep rho's own forms. The link keeps the URL
-// given only when no query or fragment, which may name the pull request, is
-// cut from it.
+// for is not found, never read as GitHub's; one two adapters claim, or too
+// long to ask about, is refused; other references keep rho's own forms. The
+// link keeps the URL given only when no query or fragment, which may name the
+// pull request, is cut from it.
 // Owner: PR service
 #[tokio::test]
 async fn an_adapter_resolves_the_references_it_claims() {
@@ -1257,6 +1257,7 @@ esac"#
         "https://git.example.com/team/app#123",
     );
 
+    let too_long = format!("PR-{}", "1".repeat(REFERENCE_MAX_CHARS));
     for (reference, expected) in [
         (
             " https://code.review.example.com/reviews/PR-123 ",
@@ -1272,6 +1273,7 @@ esac"#
             "https://evilreview.example.com/team/app/pull/5",
             Err("invalid"),
         ),
+        (too_long.as_str(), Err("invalid")),
         ("PR-404", Err("not found")),
         ("PR-95", Err("invalid")),
         (

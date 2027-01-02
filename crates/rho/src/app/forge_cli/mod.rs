@@ -4,7 +4,7 @@
 
 mod format;
 
-use std::{collections::BTreeMap, fmt, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, fmt, path::Path, sync::Arc, time::Instant};
 
 use anyhow::{anyhow, bail, Context as _};
 use rho_protocol::{
@@ -30,7 +30,7 @@ use rho_pull_requests::{
         host::HostScript,
         too_long, web_host, Links,
     },
-    url_on_adapter, PrId, GITHUB,
+    url_on_adapter, ForgeRegistry, PrId,
 };
 use rho_pull_requests::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig};
 use rho_sessions::app::read_config_file;
@@ -59,14 +59,11 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let forges = read_config_file()
         .context("could not read config.toml")?
         .forges;
-    let others: Vec<String> = std::iter::once(GITHUB)
-        .chain(forges.iter().map(|(named, _)| named))
-        .filter(|named| *named != host)
-        .map(str::to_owned)
-        .collect();
     let login = Arc::new(UserLogin::of_this_account(
         rho_sessions::caller_context::SESSION_NAMES,
     ));
+    let rho_home = rho_other_agents::paths::rho_dir()?;
+    let others = other_hosts(&host, forges.clone(), &rho_home, &login).await?;
     let source = match command.as_slice() {
         [file] if file.ends_with(".star") => Source::script(script(file, &host)?, login),
         _ => {
@@ -97,6 +94,32 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
         1 => bail!("the adapter has 1 problem"),
         wrong => bail!("the adapter has {wrong} problems"),
     }
+}
+
+/// The hosts another forge than the one of `host` serves, as the daemon has
+/// them with `forges` and the extensions that are on in `rho_home`.
+async fn other_hosts(
+    host: &str,
+    forges: ForgesConfig,
+    rho_home: &Path,
+    login: &Arc<UserLogin>,
+) -> anyhow::Result<Vec<String>> {
+    let scripts = rho_sessions::extensions::host_scripts(rho_home)
+        .context("could not read the Git host extensions")?;
+    let trusted = ForgeRegistry::for_daemon(Arc::clone(login))
+        .following(Box::new(move || {
+            Box::pin(std::future::ready(forges.clone()))
+        }))
+        .with_scripts(Box::new(move || {
+            Box::pin(std::future::ready(scripts.clone()))
+        }))
+        .trusted()
+        .await;
+    Ok(trusted
+        .into_iter()
+        .map(|served| served.host)
+        .filter(|named| named != host)
+        .collect())
 }
 
 /// What the script `file` says of `host`.
@@ -255,8 +278,18 @@ impl Check<'_> {
         report: &mut Report,
     ) -> Option<PrId> {
         let reference = reference.trim();
-        let others = web_host(reference).is_some_and(|host| self.others.contains(&host));
-        if others || !offers.links.claims(reference) {
+        let elsewhere = web_host(reference).filter(|host| self.others.contains(host));
+        if let Some(host) = elsewhere {
+            report.calls.push(Call {
+                name: "pull request".to_owned(),
+                said: reference.to_owned(),
+                findings: wrong(format!(
+                    "{host} is already handled by another forge, so rho never passes links there to this adapter"
+                )),
+            });
+            return None;
+        }
+        if !offers.links.claims(reference) {
             report.unresolved = offers.links != Links::default();
             let named = url_on_adapter(reference).filter(|named| named.pr.repo.host == self.host);
             if named.is_none() {
@@ -264,7 +297,7 @@ impl Check<'_> {
                     name: "pull request".to_owned(),
                     said: reference.to_owned(),
                     findings: wrong(format!(
-                        "it is no URL on {} that ends in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12, and the daemon wouldn't ask this adapter's `resolve` about it: `link_hosts` and `reference_pattern` don't claim it, or its host has a forge of its own",
+                        "not a URL on {} ending in /pull/12, /pulls/12, /merge_requests/12 or /pull-requests/12, and neither `link_hosts` nor `reference_pattern` matches it, so rho would not call this adapter's `resolve`",
                         self.host
                     )),
                 });
@@ -317,11 +350,21 @@ impl Check<'_> {
                         .to_owned(),
                 );
             }
-            let links_without_resolve = !description.verbs.contains(&OrLater::Known(OptionalVerb::Resolve))
-                && (!description.link_hosts.is_empty() || description.reference_pattern.is_some());
-            if links_without_resolve {
+            let resolves = description
+                .verbs
+                .contains(&OrLater::Known(OptionalVerb::Resolve));
+            let claims =
+                !description.link_hosts.is_empty() || description.reference_pattern.is_some();
+            if claims && !resolves {
                 call.findings.wrong.push(
                     "`link_hosts` and `reference_pattern` need the verb `resolve`, which reads what they claim"
+                        .to_owned(),
+                );
+            }
+            // No mistake in a script with several hosts, which share it.
+            if resolves && !claims {
+                call.findings.ignored.push(
+                    "`resolve`: rho will never call it because neither `link_hosts` nor `reference_pattern` declares what it matches"
                         .to_owned(),
                 );
             }
