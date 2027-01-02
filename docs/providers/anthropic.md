@@ -45,13 +45,13 @@ Environment variables are CI/development escape hatches and override stored cred
 Anthropic can refresh its provider model list through `/refresh-models`. Switch to an Anthropic model with:
 
 ```text
-/model anthropic/claude-sonnet-4-5
+/model anthropic/claude-sonnet-5-6
 ```
 
 For a non-interactive run, pass the matching provider, auth mode, and model. These flags also update the persistent default:
 
 ```bash
-rho --provider anthropic --auth anthropic-api-key --model claude-sonnet-4-5 run "hello"
+rho --provider anthropic --auth anthropic-api-key --model claude-sonnet-5-6 run "hello"
 ```
 
 Provide `ANTHROPIC_API_KEY` in the automation environment or log in once through the TUI so Rho can read the stored key.
