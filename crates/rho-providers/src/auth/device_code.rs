@@ -6,7 +6,7 @@ use tokio::time::{sleep, Instant};
 
 const SLOW_DOWN_INCREMENT: Duration = Duration::from_secs(5);
 
-/// RFC 8628 device-authorization start payload shared by xAI, Kimi, and GitHub.
+/// RFC 8628 device-authorization start payload shared by xAI, GitHub and accounts in files.
 #[derive(Deserialize)]
 pub(super) struct DeviceCodeResponse {
     pub device_code: Option<String>,

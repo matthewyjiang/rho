@@ -11,6 +11,7 @@ extension(
         # The plan has no prices of its own: "k3" counts as "kimi-k3" of the API.
         prices = {"catalog": "moonshotai", "prefix": "kimi-"},
         effort = {"field": "reasoning_effort", "send_unknown": ["*"]},
+        login_entry = "moonshot",
         logins = [account(
             id = "kimi-oauth",
             env = "KIMI_ACCESS_TOKEN",

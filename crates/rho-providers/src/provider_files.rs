@@ -158,6 +158,8 @@ struct Declared {
     models_by_maker: bool,
     default_model: Option<String>,
     logins: Vec<Login>,
+    /// The provider whose entry in `/login` also offers these.
+    login_entry: Option<String>,
     /// Without it, models.dev says which levels each model has.
     thinking: Option<ThinkingLevels>,
     effort: Option<Effort>,
@@ -342,6 +344,7 @@ impl Declared {
                 None => ModelIdCodec::Plain,
             },
             metadata_upstream: &self.catalog,
+            login_entry: self.login_entry.as_deref(),
             prices: self.prices.as_ref().map(|prices| PriceSource {
                 catalog: &prices.catalog,
                 prefix: &prices.prefix,

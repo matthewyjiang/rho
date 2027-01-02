@@ -486,6 +486,7 @@ fn intern(
         model_id_codec: ModelIdCodec::Plain,
         // Own name unless `catalog` borrows another models.dev slug.
         metadata_upstream,
+        login_entry: None,
         prices: None,
         catalog_lookup,
         openai_compatible_api: api,

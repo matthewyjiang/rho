@@ -207,7 +207,8 @@ impl ProviderAuthentication {
     }
 
     /// Headless sessions prefer device-code when the provider actually has both
-    /// grants. GitHub, Ollama and an [`ProviderAuthKind::Account`] are always their device/URL flow;
+    /// grants. GitHub, Ollama and [`ProviderAuthKind::Account`] are always their
+    /// device/URL flow;
     /// a [`ProviderAuthKind::BrowserKey`] is always the browser grant.
     pub fn preferred_mode(
         provider_or_auth: &str,

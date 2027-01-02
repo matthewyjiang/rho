@@ -189,10 +189,9 @@ enum Renew {
     Now,
 }
 
-/// Renews a token that is past half its life. If the provider
-/// can't for now, the
-/// token stays in use until it expires. Every other failure counts: a sign-in
-/// that is refused or gone, or a renewed one that could not be saved.
+/// Renews a token that is past half its life. If the provider can't for now,
+/// the token stays in use until it expires. Every other failure counts: a
+/// sign-in that is refused or gone, or a renewed one that could not be saved.
 pub(crate) async fn ensure_fresh(
     client: &reqwest::Client,
     store: &dyn CredentialStore,

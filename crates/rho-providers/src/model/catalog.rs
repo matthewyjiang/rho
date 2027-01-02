@@ -128,7 +128,7 @@ impl CrossProviderLoginMethod {
 /// Cross-provider login groups that attach foreign auth modes under one picker entry.
 ///
 /// Single-provider groups are derived from [`provider::providers`]; only groupings that
-/// span providers (OpenAI+Codex, Moonshot+Kimi, OpenCode Go+Zen) need an explicit spec.
+/// span providers in Rust (OpenAI+Codex, OpenCode Go+Zen) need an explicit spec.
 ///
 /// Auth prompts are derived from registry metadata so `ApiKey`/`OAuth` wording stays
 /// consistent with the provider descriptor. Each group lists auth profile ids; the
@@ -140,14 +140,6 @@ const CROSS_PROVIDER_LOGIN_GROUPS: &[CrossProviderLoginGroup] = &[
         methods: &[
             CrossProviderLoginMethod::generic("api-key"),
             CrossProviderLoginMethod::generic("codex"),
-        ],
-    },
-    CrossProviderLoginGroup {
-        id: "moonshot",
-        prompt: "Moonshot AI",
-        methods: &[
-            CrossProviderLoginMethod::generic("moonshot-api-key"),
-            CrossProviderLoginMethod::generic("kimi-oauth"),
         ],
     },
     CrossProviderLoginGroup {
@@ -192,16 +184,24 @@ pub fn login_groups() -> Vec<LoginGroup> {
         });
     }
 
-    for descriptor in provider::providers() {
-        let modes = descriptor
-            .auth_modes()
-            .filter(|mode| mode.auth_kind != ProviderAuthKind::None)
-            .filter(|mode| !claimed_auths.contains(mode.id))
+    let providers = provider::providers();
+    for descriptor in &providers {
+        if descriptor.login_entry.is_some() {
+            continue;
+        }
+        let guests = providers
+            .iter()
+            .filter(|guest| guest.login_entry == Some(descriptor.name));
+        let modes = std::iter::once(descriptor)
+            .chain(guests)
+            .flat_map(|provider| provider.auth_modes().map(|mode| (provider.name, mode)))
+            .filter(|(_, mode)| mode.auth_kind != ProviderAuthKind::None)
+            .filter(|(_, mode)| !claimed_auths.contains(mode.id))
             .collect::<Vec<_>>();
         if modes.is_empty() {
             continue;
         }
-        for mode in &modes {
+        for (_, mode) in &modes {
             claimed_auths.insert(mode.id);
         }
         groups.push(LoginGroup {
@@ -209,10 +209,10 @@ pub fn login_groups() -> Vec<LoginGroup> {
             prompt: descriptor.display_name.into(),
             methods: modes
                 .into_iter()
-                .map(|mode| LoginMethod {
+                .map(|(provider, mode)| LoginMethod {
                     prompt: login_method_prompt(mode.auth_kind).into(),
                     target: LoginTarget {
-                        provider: descriptor.name.into(),
+                        provider: provider.into(),
                         auth: mode.id.into(),
                         label: mode.login_label.into(),
                     },

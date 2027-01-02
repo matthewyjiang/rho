@@ -147,9 +147,7 @@ impl ProviderRuntime {
 ///
 /// Next-major intent: collapse `openai` + `codex` into one provider with two
 /// auth modes (like `openrouter`/`xai` already do) so family grouping becomes
-/// unnecessary; similarly `kimi-code` wants to be an auth mode on `moonshot`
-/// rather than a separate provider with a different API base, which is why
-/// `catalog::CROSS_PROVIDER_LOGIN_GROUPS` exists.
+/// unnecessary.
 const AUTH_FAMILY_GROUPS: &[&[&str]] = &[&["openai", "openai-codex"]];
 
 /// API-key auth profiles that one key unlocks. OpenCode's console issues a
@@ -438,6 +436,8 @@ pub struct ProviderDescriptor {
     pub(crate) model_refresh: Option<ProviderModelRefreshKind>,
     pub(crate) model_id_codec: ModelIdCodec,
     pub metadata_upstream: &'static str,
+    /// The provider whose sign-in entry also offers this one's.
+    pub(crate) login_entry: Option<&'static str>,
     /// Where its prices come from, when not from `metadata_upstream`.
     pub(crate) prices: Option<PriceSource>,
     /// How this host rematches models.dev rows. Built-ins are always [`CatalogLookupMode::Slug`].
