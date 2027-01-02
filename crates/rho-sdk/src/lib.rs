@@ -230,7 +230,8 @@ pub use workspace::{
     ExecutableSelection, NetworkTarget, PathScope, PendingApproval, PolicyDecision,
     ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits,
     ResolvedWorkspacePath, ScopedWorkspacePolicy, SessionControlAction, SessionControlTarget,
-    Workspace, WorkspacePathError, WorkspacePathErrorKind, WorkspacePathState, WorkspacePolicy,
+    ToolAccess, ToolUse, Workspace, WorkspacePathError, WorkspacePathErrorKind, WorkspacePathState,
+    WorkspacePolicy,
 };
 
 #[cfg(test)]

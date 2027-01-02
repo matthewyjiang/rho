@@ -25,7 +25,7 @@ static GLOBALS: LazyLock<Globals> = LazyLock::new(|| rho_script::globals(api));
 
 pub(super) struct Loaded {
     pub definition: Definition,
-    script: Script,
+    pub script: Arc<Script>,
 }
 
 #[derive(Default)]
@@ -82,7 +82,7 @@ fn api(builder: &mut GlobalsBuilder) {
 
 impl Loaded {
     pub fn load(ast: AstModule, definition: Definition) -> Result<Self> {
-        let script = Script::load_with(ast, &GLOBALS)?;
+        let script = Arc::new(Script::load_with(ast, &GLOBALS)?);
         Ok(Self { definition, script })
     }
 
@@ -96,27 +96,28 @@ impl Loaded {
 
     /// Runs a helper the extension may run, or notes it in a preview.
     async fn run(&self, input: &Invocation, run: Run) -> Result<rho_script::Ran> {
-        let program = run.argv.first().context("missing program name")?;
-        let allowed = self.definition.runs.contains(program);
-        ensure!(allowed, "{program} is not in runs");
-        let timeout = run.timeout.context("run needs a timeout")?;
-        ensure!(
-            timeout <= DEADLINE,
-            "timeout must be at most {} s, got {}",
-            DEADLINE.as_secs(),
-            timeout.as_secs()
-        );
+        self.may_run(&run, DEADLINE)?;
         if let Some(preview) = &input.preview {
             let _ = preview.helper.set(run.argv);
             bail!("sample stopped before running a helper");
         }
         let command = &input.command;
-        let (code, out) = run::run(run.argv, run.stdin, &command.cwd, &command.environment).await?;
-        Ok(rho_script::Ran {
-            code,
-            out: input.secrets.filter_str(&out).into_owned(),
-            err: None,
-        })
+        start(run, &command.cwd, &command.environment, &input.secrets).await
+    }
+
+    /// Whether the file may start this program, for at most `most`.
+    pub fn may_run(&self, run: &Run, most: Duration) -> Result<()> {
+        let program = run.argv.first().context("missing program name")?;
+        let allowed = self.definition.runs.contains(program);
+        ensure!(allowed, "{program} is not in runs");
+        let timeout = run.timeout.context("run needs a timeout")?;
+        ensure!(
+            timeout <= most,
+            "timeout must be at most {} s, got {}",
+            most.as_secs(),
+            timeout.as_secs()
+        );
+        Ok(())
     }
 
     fn write(&self, input: &Invocation, directory: &str, records: &str) -> Result<()> {
@@ -132,6 +133,29 @@ impl Loaded {
         }
         log::append(&root, directory, records)
     }
+}
+
+/// Starts a program that [`Loaded::may_run`] let through.
+pub(super) async fn start(
+    run: Run,
+    cwd: &std::path::Path,
+    environment: &ProcessEnvironment,
+    secrets: &SecretFilter,
+) -> Result<rho_script::Ran> {
+    let (code, out) = run::run(run.argv, run.stdin, cwd, environment).await?;
+    Ok(rho_script::Ran {
+        code,
+        out: secrets.filter_str(&out).into_owned(),
+        err: None,
+    })
+}
+
+/// The settings as a script's functions read them.
+pub(super) fn settings_fields(settings: &settings::Snapshot) -> Result<Map<String, Json>> {
+    settings
+        .iter()
+        .map(|(name, value)| Ok((name.clone(), serde_json::to_value(value)?)))
+        .collect()
 }
 
 /// The two callbacks of a command must see the same overrides, even across an edit.
@@ -195,7 +219,8 @@ impl Configured {
         ensure!(!cancelled.is_cancelled(), "extension cancelled");
         let answer = answer.map_err(|unanswered| match unanswered {
             Unanswered::Broken(error) => error,
-            Unanswered::Said(..) | Unanswered::TimedOut => anyhow!("{unanswered:?}"),
+            Unanswered::Said(_, why) => anyhow!(why),
+            Unanswered::TimedOut => anyhow!("timed out"),
         })?;
         let answer: Option<(String, String)> = serde_json::from_str(&answer)
             .map_err(|_| anyhow!("{name} must return {expected}(text) or None"))?;
@@ -245,11 +270,7 @@ impl Configured {
                 })
                 .collect(),
         };
-        let settings = self
-            .settings
-            .iter()
-            .map(|(name, value)| Ok((name.clone(), serde_json::to_value(value)?)))
-            .collect::<Result<Map<_, _>>>()?;
+        let settings = settings_fields(&self.settings)?;
         let shell = if cfg!(windows) { "powershell" } else { "bash" };
         Ok(Map::from_iter([
             ("settings".to_owned(), Json::Object(settings)),

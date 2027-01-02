@@ -20,7 +20,7 @@ pub use capability::{
     CapabilityKind, CapabilityOperation, CapabilityRequest, CapabilitySource, CommandRestriction,
     EnvironmentVariables, ExecutableSelection, NetworkTarget, PathScope, ProcessEnvironment,
     ProcessExecution, ProcessInvocation, ProcessOutputLimits, SessionControlAction,
-    SessionControlTarget,
+    SessionControlTarget, ToolAccess, ToolUse,
 };
 pub use path::{
     ResolvedWorkspacePath, Workspace, WorkspacePathError, WorkspacePathErrorKind,

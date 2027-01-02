@@ -1,6 +1,6 @@
 use rho_protocol::ExtensionReview;
 use rho_sessions::extensions::{
-    permission_list, replace_hint, Entry, Status, GUARD_ACTION, GUARD_SCOPE,
+    permission_list, replace_hint, tool_list, Entry, Status, GUARD_ACTION, GUARD_SCOPE,
 };
 use std::{
     io::{self, Write},
@@ -72,6 +72,9 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             )?;
         }
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
+        if !script.tools.is_empty() {
+            writeln!(out, "  Adds tools: {}", tool_list(&script.tools()))?;
+        }
         if script.guard {
             writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
         }
@@ -160,6 +163,7 @@ pub(super) fn review(
             && old.env == current.env
             && old.runs == current.runs
             && old.writes == current.writes
+            && old.tools == current.tools
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
@@ -199,6 +203,14 @@ pub(super) fn review(
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;
+        }
+        writeln!(out)?;
+    }
+    let old_tools = old.map(|old| &old.tools);
+    if !current.tools.is_empty() || old_tools.is_some_and(|old| !old.is_empty()) {
+        write!(out, "  Adds tools: {}", tool_list(&current.tools))?;
+        if let Some(before) = old_tools.filter(|old| **old != current.tools) {
+            write!(out, " (was: {})", tool_list(before))?;
         }
         writeln!(out)?;
     }

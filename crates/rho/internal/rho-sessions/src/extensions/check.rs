@@ -1,6 +1,7 @@
 //! Evaluate a single file with a synthetic result and no ambient authority.
-use super::{bounded, engine::Guard, inventory, Invocation, Loaded};
-use anyhow::{ensure, Result};
+use super::{bounded, engine::Guard, inventory, tools, Invocation, Loaded};
+use anyhow::{bail, ensure, Result};
+use futures_util::FutureExt as _;
 use rho_sdk::ProcessEnvironment;
 use rho_tools::{CommandInput, CommandResult};
 use serde::Serialize;
@@ -94,4 +95,66 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
         Ok(sample)
     })
     .await
+}
+
+/// What the model gets of a tool, and what a sample call would do.
+#[derive(Serialize)]
+pub struct ToolSample {
+    tool: rho_sdk::model::ToolSpec,
+    access: rho_script::language::Access,
+    loading: rho_script::language::Loading,
+    /// What describing the tool adds to a request, as Rho estimates it.
+    tokens: u64,
+    arguments: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped_helper: Option<Vec<String>>,
+}
+
+/// Calls a tool of a file with `arguments`, but stops at the first program it
+/// would start.
+pub async fn check_tool(
+    path: &Path,
+    name: &str,
+    arguments: serde_json::Value,
+) -> Result<ToolSample> {
+    let path = path.canonicalize()?;
+    let (ast, definition) = inventory::parse(&path, inventory::source(&path)?)?;
+    let script = Arc::new(Loaded::load(ast, definition)?);
+    let call = tools::Call::new(script.clone(), name, &arguments, /*settings*/ None)?;
+    let helper = Arc::new(OnceLock::new());
+    let asked = helper.clone();
+    let runner: rho_script::Runner = Arc::new(move |run| {
+        let (script, asked) = (script.clone(), asked.clone());
+        async move {
+            script.may_run(&run, tools::DEADLINE)?;
+            let _ = asked.set(run.argv);
+            bail!("sample stopped before running a helper")
+        }
+        .boxed()
+    });
+    let mut sample = call.sample();
+    let answer = call.answer(std::env::current_dir()?, runner).await;
+    sample.skipped_helper = helper.get().cloned();
+    if sample.skipped_helper.is_none() {
+        sample.result = Some(answer?);
+    }
+    Ok(sample)
+}
+
+impl tools::Call {
+    fn sample(&self) -> ToolSample {
+        let tool = self.spec();
+        let tokens = |tools| rho_sdk::model::context::estimate_context_tokens(&[], tools);
+        ToolSample {
+            tokens: tokens(std::slice::from_ref(&tool)) - tokens(&[]),
+            tool,
+            access: self.tool.access,
+            loading: self.tool.loading,
+            arguments: serde_json::Value::Object(self.arguments.clone()),
+            result: None,
+            skipped_helper: None,
+        }
+    }
 }

@@ -243,6 +243,7 @@ pub(super) fn title(actor: Actor<'_>, kind: Option<CapabilityKind>) -> String {
         Some(CapabilityKind::Skill) => "load a skill",
         Some(CapabilityKind::InstructionDiscovery) => "discover instructions",
         Some(CapabilityKind::SessionControl) => "control another session",
+        Some(CapabilityKind::Tool) => "run",
         Some(_) | None => "use a capability",
     };
     title_doing(actor, verb)

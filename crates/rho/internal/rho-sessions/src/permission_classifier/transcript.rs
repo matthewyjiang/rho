@@ -374,6 +374,10 @@ fn format_capability_operation(request: &CapabilityRequest) -> anyhow::Result<Ve
             }
             Ok(lines)
         }
+        CapabilityOperation::UseTool(tool) => Ok(vec![
+            field("tool", json_str(&tool.name)),
+            field("arguments", tool.arguments.to_string()),
+        ]),
         CapabilityOperation::ControlSession(target) => {
             let mut lines = vec![field("action", json_str(target.action.label()))];
             if let Some(session) = &target.session {

@@ -372,6 +372,13 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// Run an extension's tool with `arguments`. The ask's `reason` names the
+    /// extension. Rho asks only for a tool that can change something, and only
+    /// for the call as a whole.
+    UseTool {
+        name: String,
+        arguments: serde_json::Value,
+    },
     /// One of an [`ApprovalSource::ExternalAgent`]'s own tool calls, which
     /// the agent describes as `title`, such as a command line or the file
     /// an edit writes.

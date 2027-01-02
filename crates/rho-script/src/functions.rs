@@ -133,10 +133,7 @@ pub(crate) fn shared(builder: &mut GlobalsBuilder) {
         ran.extend(err.map(|err| ("err", heap.alloc(err))));
         Ok(heap.alloc(AllocStruct(ran)))
     }
-}
 
-#[starlark_module]
-pub(crate) fn asked(builder: &mut GlobalsBuilder) {
     /// `text` as one part of an address.
     fn quote(#[starlark(require = pos)] text: &str) -> anyhow::Result<String> {
         ensure!(
@@ -152,7 +149,10 @@ pub(crate) fn asked(builder: &mut GlobalsBuilder) {
     ) -> anyhow::Result<NoneType> {
         ended(eval, End::Failed, message)
     }
+}
 
+#[starlark_module]
+pub(crate) fn asked(builder: &mut GlobalsBuilder) {
     fn signed_out<'v>(
         #[starlark(require = pos)] message: &str,
         eval: &mut Evaluator<'v, '_, '_>,

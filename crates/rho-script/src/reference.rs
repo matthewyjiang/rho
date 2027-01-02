@@ -143,6 +143,10 @@ fn kind(schema: &Json, schemas: &Map<String, Json>) -> String {
         Some("integer") => "whole number".into(),
         Some("number") => "number".into(),
         Some("boolean") => "True or False".into(),
+        Some("object") if schema["additionalProperties"].is_object() => {
+            let value = kind(&schema["additionalProperties"], schemas);
+            format!("dictionary of names and {value}")
+        }
         Some("object") => "fields as JSON".into(),
         Some("array") => format!("list of {}", kind(&schema["items"], schemas)),
         _ => unreachable!("no words for {schema}"),

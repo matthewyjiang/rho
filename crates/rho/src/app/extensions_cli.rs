@@ -8,7 +8,8 @@ use rho_protocol::{
     ExtensionAction, ExtensionsApplyParams, ExtensionsPrepareParams, ExtensionsPrepareResponse,
 };
 use rho_sessions::extensions::{
-    apply_install, check, inventory, permission_list, prepare, set_enabled, Entry, Status,
+    apply_install, check, check_tool, inventory, permission_list, prepare, set_enabled, Entry,
+    Status,
 };
 
 use super::confirm;
@@ -62,11 +63,20 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             file,
             command,
             failed,
+            tool,
+            args,
         } => {
-            let result =
-                rho_tools::CommandResult::exited(/*output_bytes*/ 0, /*failed*/ *failed);
-            let sample = check(file, command.clone(), result).await?;
-            writeln!(out, "{}", serde_json::to_string(&sample)?)?;
+            let sample = if let Some(tool) = tool {
+                let sample = check_tool(file, tool, args.clone().unwrap_or_default()).await?;
+                serde_json::to_string(&sample)?
+            } else {
+                let result = rho_tools::CommandResult::exited(
+                    /*output_bytes*/ 0, /*failed*/ *failed,
+                );
+                let command = command.clone().context("pass --command or --tool")?;
+                serde_json::to_string(&check(file, command, result).await?)?
+            };
+            writeln!(out, "{sample}")?;
         }
         ExtensionsCommand::List { built_in } => {
             let mut entries = inventory()?;

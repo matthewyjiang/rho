@@ -12,17 +12,18 @@ mod management;
 mod run;
 mod settings;
 mod source;
+mod tools;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
 pub use built_in::{host_script, host_scripts};
-pub use check::{check, Sample};
+pub use check::{check, check_tool, Sample, ToolSample};
 pub use definition::Definition;
 use engine::{Guard, Loaded, Stage, DEADLINE};
 pub use grant::Status;
 pub use install::{apply_install, prepare};
 pub use inventory::{inventory, set_enabled, Entry};
-pub use management::{apply, list, permission_list, set_setting};
+pub use management::{apply, list, permission_list, set_setting, tool_list};
 use rho_sdk::{CancellationToken, CommandRestriction};
 use rho_tools::{
     AfterCommand, CommandFuture, CommandHooks, CommandInput, CommandPlan, CommandResult,
@@ -33,6 +34,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, LazyLock, Mutex, Once, Weak},
 };
+pub(crate) use tools::{for_session as tools_for_session, ExtensionTools};
 
 pub const GUARD_SCOPE: &str = "Reads each shell command Rho is about to run, not other tools. If it breaks or its file changes, those commands are blocked until you review it or turn it off.";
 pub const GUARD_ACTION: &str = "can stop them or ask you";
@@ -127,7 +129,8 @@ impl Source {
         title.escape_debug().to_string()
     }
 
-    fn load(&self, input: &Invocation) -> Result<Option<Arc<Loaded>>> {
+    /// `None` if it is off or needs another review, which `notices` then says.
+    fn load(&self, notices: &Mutex<Vec<String>>, guard_only: bool) -> Result<Option<Arc<Loaded>>> {
         let mut current = self
             .current
             .lock()
@@ -173,7 +176,7 @@ impl Source {
                     } else {
                         "open `/extensions`".to_owned()
                     };
-                    input.notices.lock().unwrap().push(format!(
+                    notices.lock().unwrap().push(format!(
                         "extension {title} is off because {reason}; {action} to review and approve it"
                     ));
                     *last = Some(pause);
@@ -195,7 +198,7 @@ impl Source {
             definition.guard == self.entry.guard.is_some(),
             UnreviewedGuard
         );
-        if input.command.guard_only && !definition.guard {
+        if guard_only && !definition.guard {
             return Ok(None);
         }
         let script = Arc::new(Loaded::load(ast, definition)?);
@@ -365,7 +368,7 @@ impl CommandHooks for Extensions {
                 let input = completion.input.clone();
                 let command = completion.text.clone();
                 let result = bounded(&cancellation, move |cancelled| {
-                    let Some(script) = file.load(&input)? else {
+                    let Some(script) = file.load(&input.notices, input.command.guard_only)? else {
                         return Ok(None);
                     };
                     let script = script.configure(Some(&file.entry.settings_path))?;

@@ -22,6 +22,9 @@ pub(super) struct ToolInventory {
     /// is restored keeps it. Bundles outlive the inventory entries, so
     /// keeping removed handles here retains nothing new.
     exposed: Vec<(Arc<dyn Tool>, ContextExposure)>,
+    /// Tools that leave when another gets their name: an extension can't
+    /// replace a tool of Rho's.
+    yielding: Vec<Arc<dyn Tool>>,
     surface: Arc<CodeModeSurface>,
 }
 
@@ -49,6 +52,12 @@ impl ToolInventory {
         self.mutate(|all| all.extend(tools.iter().cloned()));
     }
 
+    /// [`Self::extend`] for tools that yield their names.
+    pub(super) fn extend_yielding(&mut self, tools: &[Arc<dyn Tool>], exposure: ContextExposure) {
+        self.yielding.extend(tools.iter().cloned());
+        self.extend(tools, exposure);
+    }
+
     /// Removes `tools`, matched by identity, as their owner closed them.
     pub(super) fn remove(&mut self, tools: &[Arc<dyn Tool>]) {
         let removed = |tool: &Arc<dyn Tool>| tools.iter().any(|gone| Arc::ptr_eq(gone, tool));
@@ -58,6 +67,19 @@ impl ToolInventory {
 
     pub(super) fn mutate<T>(&mut self, mutation: impl FnOnce(&mut Vec<Arc<dyn Tool>>) -> T) -> T {
         let result = mutation(&mut self.tools);
+        let yields = |tool: &Arc<dyn Tool>| self.yielding.iter().any(|it| Arc::ptr_eq(it, tool));
+        if !self.yielding.is_empty() {
+            let (yielding, others): (Vec<_>, Vec<_>) = self.tools.iter().partition(|it| yields(it));
+            let taken: std::collections::HashSet<_> =
+                others.iter().map(|tool| tool.spec().name).collect();
+            let gone: Vec<_> = yielding
+                .into_iter()
+                .filter(|tool| taken.contains(&tool.spec().name))
+                .cloned()
+                .collect();
+            self.tools
+                .retain(|tool| !gone.iter().any(|gone| Arc::ptr_eq(gone, tool)));
+        }
         self.names = self.tools.iter().map(|tool| tool.spec().name).collect();
         let exposed = &self.exposed;
         self.surface

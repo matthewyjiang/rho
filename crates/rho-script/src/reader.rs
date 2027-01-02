@@ -2,6 +2,7 @@
 use std::fmt::Display;
 
 use anyhow::{anyhow, Result};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json};
 use starlark::syntax::{
     ast::{Argument, AstExpr, AstLiteral, Expr},
@@ -26,6 +27,11 @@ pub fn read(name: &str, source: String) -> Result<Extension> {
         )
     })?;
     Ok(extension)
+}
+
+/// What the file says at `expr`, such as one field of its `extension()`.
+pub fn declared<T: DeserializeOwned>(ast: &AstModule, expr: &AstExpr) -> Result<T> {
+    serde_json::from_value(value(ast, expr)?).map_err(|why| at(ast, expr, why))
 }
 
 pub(crate) fn at(ast: &AstModule, expr: &AstExpr, why: impl Display) -> anyhow::Error {

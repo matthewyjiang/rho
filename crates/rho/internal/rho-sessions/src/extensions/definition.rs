@@ -4,7 +4,11 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_pull_requests::script::host::declared_hosts;
-use rho_script::declaration::{fields, functions, literal};
+use rho_script::{
+    declaration::{fields, functions, literal},
+    language::Tool,
+    Call,
+};
 use rho_sdk::ProcessEnvironment;
 use starlark::syntax::{ast::Expr, AstModule};
 
@@ -25,6 +29,8 @@ pub struct Definition {
     pub git_hosts: Vec<String>,
     /// The variables their programs get from the login environment.
     pub env: Vec<String>,
+    /// The tools it gives the agent.
+    pub tools: Vec<Tool>,
     pub(super) settings: Vec<rho_protocol::ExtensionSetting>,
 }
 
@@ -44,6 +50,11 @@ impl Definition {
                 "settings" => definition.settings = super::settings::declarations(value)?,
                 "git_hosts" => (definition.git_hosts, definition.env) = declared_hosts(ast)?,
                 "env" => names_variables = true,
+                "tools" => {
+                    let tools: Vec<Call<Tool>> = rho_script::declared(ast, value)?;
+                    definition.tools = tools.into_iter().map(|Call(tool)| tool).collect();
+                    Tool::check_all(&definition.tools)?;
+                }
                 "runs" | "writes" => {
                     let Expr::List(items) = &value.node else {
                         bail!("{key} must be a list of strings")
@@ -111,11 +122,20 @@ impl Definition {
                 "an extension that connects Git hosts can't also handle commands; use two files"
             );
             ensure!(
+                definition.tools.is_empty(),
+                "an extension that connects Git hosts can't also have tools; use two files"
+            );
+            ensure!(
                 definition.settings.is_empty() && definition.writes.is_empty(),
                 "an extension that connects Git hosts can't use settings or writes yet"
             );
         }
         Ok(definition)
+    }
+
+    /// What a review shows of each tool.
+    pub fn tools(&self) -> Vec<rho_protocol::ExtensionTool> {
+        super::management::wire_tools(self)
     }
 
     /// The first available base wins; a missing variable can fall back to ~/… .

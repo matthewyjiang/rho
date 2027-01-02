@@ -47,6 +47,9 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
             }
         }
         CapabilityOperation::LoadSkill { name, .. } => format!("load skill {name}"),
+        CapabilityOperation::UseTool(tool) => {
+            format!("use {} with {}", tool.name, tool.arguments)
+        }
         CapabilityOperation::ControlSession(target) => {
             use SessionControlAction::{Answer, Cancel, Done, New, Prompt, Steer};
             // One that sends nothing starts neither a session nor a turn.

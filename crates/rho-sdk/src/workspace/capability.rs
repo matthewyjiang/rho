@@ -20,6 +20,9 @@ pub enum CapabilityKind {
     /// Acting on another agent session: starting, prompting, steering, or
     /// cancelling it. Watching one needs no capability of this kind.
     SessionControl,
+    /// Running a tool as a whole, when what it does inside is not authorized
+    /// step by step, as with a tool that someone else wrote.
+    Tool,
 }
 
 impl CapabilityKind {
@@ -33,6 +36,7 @@ impl CapabilityKind {
             Self::Skill => "skill",
             Self::InstructionDiscovery => "instruction discovery",
             Self::SessionControl => "session control",
+            Self::Tool => "tool",
         }
     }
 }
@@ -444,6 +448,50 @@ pub enum CapabilityOperation {
     LoadSkill { name: String, path: Option<PathBuf> },
     DiscoverInstructions { path: PathBuf, scope: PathScope },
     ControlSession(SessionControlTarget),
+    UseTool(ToolUse),
+}
+
+/// What a tool says a call can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ToolAccess {
+    /// Nothing.
+    Read,
+    /// Nothing, but it reaches the network.
+    Network,
+    /// Something.
+    Write,
+}
+
+impl ToolAccess {
+    /// Stable lowercase label for diagnostics and host UI.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Network => "network",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// One call of a tool that is authorized as a whole. `access` is the word of
+/// the tool's author.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ToolUse {
+    pub name: String,
+    pub access: ToolAccess,
+    pub arguments: serde_json::Value,
+}
+
+impl ToolUse {
+    pub fn new(name: impl Into<String>, access: ToolAccess, arguments: serde_json::Value) -> Self {
+        Self {
+            name: name.into(),
+            access,
+            arguments,
+        }
+    }
 }
 
 /// What a session-control operation does to an agent session.
@@ -648,6 +696,10 @@ impl CapabilityRequest {
         Self::new(CapabilityOperation::ControlSession(target), source)
     }
 
+    pub fn tool_use(tool: ToolUse, source: CapabilitySource) -> Self {
+        Self::new(CapabilityOperation::UseTool(tool), source)
+    }
+
     pub fn operation(&self) -> &CapabilityOperation {
         &self.operation
     }
@@ -672,6 +724,7 @@ impl CapabilityRequest {
                 CapabilityKind::InstructionDiscovery
             }
             CapabilityOperation::ControlSession(_) => CapabilityKind::SessionControl,
+            CapabilityOperation::UseTool(_) => CapabilityKind::Tool,
         }
     }
 
@@ -683,6 +736,7 @@ impl CapabilityRequest {
             CapabilityOperation::ExecuteProcess(_)
             | CapabilityOperation::NetworkAccess(_)
             | CapabilityOperation::LoadSkill { .. }
+            | CapabilityOperation::UseTool(_)
             // The target's workspace names the session, not a path the
             // operation reads or writes.
             | CapabilityOperation::ControlSession(_) => return false,

@@ -29,10 +29,23 @@
           "required": true
         },
         {
+          "name": "runs",
+          "kind": "list of text",
+          "doc": "Programs this extension's functions may start with `run()`, by name.",
+          "required": false,
+          "default": []
+        },
+        {
           "name": "providers",
           "kind": "list of provider()",
           "doc": "The model providers it adds.",
-          "required": true
+          "required": false
+        },
+        {
+          "name": "tools",
+          "kind": "list of tool()",
+          "doc": "Tools this extension provides to the agent.",
+          "required": false
         }
       ]
     },
@@ -389,6 +402,132 @@
           "required": true
         }
       ]
+    },
+    {
+      "name": "tool",
+      "doc": "A tool the agent can call.",
+      "fields": [
+        {
+          "name": "name",
+          "kind": "text",
+          "doc": "Tool name the model calls: lowercase letters, digits and `_`, starting with a letter.",
+          "required": true
+        },
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Tells the model what the tool does and when to use it.",
+          "required": true
+        },
+        {
+          "name": "run",
+          "kind": "function",
+          "doc": "Function called with `call` that returns the result; strings go to the model as text, other values as JSON.",
+          "required": true
+        },
+        {
+          "name": "arguments",
+          "kind": "dictionary of names and text(), number(), boolean() or choice()",
+          "doc": "Dictionary of named arguments the model passes to the tool.",
+          "required": false
+        },
+        {
+          "name": "access",
+          "kind": "Access",
+          "doc": "What the tool can change, determining whether Rho asks before running it.",
+          "required": false,
+          "default": "Access.WRITE"
+        },
+        {
+          "name": "loading",
+          "kind": "Loading",
+          "doc": "Whether the model sees the tool in every request or discovers it on demand.",
+          "required": false,
+          "default": "Loading.ON_DEMAND"
+        }
+      ]
+    },
+    {
+      "name": "text",
+      "doc": "String argument.",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Tells the model what to pass.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "text",
+          "doc": "Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "number",
+      "doc": "Whole number argument.",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Tells the model what to pass.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "whole number",
+          "doc": "Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "boolean",
+      "doc": "Boolean argument (`True` or `False`).",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Tells the model what to pass.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "True or False",
+          "doc": "Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    {
+      "name": "choice",
+      "doc": "String argument restricted to a fixed list of values.",
+      "fields": [
+        {
+          "name": "choices",
+          "kind": "list of text",
+          "doc": "Allowed string values the model can pass.",
+          "required": true
+        },
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Tells the model what to pass.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "text",
+          "doc": "Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.",
+          "required": false,
+          "default": null
+        }
+      ]
     }
   ],
   "functions": [
@@ -515,6 +654,38 @@
         {
           "name": "PastThinking.CONTENT",
           "doc": "In a `thinking` part at the start of the message's `content`, as on Mistral."
+        }
+      ]
+    },
+    {
+      "name": "Access",
+      "doc": "What a tool can change, including through any programs it starts.",
+      "values": [
+        {
+          "name": "Access.READ",
+          "doc": "Changes nothing; runs without asking, including in Plan mode."
+        },
+        {
+          "name": "Access.NETWORK",
+          "doc": "Reads from the network and changes nothing; runs without asking, including in Plan mode."
+        },
+        {
+          "name": "Access.WRITE",
+          "doc": "Can make changes; follows the permission mode like a shell command and is refused in Plan mode."
+        }
+      ]
+    },
+    {
+      "name": "Loading",
+      "doc": "When the model receives a tool's description.",
+      "values": [
+        {
+          "name": "Loading.ALWAYS",
+          "doc": "Included in every request (uses tokens on each turn)."
+        },
+        {
+          "name": "Loading.ON_DEMAND",
+          "doc": "Loaded only when the model searches for it with `tool_search`."
         }
       ]
     }

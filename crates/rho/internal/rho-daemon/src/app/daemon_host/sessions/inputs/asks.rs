@@ -83,6 +83,10 @@ pub(super) fn approval(request: &ApprovalRequest) -> ApprovalAsk {
             name: name.clone(),
             path: path.as_deref().map(wire_path),
         },
+        CapabilityOperation::UseTool(tool) => Operation::UseTool {
+            name: tool.name.clone(),
+            arguments: tool.arguments.clone(),
+        },
         CapabilityOperation::ControlSession(target) => Operation::ControlSession {
             action: match target.action {
                 SdkAction::New => SessionControlAction::New,

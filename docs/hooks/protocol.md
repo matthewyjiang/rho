@@ -40,7 +40,10 @@ One bounded JSON document on stdin:
 ```
 
 Other operations are `read_path`, `write_path`, `discover_instructions`,
-`network_access`, `load_skill`, and `control_session`, which names the
+`network_access`, `load_skill`, `use_tool`, which is a call of an
+[extension's tool](/integrations/extensions#add-tools-for-the-agent) as a whole, with its
+`name`, `access` (`read`, `network` or `write`) and `arguments` as JSON text,
+and `control_session`, which names the
 `action` a tool takes on another agent session (`new`, `prompt`, `steer`, `answer`,
 `cancel`, or `done`), the `session`, `null` for one it starts, its `workspace`, and the
 `text` it sends. Pausing or removing another session's

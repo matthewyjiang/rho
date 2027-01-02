@@ -229,6 +229,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
             reads_as(unseen_kind(), ExtensionStatus::Unknown),
         ),
         (
+            "ExtensionToolAccess",
+            reads_as(unseen(), ExtensionToolAccess::Unknown),
+        ),
+        (
             "ExtensionsPrepareResponse",
             reads_as(unseen_kind(), ExtensionsPrepareResponse::Unknown),
         ),
