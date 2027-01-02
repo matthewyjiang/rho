@@ -145,13 +145,13 @@ fn acp_launch(cli: &Cli) -> anyhow::Result<rho_acp::Launch> {
     })
 }
 
-/// Whether the command runs sessions or a server in this process, not in the
-/// daemon.
+/// Whether the command writes the Rho home in this process, not in the daemon.
 fn writes_home_itself(cli: &Cli) -> bool {
     matches!(
         cli.command,
         Some(
             Command::Run { .. }
+                | Command::Plugins { .. }
                 | Command::Workflow {
                     command: WorkflowCommand::Run { .. } | WorkflowCommand::Resume { .. }
                 }

@@ -46,16 +46,31 @@ fn rho_dir_from_env(mut var: impl FnMut(&str) -> Option<OsString>) -> anyhow::Re
     Ok(home.join(".rho"))
 }
 
+/// What Rho keeps in `state/` of its home, and moves there from the top of an
+/// older one. Everything else that is Rho's own follows.
+#[doc(hidden)]
+pub const KEPT_IN_STATE: [&str; 8] = [
+    "cache",
+    "cliproxyapi-monitor",
+    "cliproxyapi-monitor.epoch",
+    "cliproxyapi-monitor.pending",
+    "locks",
+    "logs",
+    "plugins.toml",
+    "tui",
+];
+
 /// Where the Rho home `rho_home` keeps `name`, a file or folder that is Rho's
-/// own: `state/<name>` once Rho 4.0 moved it there, else `<name>`. Ask for it
-/// at each use rather than keep the answer, as another Rho may move it.
+/// own: in `state/`, unless an older Rho left it at the top and none moved it
+/// yet. Ask for it at each use rather than keep the answer.
 #[doc(hidden)]
 pub fn state_path(rho_home: &Path, name: &str) -> PathBuf {
     let moved = rho_home.join("state").join(name);
-    if moved.exists() {
+    let old = rho_home.join(name);
+    if moved.exists() || (KEPT_IN_STATE.contains(&name) && !old.exists()) {
         moved
     } else {
-        rho_home.join(name)
+        old
     }
 }
 

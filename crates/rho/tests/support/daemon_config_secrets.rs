@@ -236,7 +236,8 @@ async fn a_broken_settings_file_is_never_quoted() {
 
     sandbox.set_config("bypass", "");
     std::fs::remove_file(hooks).unwrap();
-    std::fs::remove_file(plugins).unwrap();
+    // The daemon moved it as it started.
+    std::fs::remove_file(sandbox.isolated.rho_home().join("state/plugins.toml")).unwrap();
     assert_eq!(
         files_holding(root, TOKEN),
         Vec::<String>::new(),

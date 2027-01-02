@@ -400,7 +400,7 @@ async fn a_running_daemon_follows_its_record() {
     let record = |addresses: Value| json!({"version": 1, "addresses": addresses}).to_string();
     let entry = |address: &str| json!({"address": address, "serves": "bridge"});
     let file = sandbox.isolated.rho_home().join("daemon/network.json");
-    let log = sandbox.isolated.rho_home().join("logs/daemon.log");
+    let log = sandbox.isolated.rho_home().join("state/logs/daemon.log");
 
     let served = std::fs::read(&file).unwrap();
     let both = record(json!([entry(&first), entry(&second)]));

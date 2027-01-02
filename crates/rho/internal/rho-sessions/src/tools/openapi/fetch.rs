@@ -1,5 +1,5 @@
 //! Spec bytes for a source: a local file, or a download cached under
-//! `~/.rho/cache/openapi/` and revalidated with its `ETag` every session.
+//! `~/.rho/state/cache/openapi/` and revalidated with its `ETag` every session.
 //!
 //! A failed download falls back to the cached copy with a warning, so a
 //! flaky network or a moved spec does not take a working source away. A
@@ -51,7 +51,7 @@ impl SpecCache {
         Self { dir }
     }
 
-    /// `$RHO_HOME/cache/openapi`, or `~/.rho/cache/openapi`.
+    /// `$RHO_HOME/state/cache/openapi`, or `~/.rho/state/cache/openapi`.
     pub(crate) fn default_dir() -> Option<PathBuf> {
         rho_other_agents::paths::rho_dir()
             .ok()

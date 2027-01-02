@@ -292,7 +292,7 @@ mod with_service_manager {
         let log = match Installed::of(service)? {
             Installed::Bridge(_) => setup_service::log_location(service, home),
             Installed::Absent | Installed::ByHand | Installed::Rho => {
-                "~/.rho/logs/daemon.log".to_owned()
+                rho_daemon_link::daemon::DaemonPaths::shown_log()
             }
         };
         match self_check::wait_serving(rho_home, listen).await? {
