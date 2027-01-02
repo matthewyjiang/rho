@@ -162,7 +162,6 @@ impl MachineForge for GitLabForge {
         login: &'a ForgeLogin,
         pr: &'a PullRequestId,
         action: ForgePullRequestAction,
-        _seen: Option<String>,
     ) -> BoxFuture<'a, Result<(), RpcError>> {
         Box::pin(async move {
             let api = GitLab::new(login.environment.clone()).map_err(failed)?;

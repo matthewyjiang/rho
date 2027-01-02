@@ -16,10 +16,7 @@ use rho_tui_pty::write_program;
 
 /// A custom action, which only an adapter offers.
 fn custom() -> ForgePullRequestAction {
-    ForgePullRequestAction::Custom {
-        id: "merge_when_green".to_owned(),
-        head_oid: None,
-    }
+    ForgePullRequestAction::custom("merge_when_green", None, None)
 }
 
 /// The pull request the act tests act on.
@@ -76,10 +73,7 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
     let comment = |body: &str| ForgePullRequestAction::Comment {
         body: body.to_owned(),
     };
-    let merge_at = |method, head_oid: &str| ForgePullRequestAction::Merge {
-        method,
-        head_oid: head_oid.to_owned(),
-    };
+    let merge_at = |method, head_oid: &str| ForgePullRequestAction::merge(method, head_oid, None);
     let merge = |method| merge_at(method, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
 
     // Past Linux's 128 KiB for one argument (MAX_ARG_STRLEN), and past a

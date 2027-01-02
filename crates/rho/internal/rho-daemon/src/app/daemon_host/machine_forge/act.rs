@@ -26,7 +26,6 @@ pub(super) async fn act(
     let ForgeActParams {
         mut pull_request,
         action,
-        seen,
         ..
     } = params;
     pull_request.host.make_ascii_lowercase();
@@ -36,7 +35,7 @@ pub(super) async fn act(
     within_deadline(async {
         let login = login(machine).await;
         let forge = login.serving(machine.forges(), &pull_request.host).await?;
-        forge.act(&login, &pull_request, action, seen).await
+        forge.act(&login, &pull_request, action).await
     })
     .await?;
     Ok(ForgeActResponse::default())

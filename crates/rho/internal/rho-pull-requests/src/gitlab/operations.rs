@@ -34,9 +34,9 @@ pub(super) async fn act(
             let draft = matches!(action, Action::Draft);
             actions::set_draft(api, pr, draft).await
         }
-        Action::Merge { method, head_oid } => {
-            actions::merge(api, pr, &path, method, &head_oid).await
-        }
+        Action::Merge {
+            method, head_oid, ..
+        } => actions::merge(api, pr, &path, method, &head_oid).await,
         _ => Err(ReadError::Failed("Unsupported GitLab action.".into())),
     }
 }
