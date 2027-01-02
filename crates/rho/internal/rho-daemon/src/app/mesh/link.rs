@@ -185,9 +185,9 @@ pub(crate) enum LinkFailed {
     /// The far side could not be reached, refused, or answered wrongly.
     #[error("{0}")]
     FarSide(String),
-    /// The two machines' rhos speak different protocols, and the machine
-    /// named so has the older.
-    #[error("{0}'s rho is too old to link with the other machine; update rho on {0}, then link again with a new string")]
+    /// The two machines' rhos speak different protocols: which to update
+    /// ([`Self::outdated`]), as either side found.
+    #[error("{0}")]
     Outdated(String),
     /// This machine could not do its part.
     #[error(transparent)]
@@ -221,6 +221,16 @@ pub(crate) fn link_target(pairing: &str) -> Result<(CodePairing, DaemonId), Link
     }
 }
 
+impl LinkFailed {
+    /// The machine named `older` has the older rho of the two.
+    pub(crate) fn outdated(older: &str) -> Self {
+        let older = plain(older);
+        Self::Outdated(format!(
+            "{older}'s rho is too old to link with the other machine; update rho on {older}, then link again with a new string"
+        ))
+    }
+}
+
 /// Redeems `pairing`'s link code, which links with the daemon `expected`,
 /// at its bridge, as `redeeming` says: the link as this machine keeps it.
 /// Nothing of this machine's is sent before the far side answered as
@@ -247,7 +257,8 @@ pub(crate) async fn redeem(
     )
     .await
     .map_err(|failed| match failed {
-        PostFailed::NotFound => LinkFailed::Outdated(plain(name)),
+        PostFailed::NotFound => LinkFailed::outdated(name),
+        PostFailed::Outdated(why) => LinkFailed::Outdated(why),
         PostFailed::Unreachable => far(format!("can't reach Rho on {name}; check that it's online and run `rho machines link` there again")),
         failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => far(failed.to_string()),
     })?;
@@ -266,7 +277,7 @@ pub(crate) async fn redeem(
         )));
     }
     if let Some(older) = older_of(&redeeming.this.name, name, answer.protocol) {
-        return Err(LinkFailed::Outdated(plain(older)));
+        return Err(LinkFailed::outdated(older));
     }
     let dial_token: BridgeToken = answer.token.parse().map_err(|_| {
         far(format!(
@@ -309,6 +320,9 @@ enum PostFailed {
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
+    /// It speaks another protocol (`426`): which machine to update.
+    #[error("{0}")]
+    Outdated(String),
     /// A step of reaching it ran out of its part of the budget.
     #[error(transparent)]
     Stalled(Stalled),
@@ -355,11 +369,13 @@ async fn post(
     } else {
         let reason = plain(String::from_utf8_lossy(&body).trim());
         tracing::warn!(target: "rho_coding_agent::app::mesh::link", %status, "link request refused");
-        Err(why(if reason.is_empty() {
-            "the other machine refused the link".to_owned()
+        Err(if reason.is_empty() {
+            why("the other machine refused the link".to_owned())
+        } else if status == StatusCode::UPGRADE_REQUIRED {
+            PostFailed::Outdated(reason)
         } else {
-            reason
-        }))
+            why(reason)
+        })
     }
 }
 

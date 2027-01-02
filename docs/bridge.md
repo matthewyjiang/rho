@@ -216,10 +216,10 @@ Another machine redeems a link code beside the WebSocket too, in two requests to
 POST /link HTTP/1.1
 Content-Type: application/json
 
-{"code": "rho_code_…", "machine": {"id": "6f1c2a9e-…", "name": "mac"}, "features": ["mesh"]}
+{"code": "rho_code_…", "machine": {"id": "6f1c2a9e-…", "name": "mac"}, "protocol": {"major": 0, "minor": 2}, "features": ["mesh"]}
 ```
 
-A `200` answers `{"machine": {"id", "name"}, "token": "rho_daemon_…", "grant": {…}, "features": ["mesh"]}`: this machine's daemon, the token the other machine reaches it with, what the other may do here, and the features this machine links with. A request naming no `mesh` feature, as from a rho that can't be told how this machine's sessions' turns end, gets `426` before the code is spent. The code is spent on its first use, as a device's is; a device's code gets `403`, and so does a code minted for another machine a linked machine vouched for ([Machines](/mesh#linking-a-new-machine-with-all-of-them)), an expired one `410`, a machine naming this machine's own id `400`, and one this machine is linked with already `409`, as a link is replaced only once a person unlinks it. The other machine then sends, with that token as `Authorization: Bearer`:
+A `200` answers `{"machine": {"id", "name"}, "token": "rho_daemon_…", "grant": {…}, "protocol": {"major": 0, "minor": 2}}`: this machine's daemon, the token the other machine reaches it with, what the other may do here, and the protocol this machine speaks. A request naming another `protocol`, or none, as from a rho before 4.0, gets `426` before the code is spent, with a text that names the machine to update. A rho before 4.0 reads `features` instead, and refuses a request without `mesh`. The code is spent on its first use, as a device's is; a device's code gets `403`, and so does a code minted for another machine a linked machine vouched for ([Machines](/mesh#linking-a-new-machine-with-all-of-them)), an expired one `410`, a machine naming this machine's own id `400`, and one this machine is linked with already `409`, as a link is replaced only once a person unlinks it. The other machine then sends, with that token as `Authorization: Bearer`:
 
 ```http
 POST /link/finish HTTP/1.1

@@ -73,9 +73,7 @@ fn redeem_link(
             ))
         })?;
     if let Some(older) = older_of(&this.name, &machine.name, protocol) {
-        return Err(LinkRefused::Outdated(LinkFailed::Outdated(
-            older.to_owned(),
-        )));
+        return Err(LinkRefused::Outdated(LinkFailed::outdated(older)));
     }
     redeemer_accounts
         .update(|codes: &mut PairingCodeSet| Ok(codes.take_link(code, &machine.id, now)))
