@@ -18,7 +18,9 @@ use crate::{
         NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
         NotificationSubject, NotificationTone, NotificationUrgency,
     },
-    jsonrpc, login_relay, serve_connection,
+    jsonrpc, login_relay,
+    methods::ReleaseChannel,
+    serve_connection,
     server_host::{Caller, HostService},
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
@@ -1202,6 +1204,8 @@ async fn a_service_that_reads_only_the_params_refuses_what_it_would_drop() {
 #[derive(Default)]
 struct HostingService {
     callers: Mutex<Vec<ClientInfo>>,
+    /// The releases each check, then each update, asked for, in order.
+    channels: Mutex<Vec<Option<ReleaseChannel>>>,
 }
 
 impl Service for HostingService {
@@ -1260,8 +1264,9 @@ impl HostService for HostingService {
     async fn update(
         &self,
         caller: Caller,
-        _: DaemonUpdateParams,
+        params: DaemonUpdateParams,
     ) -> Result<DaemonUpdateResponse, RpcError> {
+        self.channels.lock().unwrap().push(params.channel);
         let mut stream = caller.open_stream()?;
         let progress = stream.id().clone();
         tokio::spawn(async move {
@@ -1274,8 +1279,9 @@ impl HostService for HostingService {
     async fn update_check(
         &self,
         _: Caller,
-        _: DaemonUpdateCheckParams,
+        params: DaemonUpdateCheckParams,
     ) -> Result<DaemonUpdateCheck, RpcError> {
+        self.channels.lock().unwrap().push(params.channel);
         Ok(DaemonUpdateCheck::available(
             "0.0.1",
             "0.0.2",
@@ -1556,6 +1562,62 @@ async fn a_refused_frontend_checks_for_an_update() {
             "command": "sudo pacman -Sy rho",
             "needs_terminal": true,
         })
+    );
+}
+
+// Covers: a person's frontend on Stable, which speaks 0.1, puts a daemon of
+// the beta back: the refusal says the connection takes a release, and the
+// check and the update there reach the host with Stable.
+// Owner: protocol server handshake.
+#[tokio::test]
+async fn a_refused_older_frontend_switches_the_daemon_to_stable() {
+    let stable = ProtocolVersion::new(0, 1);
+    let (client, server) = duplex(64 * 1024);
+    let service = Arc::new(HostingService::default());
+    let server = tokio::spawn({
+        let service = Arc::clone(&service);
+        async move { serve_connection(server, &test_info(), service, std::future::pending()).await }
+    });
+    let (read, mut write) = tokio::io::split(client);
+    let mut reader = MessageReader::new(read);
+    let to_stable = serde_json::json!({"channel": "stable"});
+    send_lines(&mut write, &[hello_line(1, stable)]).await;
+    let line = reader.read_line().await.unwrap().unwrap();
+    let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
+        panic!("expected a response");
+    };
+    let refusal: VersionRefusal =
+        serde_json::from_value(outcome.unwrap_err().data.unwrap()).unwrap();
+    let mut served = Vec::new();
+    for (id, method) in [(2, DAEMON_UPDATE_CHECK), (3, DAEMON_UPDATE)] {
+        let request = request_with_params(id, method, to_stable.clone());
+        send_lines(&mut write, &[request]).await;
+        served.push(next_outcome(&mut reader).await);
+    }
+    write.shutdown().await.unwrap();
+    server.await.unwrap().unwrap();
+
+    assert_eq!(
+        refusal,
+        VersionRefusal::new(
+            VersionMismatch {
+                daemon: PROTOCOL_VERSION,
+                client: stable,
+                fix: VersionFix::UpdateClient,
+                restart: None,
+            },
+            Some(
+                RefusedConnection::new(/*update*/ true, /*restart*/ true)
+                    .with_update_check(true)
+                    .with_release_channels(true)
+            ),
+        )
+    );
+    let id = |id| Some(RequestId::Number(id));
+    assert_eq!(served, vec![Some((id(2), Ok(()))), Some((id(3), Ok(())))]);
+    assert_eq!(
+        *service.channels.lock().unwrap(),
+        vec![Some(ReleaseChannel::Stable); 2]
     );
 }
 
