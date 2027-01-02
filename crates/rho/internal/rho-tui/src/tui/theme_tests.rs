@@ -531,16 +531,23 @@ fn reapplying_the_active_theme_keeps_the_generation() {
     assert_eq!(Theme::generation(), generation);
 }
 
-// Covers: a selected or hovered row's dim text, such as a session's age and
-// folder, in the color of the row or close to it.
+// Covers: text on a selected or hovered row, such as a session's age, `asks`
+// and a file's counts, in the color of the row or close to it.
 // Owner: theme and shared list (unit): a picture of one theme says nothing of
 // the others.
 #[test]
-fn dim_text_reads_on_a_filled_row_in_every_theme() {
+fn text_reads_on_a_filled_row_in_every_theme() {
     for theme in super::theme_scheme::list_themes_in(/*custom_dir*/ None) {
         Theme::apply_committed(theme.id());
+        let inks = [
+            Theme::dim(),
+            Theme::accent(),
+            Theme::success(),
+            Theme::warning(),
+            Theme::error(),
+        ];
         for fill in [Theme::list_selection(), Theme::list_hover()] {
-            let mut terminal = Terminal::new(TestBackend::new(4, 1)).unwrap();
+            let mut terminal = Terminal::new(TestBackend::new(5, 1)).unwrap();
             let drawn = terminal.draw(|frame| {
                 let mut list = List::default();
                 list.measure(/*above*/ 0, /*rows*/ 1);
@@ -550,31 +557,24 @@ fn dim_text_reads_on_a_filled_row_in_every_theme() {
                     /*selected*/ None,
                     /*extra*/ 0,
                 );
-                let line = Line::from(Span::styled("1h", Theme::dim()));
                 viewport.paint::<HostClick>(
                     frame,
                     /*start*/ 0,
-                    vec![line],
+                    vec![Line::from_iter(inks.map(|ink| Span::styled("x", ink)))],
                     fill,
                     /*target*/ None,
                 );
             });
-            let cell = &drawn.unwrap().buffer[(0, 0)];
-            let theme = theme.id();
-            match (cell.fg, cell.bg) {
-                (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) => {
-                    let contrast = Rgb::new(r, g, b).contrast(Rgb::new(br, bg, bb));
-                    assert!(contrast >= 4.5, "{theme}: {contrast}");
+            for (at, cell) in drawn.unwrap().buffer.content().iter().enumerate() {
+                let what = format!("{}, {:?}", theme.id(), inks[at]);
+                match (cell.fg, cell.bg) {
+                    (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) => {
+                        let contrast = Rgb::new(r, g, b).contrast(Rgb::new(br, bg, bb));
+                        assert!(contrast >= 4.5, "{what}: {contrast}");
+                    }
+                    // The terminal's own colors, unknown here.
+                    (ink, ground) => assert_ne!(ink, ground, "{what}"),
                 }
-                // The terminal's own colors, unknown here.
-                (ink, ground) => assert_eq!(
-                    (
-                        ink,
-                        [Color::DarkGray, Color::Indexed(236)].contains(&ground)
-                    ),
-                    (Color::Gray, true),
-                    "{theme}"
-                ),
             }
         }
     }

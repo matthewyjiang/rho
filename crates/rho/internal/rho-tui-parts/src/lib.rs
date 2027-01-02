@@ -49,19 +49,17 @@ impl<T: Action> Hits<T> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RowFill {
     pub style: Style,
-    /// The color of dim text, and the one it takes to be read on the fill.
-    pub dim: Option<(Color, Color)>,
+    /// Colors of text, each with the one it takes to be read on the fill.
+    pub inks: [(Color, Color); 6],
 }
 
 impl RowFill {
     fn recolor(self, line: &mut Line<'_>) {
-        let Some((dim, readable)) = self.dim else {
-            return;
-        };
         let spans = line.spans.iter_mut().map(|span| &mut span.style);
         for style in std::iter::once(&mut line.style).chain(spans) {
-            if style.fg == Some(dim) {
-                style.fg = Some(readable);
+            let ink = self.inks.iter().find(|(ink, _)| style.fg == Some(*ink));
+            if let Some((_, readable)) = ink {
+                style.fg = Some(*readable);
             }
         }
     }
