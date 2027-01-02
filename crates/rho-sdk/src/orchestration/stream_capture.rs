@@ -42,7 +42,7 @@ impl StreamCapture {
     pub(super) fn streamed_text(&self) -> bool {
         self.content
             .iter()
-            .any(|block| matches!(block, ContentBlock::Text(_)))
+            .any(|block| matches!(block, ContentBlock::Text(text) if !text.is_empty()))
     }
 
     pub(super) fn take_failed_attempts(&mut self) -> Vec<(ProviderErrorKind, ModelUsage)> {

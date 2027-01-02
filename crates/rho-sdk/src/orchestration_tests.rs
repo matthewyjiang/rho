@@ -678,6 +678,11 @@ async fn a_reply_returned_whole_is_announced_like_a_streamed_one() {
     for (sent, first, last) in [
         ("whole", Vec::new(), Vec::new()),
         (
+            "whole after an empty delta",
+            vec![delta("")],
+            vec![delta("")],
+        ),
+        (
             "streamed",
             vec![delta("checking "), delta("the tests")],
             vec![delta("they "), delta("pass")],
