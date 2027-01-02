@@ -499,9 +499,15 @@ impl Roots {
                     continue;
                 };
                 let Some(name) = approved.guard else { continue };
-                // A copied folder is no approval. Compare files, not paths: the
-                // folder's name can differ in case where that doesn't matter.
-                if !same_file::is_same_file(location.grant(&name), &path).unwrap_or(false) {
+                // A copied folder is no approval. Its name can differ in case
+                // where that doesn't matter, so compare the folders themselves:
+                // the file can be replaced at any moment.
+                let expected = location.grant(&name);
+                let same_folder = expected
+                    .parent()
+                    .zip(path.parent())
+                    .is_some_and(|(a, b)| same_file::is_same_file(a, b).unwrap_or(false));
+                if !same_folder || expected.file_name() != path.file_name() {
                     continue;
                 }
                 let id = format!("{}/{name}", scope.prefix());
