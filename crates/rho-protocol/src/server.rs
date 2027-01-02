@@ -92,14 +92,14 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// What the service does that a daemon of an earlier release may not,
     /// which every hello's answer names
-    /// ([`crate::HelloAnswer::features`]). None by default. It runs in the
+    /// ([`crate::HelloResponse::features`]). None by default. It runs in the
     /// connection's read loop, so it must return without waiting.
     fn features(&self) -> BTreeSet<DaemonFeature> {
         BTreeSet::new()
     }
 
     /// Which daemon this is, which every hello's and status's answer names
-    /// ([`crate::HelloAnswer::identity`]); `None`, the default, names none.
+    /// ([`crate::HelloResponse::identity`]); `None`, the default, names none.
     /// It runs in the connection's read loop, so it must return without waiting.
     fn identity(&self) -> Option<DaemonIdentity> {
         None
@@ -117,25 +117,12 @@ pub trait Service: SettingsService + Send + Sync {
         None
     }
 
-    /// Answers `rho/daemon/status` unless [`Self::answer_status`] is
-    /// overridden.
+    /// Answers `rho/daemon/status`. It is called after [`Self::hello`] for
+    /// the asking connection, which a service counting with [`Self::hello`]
+    /// and [`Self::left`] has counted, so it leaves that one out of
+    /// [`DaemonStatus::clients`]. Without an identity, the answer gets
+    /// [`Self::identity`].
     fn status(&self) -> impl Future<Output = DaemonStatus> + Send;
-
-    /// Answers `rho/daemon/status` as [`Self::status`] does, also counting
-    /// the other connected clients ([`DaemonStatusAnswer`]). By default, the
-    /// answer of [`Self::status`], which counts none. It is called after
-    /// [`Self::hello`] for the asking connection, which a service counting
-    /// with [`Self::hello`] and [`Self::left`] has counted, so it leaves that
-    /// one out of `clients`.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
-    fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
-        async move {
-            DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
-        }
-    }
 
     /// Handles `rho/daemon/stop`: begin a graceful shutdown, typically by
     /// resolving the `shutdown` future passed to [`crate::serve_connection`]. The

@@ -76,7 +76,7 @@ impl fmt::Display for SessionId {
 /// when it opens or reopens the session: the daemon's own environment
 /// grants none. A later prompt's do not change it. Without
 /// `RHO_TRUST_PROJECT_HOOKS`, or with it empty, the daemon's setting
-/// decides for a client that knows it ([`super::HelloQuery::hooks_setting`]),
+/// decides for a client that knows it ([`super::HelloParams::hooks_setting`]),
 /// and any other's trusts no hooks.
 ///
 /// Its credential variables, such as `OPENAI_API_KEY`, and its
@@ -121,7 +121,7 @@ impl ClientEnvironment {
 
     /// This environment, from a client that knows the daemon's setting that
     /// trusts projects' hooks. The connection marks each environment it
-    /// reads so once its hello said it does ([`super::HelloQuery::hooks_setting`]).
+    /// reads so once its hello said it does ([`super::HelloParams::hooks_setting`]).
     pub fn knowing_hooks_setting(mut self) -> Self {
         self.knows_hooks_setting = true;
         self

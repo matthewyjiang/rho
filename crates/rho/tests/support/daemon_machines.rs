@@ -692,7 +692,7 @@ mod listening {
 
     use pretty_assertions::assert_eq;
     use rho_protocol::{
-        methods::{MeshListen, StatusAnswered},
+        methods::{MeshListen, Status},
         ListenRefusal, MeshListenParams, MeshListenResponse, ServiceState, StatusParams,
     };
 
@@ -914,7 +914,7 @@ mod listening {
         let phone = token(&lab.sandbox, "phone").await;
         let state = async || {
             let client = lab.sandbox.connect().await;
-            let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+            let status = client.request::<Status>(&StatusParams {}).await;
             status.unwrap().service
         };
         let before = state().await;

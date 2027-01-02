@@ -16,7 +16,7 @@ use crate::{
     host_streams::HostStreams,
     jsonrpc::CompressionContext,
     methods::{
-        ClientInfo, HelloQueried, HostInfoParams, SessionDetach, SessionDetachParams,
+        ClientInfo, Hello, HostInfoParams, SessionDetach, SessionDetachParams,
         SessionDetachResponse,
     },
     server::Service,
@@ -176,7 +176,7 @@ where
                         });
                         // A connection's hello is accepted once.
                         let _ = accepted.insert(Arc::new(Accepted(Arc::clone(&service), this)));
-                        let outcome = encode_result::<HelloQueried>(&answer);
+                        let outcome = encode_result::<Hello>(&answer);
                         // An answer that could not be sent switches nothing.
                         let compressing = compressing.filter(|_| outcome.is_ok());
                         let answer = Response {

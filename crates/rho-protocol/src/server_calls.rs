@@ -557,8 +557,8 @@ impl ServiceCall {
         caller: &'a Caller,
     ) -> Answer<'a> {
         match self {
-            Self::Status => answer::<StatusAnswered, _>(|| async move {
-                let mut answer = service.answer_status().await;
+            Self::Status => answer::<Status, _>(|| async move {
+                let mut answer = service.status().await;
                 answer.identity = answer.identity.or_else(|| service.identity());
                 Ok(answer)
             }),

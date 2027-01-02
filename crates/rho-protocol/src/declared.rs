@@ -43,11 +43,10 @@ impl Declared {
         opener: Opener,
     ) -> Result<(Self, ClientInfo), RpcError> {
         let HelloParams {
-            protocol: _,
             client,
             role,
             capabilities,
-            build: _,
+            ..
         } = hello;
         if let Some(refused) = capabilities
             .iter()

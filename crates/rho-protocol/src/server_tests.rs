@@ -25,8 +25,8 @@ use crate::{
     subscription, BrowserFrameSender, BrowserFrames, BuildSkew, Client, ClientEnvironment,
     ConfigWatch, DaemonNotification, ErrorCode, FrameError, FsService, JobWatch, LoginRelay,
     Message, MessageReader, ModelWatch, ProtocolVersion, Published, Publisher, RefusedConnection,
-    RequestId, Response, ShellService, StreamEvent, VersionFix, VersionMismatch, VersionRefusal,
-    CLOSE_GRACE, PROTOCOL_VERSION,
+    RequestId, Response, ShellService, StreamEvent, VersionFix, VersionMismatch, CLOSE_GRACE,
+    PROTOCOL_VERSION,
 };
 
 /// Failure bound for each response a test waits for. The tests synchronize
@@ -34,22 +34,16 @@ use crate::{
 const RESPONSE_DEADLINE: Duration = Duration::from_secs(10);
 
 fn test_status() -> DaemonStatus {
-    DaemonStatus {
-        pid: 1,
-        version: "test".into(),
-        protocol: PROTOCOL_VERSION,
-        started_at: 0,
-        uptime_secs: 0,
-        jobs: 0,
-        in_progress: 0,
-        socket: "/tmp/rho-test.sock".into(),
-        credential_store: CredentialStoreStatus {
+    DaemonStatus::new(
+        1,
+        "test",
+        "/tmp/rho-test.sock",
+        CredentialStoreStatus {
             store: CredentialStoreKind::File,
             selected_by: StoreSelectedBy::Config,
             unreachable: None,
         },
-        upgrade: None,
-    }
+    )
 }
 
 fn test_info() -> DaemonInfo {
@@ -1529,7 +1523,7 @@ async fn a_refused_frontend_checks_for_an_update() {
     write.shutdown().await.unwrap();
     server.await.unwrap().unwrap();
 
-    let refusal: VersionRefusal =
+    let refusal: VersionMismatch =
         serde_json::from_value(outcomes[0].clone().unwrap_err().data.unwrap()).unwrap();
     assert_eq!(
         refusal.connection,
@@ -1573,7 +1567,7 @@ async fn a_refused_older_frontend_switches_the_daemon_to_stable() {
     let Message::Response(Response { outcome, .. }) = Message::parse(&line).unwrap() else {
         panic!("expected a response");
     };
-    let refusal: VersionRefusal =
+    let refusal: VersionMismatch =
         serde_json::from_value(outcome.unwrap_err().data.unwrap()).unwrap();
     let mut served = Vec::new();
     for (id, method) in [(2, DAEMON_UPDATE_CHECK), (3, DAEMON_UPDATE)] {
@@ -1586,19 +1580,17 @@ async fn a_refused_older_frontend_switches_the_daemon_to_stable() {
 
     assert_eq!(
         refusal,
-        VersionRefusal::new(
-            VersionMismatch {
-                daemon: PROTOCOL_VERSION,
-                client: stable,
-                fix: VersionFix::UpdateClient,
-                restart: None,
-            },
-            Some(
+        VersionMismatch {
+            daemon: PROTOCOL_VERSION,
+            client: stable,
+            fix: VersionFix::UpdateClient,
+            restart: None,
+            connection: Some(
                 RefusedConnection::new(/*update*/ true, /*restart*/ true)
                     .with_update_check(true)
                     .with_release_channels(true)
             ),
-        )
+        }
     );
     let id = |id| Some(RequestId::Number(id));
     assert_eq!(served, vec![Some((id(2), Ok(()))), Some((id(3), Ok(())))]);
@@ -1936,36 +1928,6 @@ async fn a_daemon_that_stops_while_reading_the_machine_answers_the_hello() {
     );
 }
 
-// Covers: a Rust client whose handshake asks for the daemon's machine
-// keeps what the hello's answer carried, and one that does not ask has
-// none. Owner: protocol client handshake.
-#[tokio::test]
-async fn the_client_keeps_the_machine_its_hello_asked_for() {
-    for (options, expected) in [
-        (
-            crate::HandshakeOptions::default().with_host_info(),
-            Some(hosting_machine()),
-        ),
-        (crate::HandshakeOptions::default(), None),
-    ] {
-        let (client, server) = duplex(64 * 1024);
-        let server = tokio::spawn(async move {
-            let service = Arc::new(HostingService::default());
-            serve_connection(server, &test_info(), service, std::future::pending()).await
-        });
-        let hello = crate::ClientHello::frontend(ClientInfo {
-            name: "test".into(),
-            version: "0".into(),
-        });
-        let (client, _notifications, _) = Client::handshake_with_options(client, hello, options)
-            .await
-            .unwrap();
-        assert_eq!(client.host_info(), expected.as_ref());
-        drop(client);
-        server.await.unwrap().unwrap();
-    }
-}
-
 /// What a daemon whose restart costs `restart` answers the hello of a client
 /// that speaks `protocol` and names `build`, and the handshake hooks its
 /// service heard.
@@ -1974,41 +1936,29 @@ async fn hello_answer(
     protocol: ProtocolVersion,
     build: Option<&BuildId>,
 ) -> (Result<HelloResponse, VersionMismatch>, Vec<Heard>) {
-    let (answer, heard) = hello_answer_declaring(restart, protocol, build, BTreeSet::new()).await;
-    let answer = answer.map_err(|refusal| {
-        assert_eq!(
-            refusal.connection, None,
-            "a frontend that declared no answer"
-        );
-        refusal.mismatch
-    });
-    (answer, heard)
+    hello_answer_declaring(restart, protocol, build, BTreeSet::new()).await
 }
 
-/// What [`hello_answer`] answers a frontend declaring `capabilities`, its
-/// refusal whole.
+/// What [`hello_answer`] answers a frontend declaring `capabilities`.
 async fn hello_answer_declaring(
     restart: RestartCost,
     protocol: ProtocolVersion,
     build: Option<&BuildId>,
     capabilities: BTreeSet<ClientCapability>,
-) -> (Result<HelloResponse, VersionRefusal>, Vec<Heard>) {
+) -> (Result<HelloResponse, VersionMismatch>, Vec<Heard>) {
     let (client, server) = duplex(64 * 1024);
     let service = Arc::new(FakeService::costing(restart));
     let server = tokio::spawn({
         let service = Arc::clone(&service);
         async move { serve_connection(server, &test_info(), service, std::future::pending()).await }
     });
-    let hello = HelloParams {
-        protocol,
-        client: ClientInfo {
-            name: "test".into(),
-            version: "0".into(),
-        },
-        role: ClientRole::Frontend,
-        capabilities,
-        build: build.cloned(),
-    };
+    let mut hello = HelloParams::from(ClientHello::command(ClientInfo {
+        name: "test".into(),
+        version: "0".into(),
+    }));
+    hello.protocol = protocol;
+    hello.capabilities = capabilities;
+    hello.build = build.cloned();
     let (read, mut write) = tokio::io::split(client);
     send_lines(
         &mut write,
@@ -2063,9 +2013,8 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
     };
     let accepted = |skew| {
         Ok(HelloResponse {
-            protocol: PROTOCOL_VERSION,
-            daemon: test_info(),
             skew,
+            ..HelloResponse::new(test_info())
         })
     };
     let refusal = |client, fix, restart| VersionMismatch {
@@ -2073,6 +2022,11 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
         client,
         fix,
         restart,
+        connection: None,
+    };
+    let still_serving = |refusal| VersionMismatch {
+        connection: Some(RefusedConnection::new(false, true)),
+        ..refusal
     };
 
     assert_eq!(
@@ -2115,17 +2069,19 @@ async fn hello_tells_a_client_of_another_version_or_build_what_to_change() {
             ),
             (Err(refusal(older, VersionFix::UpdateClient, None)), vec![]),
             (
-                Err(VersionRefusal::new(
-                    refusal(newer, VersionFix::RestartDaemon, Some(UNUSED)),
-                    Some(RefusedConnection::new(false, true)),
-                )),
+                Err(still_serving(refusal(
+                    newer,
+                    VersionFix::RestartDaemon,
+                    Some(UNUSED)
+                ))),
                 vec![],
             ),
             (
-                Err(VersionRefusal::new(
-                    refusal(older, VersionFix::UpdateClient, None),
-                    Some(RefusedConnection::new(false, true)),
-                )),
+                Err(still_serving(refusal(
+                    older,
+                    VersionFix::UpdateClient,
+                    None
+                ))),
                 vec![],
             ),
         )

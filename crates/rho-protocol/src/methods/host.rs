@@ -17,7 +17,7 @@ use crate::MAX_LINE_BYTES;
 
 /// What the daemon's machine is: its home folders, its kind of paths, and
 /// the environment a login shell there starts with. A hello can ask for it
-/// in its answer instead ([`super::HelloQuery::host_info`]); this says why
+/// in its answer instead ([`super::HelloParams::host_info`]); this says why
 /// the machine could not be read.
 pub const HOST_INFO: &str = "rho/host/info";
 /// Read the next bytes of a stream a host call opened.

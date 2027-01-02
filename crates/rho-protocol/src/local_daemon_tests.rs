@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     serve_connection, BuildId, ClientInfo, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
     DaemonStatus, JobListResponse, ProtocolVersion, RestartCost, Service, SettingsService,
-    StoreSelectedBy, PROTOCOL_VERSION,
+    StoreSelectedBy,
 };
 
 fn hello() -> ClientHello {
@@ -37,22 +37,16 @@ impl Service for HandshakeOnly {
     }
 
     async fn status(&self) -> DaemonStatus {
-        DaemonStatus {
-            pid: 7,
-            version: "test".into(),
-            protocol: PROTOCOL_VERSION,
-            started_at: 0,
-            uptime_secs: 0,
-            jobs: 0,
-            in_progress: 0,
-            socket: "/test/daemon.sock".into(),
-            credential_store: CredentialStoreStatus {
+        DaemonStatus::new(
+            7,
+            "test",
+            "/test/daemon.sock",
+            CredentialStoreStatus {
                 store: CredentialStoreKind::File,
                 selected_by: StoreSelectedBy::Config,
                 unreachable: None,
             },
-            upgrade: None,
-        }
+        )
     }
 
     async fn stop(&self) {}

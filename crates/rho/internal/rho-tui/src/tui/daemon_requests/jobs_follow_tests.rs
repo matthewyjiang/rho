@@ -6,9 +6,9 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{JobChangedNotification, Notification as _},
-    BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HelloAnswer,
-    HelloResponse, JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader,
-    MessageWriter, Notification, Request, Response, PROTOCOL_VERSION,
+    BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HelloResponse,
+    JobChangedParams, JobListResponse, JobState, JobSummary, Message, MessageReader, MessageWriter,
+    Notification, Request, Response, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::{
@@ -73,16 +73,12 @@ async fn connected() -> (Daemon, Peer) {
     });
     let greet = async {
         let request = peer.request().await;
-        let response = HelloResponse {
-            protocol: PROTOCOL_VERSION,
-            daemon: DaemonInfo {
-                version: "test".into(),
-                pid: 1,
-                build: BuildId::of_this_crate(),
-            },
-            skew: None,
-        };
-        let answer = HelloAnswer::new(response, [DaemonFeature::JobChanges].into());
+        let mut answer = HelloResponse::new(DaemonInfo {
+            version: "test".into(),
+            pid: 1,
+            build: BuildId::of_this_crate(),
+        });
+        answer.features = [DaemonFeature::JobChanges].into();
         peer.answer(request, serde_json::to_value(answer).unwrap())
             .await;
     };

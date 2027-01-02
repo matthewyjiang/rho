@@ -4,49 +4,6 @@
 
 use super::*;
 
-/// [`HELLO`] as the daemon answers it, which [`crate::Client`] decodes
-/// whole: [`HelloAnswer`], where [`Hello`] reads its [`HelloResponse`]
-/// alone. The schema publishes the method once, under [`Hello`].
-pub struct HelloAnswered;
-
-impl Method for HelloAnswered {
-    const NAME: &'static str = HELLO;
-    type Params = HelloParams;
-    type Result = HelloAnswer;
-}
-
-/// [`HELLO`] as the daemon reads and answers it, which a client that
-/// offers compression sends and decodes whole: [`HelloQuery`] and
-/// [`HelloAnswer`], where [`HelloAnswered`] sends its [`HelloParams`]
-/// alone. The schema publishes the method once, under [`Hello`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
-///
-/// [`HelloAnswered`]'s params are [`HelloParams`], which cannot take a
-/// field in a minor, and changing a method's params type is a major change,
-/// so the offer travels on this marker until then.
-pub struct HelloQueried;
-
-impl Method for HelloQueried {
-    const NAME: &'static str = HELLO;
-    type Params = HelloQuery;
-    type Result = HelloAnswer;
-}
-
-/// [`DAEMON_STATUS`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`DaemonStatusAnswer`], where
-/// [`Status`] reads its [`DaemonStatus`] alone. The schema publishes the
-/// method once, under [`Status`].
-pub struct StatusAnswered;
-
-impl Method for StatusAnswered {
-    const NAME: &'static str = DAEMON_STATUS;
-    type Params = StatusParams;
-    type Result = DaemonStatusAnswer;
-}
-
 /// [`CONFIG_SCHEMA`] as the daemon answers it, which
 /// [`crate::Client::request`] decodes whole: [`ConfigSchemaAnswer`], where
 /// [`ConfigSchemaMethod`] reads its [`ConfigSchema`] alone. The schema

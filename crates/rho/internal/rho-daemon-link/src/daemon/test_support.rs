@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use rho_protocol::{
     BuildId, CredentialStoreKind, CredentialStoreStatus, DaemonFeature, DaemonStatus, ErrorCode,
     JobListResponse, ReplaceParams, ReplaceResponse, RpcError, Service, SettingsService,
-    StoreSelectedBy, PROTOCOL_VERSION,
+    StoreSelectedBy,
 };
 
 use super::{
@@ -81,22 +81,16 @@ const UNUSED: rho_protocol::RestartCost = rho_protocol::RestartCost {
 
 /// What [`StubHost`] reports, distinct from any real daemon's status.
 pub(super) fn test_status() -> DaemonStatus {
-    DaemonStatus {
-        pid: 0,
-        version: "test".to_owned(),
-        protocol: PROTOCOL_VERSION,
-        started_at: 0,
-        uptime_secs: 0,
-        jobs: 0,
-        in_progress: 0,
-        socket: "/test/daemon.sock".into(),
-        credential_store: CredentialStoreStatus {
+    DaemonStatus::new(
+        0,
+        "test",
+        "/test/daemon.sock",
+        CredentialStoreStatus {
             store: CredentialStoreKind::File,
             selected_by: StoreSelectedBy::Environment,
             unreachable: None,
         },
-        upgrade: None,
-    }
+    )
 }
 
 impl Service for StubHost {

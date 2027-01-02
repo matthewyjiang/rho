@@ -160,8 +160,7 @@ pub use build_id::BuildId;
 #[cfg(not(target_family = "wasm"))]
 pub use client::upload::{UploadError, UploadProgress, UploadSource};
 pub use client::{
-    Client, ClientError, DaemonNotification, HandshakeOptions, Handshaken, Notifications,
-    RefusedClient,
+    Client, ClientError, DaemonNotification, Handshaken, Notifications, RefusedClient,
 };
 pub use compression_switch::COMPRESSION_ENV;
 #[cfg(not(target_family = "wasm"))]
@@ -227,5 +226,5 @@ pub use subscription::{
 pub use transport::CloseOnShutdown;
 pub use version::{
     BuildSkew, ProtocolVersion, RefusedConnection, RestartCost, VersionFix, VersionMismatch,
-    VersionRefusal, PROTOCOL_VERSION,
+    PROTOCOL_VERSION,
 };

@@ -15,9 +15,9 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     frame_channel, methods, BuildId, Client, ClientEnvironment, ClientHello, ClientInfo,
     CredentialStoreKind, CredentialStoreStatus, DaemonInfo, DaemonNotification, DaemonStatus,
-    DetachReason, HandshakeOptions, JobListResponse, JobState, ModelChoice, ModelOptions, ModelRef,
-    PermissionMode, PermissionModeOptions, ProtocolVersion, Replay, RestartCost, RpcError, Seq,
-    Service, SessionAttachParams, SessionAttachResponse, SessionEvent, SessionId, SessionNewParams,
+    DetachReason, JobListResponse, JobState, ModelChoice, ModelOptions, ModelRef, PermissionMode,
+    PermissionModeOptions, ProtocolVersion, Replay, RestartCost, RpcError, Seq, Service,
+    SessionAttachParams, SessionAttachResponse, SessionEvent, SessionId, SessionNewParams,
     SessionNewResponse, SessionOptions, SettingsService, StatusParams, StoreSelectedBy, StreamId,
     Subscription, PROTOCOL_VERSION,
 };
@@ -139,22 +139,12 @@ impl Service for FakeDaemon {
     }
 
     async fn status(&self) -> DaemonStatus {
-        DaemonStatus {
-            pid: 4242,
-            version: "3.3.0-test".to_owned(),
-            protocol: PROTOCOL_VERSION,
-            started_at: 1_700_000_000,
-            uptime_secs: 12,
-            jobs: 0,
-            in_progress: 0,
-            socket: PathBuf::from("/tmp/fake.sock"),
-            credential_store: CredentialStoreStatus {
-                store: CredentialStoreKind::File,
-                selected_by: StoreSelectedBy::Config,
-                unreachable: None,
-            },
-            upgrade: None,
-        }
+        let credential_store = CredentialStoreStatus {
+            store: CredentialStoreKind::File,
+            selected_by: StoreSelectedBy::Config,
+            unreachable: None,
+        };
+        DaemonStatus::new(4242, "3.3.0-test", "/tmp/fake.sock", credential_store)
     }
 
     async fn stop(&self) {}
@@ -408,12 +398,11 @@ struct Pumped {
     binary_frames: usize,
 }
 
-/// Connects a `rho_protocol::Client` over WebSocket `request`, asking the
-/// daemon for what `options` name. The returned task ends once the server's
+/// Connects a `rho_protocol::Client` over WebSocket `request` as `hello`. The returned task ends once the server's
 /// side does.
 async fn connect_client(
     request: tokio_tungstenite::tungstenite::handshake::client::Request,
-    options: HandshakeOptions,
+    hello: ClientHello,
 ) -> (
     Client,
     rho_protocol::Notifications,
@@ -456,16 +445,16 @@ async fn connect_client(
         }
         let _ = ws_sink.close().await;
     });
-    let hello = ClientHello::frontend(ClientInfo {
-        name: "ws-test".to_owned(),
-        version: "0.1.0".to_owned(),
-    });
-    let (client, notifications, hello) =
-        Client::handshake_with_options(frame_stream, hello, options)
-            .await
-            .unwrap();
+    let (client, notifications, hello) = Client::handshake(frame_stream, hello).await.unwrap();
     assert_eq!(hello.daemon.pid, 4242);
     (client, notifications, pump_in)
+}
+
+fn ws_hello() -> ClientHello {
+    ClientHello::frontend(ClientInfo {
+        name: "ws-test".to_owned(),
+        version: "0.1.0".to_owned(),
+    })
 }
 
 fn session_new_params(environment: ClientEnvironment) -> SessionNewParams {
@@ -571,22 +560,22 @@ async fn only_a_websocket_upgrade_on_ws_is_served() {
 // Owner: daemon_http server + bridge + rho-protocol frame_stream.
 #[tokio::test]
 async fn rho_protocol_client_runs_rpc_and_notifications_over_websocket() {
-    for options in [HandshakeOptions::default(), HandshakeOptions::compressed()] {
-        runs_rpc_and_notifications_over_websocket(options).await;
+    for hello in [ws_hello(), ws_hello().compressed()] {
+        runs_rpc_and_notifications_over_websocket(hello).await;
     }
 }
 
-async fn runs_rpc_and_notifications_over_websocket(options: HandshakeOptions) {
+async fn runs_rpc_and_notifications_over_websocket(hello: ClientHello) {
     // The client and the daemon read one process environment, so a shell
     // that turned compression off turns off both the offer and the answer.
-    let compressed = !options.compression.is_empty();
+    let compressed = !hello.compression.is_empty();
     let harness = TestHarness::start().await;
     let mut request = authorized_request(harness.addr, &harness.secret);
     request.headers_mut().insert(
         header::ORIGIN,
         HeaderValue::from_static("https://ui.example.com"),
     );
-    let (client, mut notifications, pump_in) = connect_client(request, options).await;
+    let (client, mut notifications, pump_in) = connect_client(request, hello).await;
 
     let status = client
         .request::<methods::Status>(&StatusParams {})
@@ -665,13 +654,18 @@ async fn a_revoked_or_rotated_token_closes_its_open_websockets() {
             tokens.rotate("kept").unwrap().secret().to_owned(),
         )
     });
-    let plain = HandshakeOptions::default;
-    let (revoked, _notifications, revoked_closed) =
-        connect_client(authorized_request(harness.addr, &harness.secret), plain()).await;
-    let (rotated, _rotated_notifications, rotated_closed) =
-        connect_client(authorized_request(harness.addr, &rotated_secret), plain()).await;
+    let (revoked, _notifications, revoked_closed) = connect_client(
+        authorized_request(harness.addr, &harness.secret),
+        ws_hello(),
+    )
+    .await;
+    let (rotated, _rotated_notifications, rotated_closed) = connect_client(
+        authorized_request(harness.addr, &rotated_secret),
+        ws_hello(),
+    )
+    .await;
     let (kept, _kept_notifications, _) =
-        connect_client(authorized_request(harness.addr, &kept_secret), plain()).await;
+        connect_client(authorized_request(harness.addr, &kept_secret), ws_hello()).await;
     // A round trip each: every relay now waits on the token set's changes.
     for client in [&revoked, &rotated, &kept] {
         client
@@ -723,7 +717,7 @@ async fn a_linked_machines_token_controls_sessions_until_it_is_unlinked() {
         .unwrap();
     let (client, _notifications, closed) = connect_client(
         authorized_request(harness.addr, its_token.secret()),
-        HandshakeOptions::default(),
+        ws_hello(),
     )
     .await;
     let status = client.request::<methods::Status>(&StatusParams {}).await;
@@ -975,11 +969,8 @@ async fn a_redeemed_code_gives_a_token_that_opens_the_websocket() {
     );
     let paired: PairResponse = serde_json::from_str(&body).unwrap();
     assert_eq!(paired.name, "Matthews-iPhone");
-    let (client, _notifications, _) = connect_client(
-        authorized_request(harness.addr, &paired.token),
-        HandshakeOptions::default(),
-    )
-    .await;
+    let (client, _notifications, _) =
+        connect_client(authorized_request(harness.addr, &paired.token), ws_hello()).await;
     client
         .request::<methods::Status>(&StatusParams {})
         .await
@@ -1045,7 +1036,7 @@ async fn a_chosen_name_replaces_its_old_device_once_redeemed() {
     );
     let (old, _notifications, old_closed) = connect_client(
         authorized_request(harness.addr, &harness.secret),
-        HandshakeOptions::default(),
+        ws_hello(),
     )
     .await;
     old.request::<methods::Status>(&StatusParams {})

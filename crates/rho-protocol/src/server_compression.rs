@@ -101,16 +101,6 @@ impl Drop for Compressing {
     }
 }
 
-/// The codecs a hello's `compression` offers, read leniently: a value that
-/// is not a list of codecs, such as a client's `null`, offers none, rather
-/// than refusing the hello it came with.
-pub(crate) fn offer(params: Option<&Value>) -> Vec<Compression> {
-    params
-        .and_then(|params| params.get("compression"))
-        .and_then(|offer| Vec::<Compression>::deserialize(offer).ok())
-        .unwrap_or_default()
-}
-
 /// Whether to compress a connection whose client offered `offer`, with
 /// the daemon's `switch`: a slot of `slots` to compress it with, nothing
 /// when the client offered no codec this daemon writes, which a browser

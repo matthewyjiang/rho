@@ -259,12 +259,10 @@ impl RefusingDaemon {
 /// The refusal of a daemon one protocol version older than this client,
 /// whose restart costs `restart`.
 fn older_daemon(restart: Option<RestartCost>) -> VersionMismatch {
-    VersionMismatch {
-        daemon: ProtocolVersion::new(0, 0),
-        client: PROTOCOL_VERSION,
-        fix: VersionFix::RestartDaemon,
-        restart,
-    }
+    let mut refusal = VersionMismatch::between(ProtocolVersion::new(0, 0), PROTOCOL_VERSION)
+        .expect("they differ");
+    refusal.restart = restart;
+    refusal
 }
 
 const UNUSED: RestartCost = RestartCost {
@@ -338,12 +336,11 @@ async fn a_daemon_the_client_may_not_replace_keeps_running() {
             clients,
         })
     };
-    let newer_daemon = VersionMismatch {
-        daemon: ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0),
-        client: PROTOCOL_VERSION,
-        fix: VersionFix::UpdateClient,
-        restart: None,
-    };
+    let newer_daemon = VersionMismatch::between(
+        ProtocolVersion::new(PROTOCOL_VERSION.major + 1, 0),
+        PROTOCOL_VERSION,
+    )
+    .expect("they differ");
     let unused = older_daemon(Some(UNUSED));
     let busy = older_daemon(cost(2, 0));
     let refused_by = |refusal: VersionMismatch| refusal.to_string();

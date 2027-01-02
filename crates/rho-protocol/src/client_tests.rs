@@ -13,22 +13,16 @@ fn client_hello() -> ClientHello {
 }
 
 fn fake_status() -> DaemonStatus {
-    DaemonStatus {
-        pid: 1,
-        version: "test".into(),
-        protocol: PROTOCOL_VERSION,
-        started_at: 0,
-        uptime_secs: 0,
-        jobs: 0,
-        in_progress: 0,
-        socket: "/tmp/rho-test.sock".into(),
-        credential_store: CredentialStoreStatus {
+    DaemonStatus::new(
+        1,
+        "test",
+        "/tmp/rho-test.sock",
+        CredentialStoreStatus {
             store: CredentialStoreKind::Os,
             selected_by: crate::StoreSelectedBy::Default,
             unreachable: Some("no session D-Bus".into()),
         },
-        upgrade: None,
-    }
+    )
 }
 
 type DaemonReader = MessageReader<ReadHalf<tokio::io::DuplexStream>>;
@@ -141,10 +135,10 @@ async fn the_hello_answer_names_the_daemons_features() {
 #[tokio::test]
 async fn an_answer_naming_a_codec_not_offered_fails_the_handshake() {
     let cases = [
-        (HandshakeOptions::default(), "zstd"),
-        (HandshakeOptions::compressed(), "from_a_newer_daemon"),
+        (client_hello(), "zstd"),
+        (client_hello().compressed(), "from_a_newer_daemon"),
     ];
-    for (options, codec) in cases {
+    for (offer, codec) in cases {
         let (client, server) = duplex(64 * 1024);
         let daemon = tokio::spawn(async move {
             let (read, mut write) = tokio::io::split(server);
@@ -162,7 +156,7 @@ async fn an_answer_naming_a_codec_not_offered_fails_the_handshake() {
             .await;
             (reader, write)
         });
-        let handshake = Client::handshake_with_options(client, client_hello(), options).await;
+        let handshake = Client::handshake(client, offer).await;
         let _daemon = daemon.await.unwrap();
         assert!(
             matches!(handshake, Err(ClientError::InvalidMessage(_))),
@@ -186,6 +180,7 @@ async fn handshake_maps_incompatible_daemons_to_version_mismatch() {
         client: PROTOCOL_VERSION,
         fix,
         restart,
+        connection: None,
     };
     let in_use = RestartCost {
         in_progress: 2,

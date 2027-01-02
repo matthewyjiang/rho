@@ -28,6 +28,7 @@ fn version_mismatch_follows_the_compatibility_rule_and_blames_the_older_side() {
                 client,
                 fix,
                 restart: None,
+                connection: None,
             }),
             "daemon {daemon}, client {client}"
         );

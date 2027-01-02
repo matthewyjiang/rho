@@ -411,10 +411,10 @@ error_codes! {
         /// could not be read. `data` is how it ended.
         TurnEnded = -32009 => crate::TurnOutcome,
         /// `rho/hello` named an incompatible protocol version. `data` is a
-        /// [`crate::VersionRefusal`] saying which side must change and, for
+        /// [`crate::VersionMismatch`] saying which side must change and, for
         /// a client newer than the daemon, what restarting the daemon would
         /// cost and what the connection still serves.
-        VersionMismatch = -32001 => crate::VersionRefusal,
+        VersionMismatch = -32001 => crate::VersionMismatch,
         /// A vouch for a device ([`crate::DEVICE_VOUCH`], or
         /// [`crate::MESH_DEVICE_MINT`] on the machine vouched to) made no
         /// pairing. `data` is a [`crate::VouchRefusal`] saying why, and so

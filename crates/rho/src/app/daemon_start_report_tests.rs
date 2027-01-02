@@ -20,15 +20,12 @@ async fn start_reports_the_refusal_of_an_older_daemon_in_use() {
     let root = TempDir::new().unwrap();
     let paths = DaemonPaths::resolve(root.path(), |_| None).unwrap();
     let mut listener = RefusingListener::bind(&paths);
-    let refusal = VersionMismatch {
-        daemon: ProtocolVersion::new(0, 0),
-        client: PROTOCOL_VERSION,
-        fix: VersionFix::RestartDaemon,
-        restart: Some(RestartCost {
+    let refusal = VersionMismatch::between(ProtocolVersion::new(0, 0), PROTOCOL_VERSION)
+        .expect("they differ")
+        .with_restart(RestartCost {
             in_progress: 1,
             clients: 0,
-        }),
-    };
+        });
     let daemon = tokio::spawn(async move { listener.refuse_next(refusal).await });
     // A daemon in use is never replaced, so nothing is spawned.
     let spawner = ProcessSpawner::new("rho-is-not-run".into(), RunFrom::Installed);

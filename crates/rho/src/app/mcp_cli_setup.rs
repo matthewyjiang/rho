@@ -85,7 +85,7 @@ async fn wait_serving(listen: SocketAddr) -> anyhow::Result<()> {
     let started = tokio::time::Instant::now();
     loop {
         let client = daemon_connect::connect().await?.client;
-        let status = client.request::<methods::StatusAnswered>(&StatusParams {});
+        let status = client.request::<methods::Status>(&StatusParams {});
         let network = status.await?.network;
         let addresses = network.into_iter().flat_map(|network| network.addresses);
         let found = addresses
