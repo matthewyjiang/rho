@@ -78,25 +78,6 @@ impl Method for SessionPromptQueried {
     type Result = SessionPromptResponse;
 }
 
-/// [`SESSION_NEW`] as the daemon reads it, which [`crate::Client::request`]
-/// sends whole: [`SessionNewQuery`], where [`SessionNew`] sends its
-/// [`SessionNewParams`] alone. The schema publishes the method once, under
-/// [`SessionNew`].
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
-///
-/// [`SessionNewParams`] cannot gain fields in a minor, so the query that
-/// carries the runtime travels under this marker until the major.
-pub struct SessionNewQueried;
-
-impl Method for SessionNewQueried {
-    const NAME: &'static str = SESSION_NEW;
-    type Params = SessionNewQuery;
-    type Result = SessionNewResponse;
-}
-
 /// [`SESSION_STEER`] as the daemon reads it, which [`crate::Client::request`]
 /// sends whole: [`SessionSteerQuery`], where [`SessionSteer`] sends its
 /// [`SessionSteerParams`] alone. The schema publishes the method once, under

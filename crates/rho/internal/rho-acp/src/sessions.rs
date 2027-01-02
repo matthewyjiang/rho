@@ -619,15 +619,11 @@ impl Adapter {
         let link = self.daemon.link().await.map_err(daemon::unreachable)?;
         refuse_unapplied_system_prompt(&link, &setup)?;
         let created = link
-            .request::<SessionNew>(&SessionNewParams {
-                cwd,
-                environment: ClientEnvironment::of_this_process(),
-                agent: self.launch.agent.clone(),
-                setup: setup.clone(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            })
+            .request::<SessionNew>(
+                &SessionNewParams::new(cwd, ClientEnvironment::of_this_process())
+                    .agent(self.launch.agent.clone())
+                    .setup(setup.clone()),
+            )
             .await
             .map_err(|error| daemon::daemon_error(&error))?;
         self.open(created.session, setup, Show::Skip).await

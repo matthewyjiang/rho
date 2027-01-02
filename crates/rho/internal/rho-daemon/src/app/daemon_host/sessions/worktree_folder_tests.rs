@@ -43,17 +43,9 @@ const BRANCH: &str = "rho/shop-1a2b3c4d";
 const PLACES: [&str; 3] = ["api", "libs/auth", "web"];
 
 /// What a client sends to open a session in `cwd`.
-fn new_session_in(cwd: &Path) -> rho_protocol::SessionNewQuery {
-    let params = rho_protocol::SessionNewParams {
-        cwd: cwd.to_path_buf(),
-        environment: Default::default(),
-        agent: None,
-        setup: Default::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    };
-    rho_protocol::SessionNewQuery::new(params, /*runtime*/ None)
+fn new_session_in(cwd: &Path) -> rho_protocol::SessionNewParams {
+    let params = rho_protocol::SessionNewParams::new(cwd.to_path_buf(), Default::default());
+    rho_protocol::params
 }
 
 /// Three repositories in a folder that is none, and a folder of the worktree

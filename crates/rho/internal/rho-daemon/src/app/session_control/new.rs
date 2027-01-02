@@ -4,12 +4,12 @@
 //! On this machine the session records the calling session's job as its
 //! parent. On another it has no parent there: it records the calling
 //! session as the session that started it, by its address
-//! ([`SessionNewQuery::started_by`]), and this machine records it as a
+//! ([`SessionNewParams::started_by`]), and this machine records it as a
 //! remote child of the calling session (`crate::app::mesh::children`), so
 //! this machine's session list folds it under its starter while that
 //! machine sleeps. A caller with no session, an outside agent holding an
 //! MCP server token, starts it as this machine, via the token
-//! ([`SessionNewQuery::started_by_machine`]), once that machine's rho takes
+//! ([`SessionNewParams::started_by_machine`]), once that machine's rho takes
 //! such a starter, and this machine records it as a remote child of the
 //! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
@@ -17,10 +17,10 @@
 use std::collections::BTreeSet;
 
 use rho_protocol::{
-    methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
+    methods::{ModelListMethod, SessionConfigure, SessionNew},
     ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
     ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
-    SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
+    SessionNewParams, SessionSetup, SetupModel,
 };
 
 use super::{
@@ -154,27 +154,16 @@ impl SessionControl {
             .max_mode
             .map_or(PermissionMode::Bypass, |cap| cap.0);
         let limited_to = chosen.filter(|mode| !ModeCap(*mode).allows(own_cap));
-        let mut query = SessionNewQuery::new(
-            SessionNewParams {
-                cwd: workspace.clone(),
-                environment,
-                agent: params.agent,
-                setup: SessionSetup {
+        let mut query = // A job of this machine's; another machine's session names
+                // its starter by address instead.
+                SessionNewParams::new(workspace.clone(), environment).agent(params.agent).setup(SessionSetup {
                     model,
                     additional_directories: params.projects,
                     ..SessionSetup::default()
-                },
-                // A job of this machine's; another machine's session names
-                // its starter by address instead.
-                parent: match &reached {
+                }).parent(match &reached {
                     Reached::Local(_) => caller.session.clone(),
                     Reached::Peer { .. } => None,
-                },
-                grant: Some(grant.into()),
-                worktree: params.worktree.wanted(),
-            },
-            params.runtime.map(Into::into),
-        )
+                }).grant(Some(grant.into())).worktree(params.worktree.wanted()).runtime(params.runtime.map(Into::into))
         .runtime_options(params.options);
         query.worktree_repos = params.worktree.repos().to_vec();
         match &started_by {
@@ -186,7 +175,7 @@ impl SessionControl {
             None => {}
         }
         let opened = match reached
-            .request_unbounded::<SessionNewQueried>(&query, "opened the session")
+            .request_unbounded::<SessionNew>(&query, "opened the session")
             .await
         {
             Ok(opened) => opened,

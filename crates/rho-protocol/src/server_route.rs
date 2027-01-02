@@ -251,8 +251,8 @@ impl Connection {
                             ServiceCall::ConfigureSession(params) => {
                                 declared.permit_change(&params.change)?
                             }
-                            ServiceCall::NewSession(query) => {
-                                declared.permit_setup(&query.params.setup)?
+                            ServiceCall::NewSession(params) => {
+                                declared.permit_setup(&params.setup)?
                             }
                             ServiceCall::ForkSession(params) => {
                                 declared.permit_setup(&params.setup)?
@@ -409,7 +409,7 @@ impl ServiceCall {
     /// daemon's hooks setting ([`HelloQuery::hooks_setting`]).
     fn know_hooks_setting(&mut self) {
         let environment = match self {
-            Self::NewSession(query) => &mut query.params.environment,
+            Self::NewSession(params) => &mut params.environment,
             Self::ForkSession(params) => &mut params.environment,
             Self::PromptSession(query) => &mut query.params.environment,
             Self::ControlAct(params) => &mut params.environment,

@@ -18,7 +18,7 @@ use std::{
 
 use rho_protocol::{
     self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
-    SessionNewQuery, SessionSetup, TurnErrorKind, TurnId, TurnOutcome,
+    SessionSetup, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::task::JoinSet;
@@ -182,20 +182,12 @@ impl Sessions {
             let why = format!("This can't start while {}.", wrong_hook(&problem));
             return Err(NotOpened::failed(why));
         }
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: work.folder.clone(),
-            environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
-            agent: None,
-            setup: SessionSetup {
+        let mut query = // Nobody approves what its mode lets it do, so it starts, prompts and
+            // steers no session in a looser mode, as one on a linked machine.
+            SessionNewParams::new(work.folder.clone(), untrusting(self.login.environment().await).knowing_hooks_setting()).setup(SessionSetup {
                 idle_wake: IdleWake::Turn,
                 ..SessionSetup::default()
-            },
-            parent: Some(session_to_wire(chat.id.clone())),
-            // Nobody approves what its mode lets it do, so it starts, prompts and
-            // steers no session in a looser mode, as one on a linked machine.
-            grant: Some(at_most(work.mode).into()),
-            worktree: true,
-        });
+            }).parent(Some(session_to_wire(chat.id.clone()))).grant(Some(at_most(work.mode).into())).worktree(true);
         // As the question said, whatever is set by now.
         query.permission_mode = Some(work.mode.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.

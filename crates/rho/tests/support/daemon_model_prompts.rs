@@ -198,18 +198,14 @@ async fn a_clients_model_decides_which_broken_prompt_file_stops_its_new_session(
             model: "grok-4.6".into(),
         };
         client
-            .request::<SessionNew>(&SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: with_xai_key(&sandbox),
-                agent: agent.map(Into::into),
-                setup: SessionSetup {
-                    model: Some(SetupModel::new(asked).with_auth("xai-api-key")),
-                    ..SessionSetup::default()
-                },
-                parent: None,
-                grant: None,
-                worktree: false,
-            })
+            .request::<SessionNew>(
+                &SessionNewParams::new(sandbox.workspace.clone(), with_xai_key(&sandbox))
+                    .agent(agent.map(Into::into))
+                    .setup(SessionSetup {
+                        model: Some(SetupModel::new(asked).with_auth("xai-api-key")),
+                        ..SessionSetup::default()
+                    }),
+            )
             .await
             .map(|opened| opened.options.model.current.model)
             .map_err(|error| error.error_code())

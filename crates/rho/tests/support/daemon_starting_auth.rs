@@ -42,15 +42,10 @@ async fn new_session_auth(sandbox: &Sandbox, client: &Client, asked: Option<&str
         }));
     }
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .setup(setup),
+        )
         .await
         .unwrap()
         .options

@@ -249,7 +249,7 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     GrantUpdates,
-    /// It takes [`super::SessionNewQuery::started_by_machine`] from a
+    /// It takes [`super::SessionNewParams::started_by_machine`] from a
     /// linked machine that starts a session with no session of its own, as
     /// an outside agent's call there does, and reports it as
     /// [`super::JobSummary::started_by_machine`] and
@@ -292,7 +292,7 @@ pub enum DaemonFeature {
     /// tells one that does by this name until then.
     McpStatus,
     /// It opens a session of another runtime than rho's with the options
-    /// [`super::SessionNewQuery::runtime_options`] names, takes
+    /// [`super::SessionNewParams::runtime_options`] names, takes
     /// [`super::SessionChange::RuntimeOptions`], sends
     /// [`super::SessionEvent::RuntimeOptions`], and lists each runtime's
     /// options in [`super::RuntimeInfo::options`]. An earlier daemon
@@ -370,7 +370,7 @@ pub enum DaemonFeature {
     /// NEXT_MAJOR(rho-protocol): drop the RuntimeDefaults gate once every daemon supports the table.
     RuntimeDefaults,
     /// It opens a session in the permission mode
-    /// [`super::SessionNewQuery::permission_mode`] asks for.
+    /// [`super::SessionNewParams::permission_mode`] asks for.
     ///
     /// # Next major
     ///
@@ -599,7 +599,7 @@ pub enum DaemonFeature {
     /// It adds a worktree for a session whose `cwd` is in no repository but
     /// holds some: one of each repository named, on one branch, under one
     /// folder the session works in
-    /// ([`super::SessionNewQuery::worktree_repos`]). An
+    /// ([`super::SessionNewParams::worktree_repos`]). An
     /// earlier daemon refuses such a `cwd` with
     /// [`crate::ErrorCode::SessionOpenFailed`] and ignores
     /// `worktree_repos`, so a client offers a worktree for a folder of

@@ -528,7 +528,7 @@ async fn an_antigravity_child_uses_rhos_tools() {
 async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     use super::acp_sessions::{on_antigravity, prompt};
     use rho_protocol::{
-        methods::{SessionNewQueried, SessionObserve},
+        methods::{SessionNew, SessionObserve},
         SessionObserveParams,
     };
 
@@ -538,7 +538,7 @@ async fn an_antigravity_sessions_agent_runs_on_antigravity() {
     let client = sandbox.start_daemon("tool-call").await;
     let opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the session opens on Antigravity")
         .session;

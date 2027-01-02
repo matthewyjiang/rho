@@ -47,15 +47,10 @@ fn headless_environment(fixture: &Fixture) -> ClientEnvironment {
 /// refused one.
 async fn open_session(fixture: &Fixture, client: &Client) -> Result<SessionId, Option<ErrorCode>> {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: fixture.sandbox.workspace.clone(),
-            environment: headless_environment(fixture),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            fixture.sandbox.workspace.clone(),
+            headless_environment(fixture),
+        ))
         .await
         .map(|opened| opened.session)
         .map_err(|error| rpc_error(error).error_code())

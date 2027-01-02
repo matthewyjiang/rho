@@ -452,15 +452,7 @@ impl Sandbox {
     }
 
     pub(super) fn new_session_params(&self, environment: ClientEnvironment) -> SessionNewParams {
-        SessionNewParams {
-            cwd: self.workspace.clone(),
-            environment,
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        }
+        SessionNewParams::new(self.workspace.clone(), environment)
     }
 
     /// [`Self::try_new_session`], opened with `setup`.
@@ -471,10 +463,7 @@ impl Sandbox {
         setup: SessionSetup,
     ) -> Result<SessionId, RpcError> {
         client
-            .request::<SessionNew>(&SessionNewParams {
-                setup,
-                ..self.new_session_params(environment)
-            })
+            .request::<SessionNew>(&self.new_session_params(environment).setup(setup))
             .await
             .map(|opened| opened.session)
             .map_err(|error| match error {

@@ -173,30 +173,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_NEW)
     }
 
-    /// Handles `rho/session/new` as [`Self::new_session`] does, on the
-    /// runtime the query names ([`SessionNewQuery::runtime`]). By default,
-    /// [`Self::new_session`] for a query that names none, or rho's own
-    /// loop, and [`crate::ErrorCode::InvalidParams`] for one that names
-    /// another runtime, which such a service does not run.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add runtime to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.
-    fn new_session_query(
-        &self,
-        query: SessionNewQuery,
-    ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
-        async move {
-            match query.runtime {
-                None | Some(crate::AgentRuntime::Rho) => self.new_session(query.params).await,
-                Some(_) => Err(RpcError::new(
-                    crate::ErrorCode::InvalidParams,
-                    "this daemon runs sessions on rho's own loop alone",
-                )),
-            }
-        }
-    }
-
     /// Handles `rho/session/fork`: open a fork of a saved session and
     /// register its job.
     fn fork_session(

@@ -459,7 +459,7 @@ pub enum SessionEvent {
         capabilities: Vec<super::SessionCapabilityStatus>,
     },
     /// The options the session's runtime's agent opens it with
-    /// ([`super::SessionNewQuery::runtime_options`]), by option id: every
+    /// ([`super::SessionNewParams::runtime_options`]), by option id: every
     /// one, an option left out keeping the agent's default. Every reset
     /// replay of a session of another runtime than rho's sends it right
     /// after [`Self::Engine`], and a

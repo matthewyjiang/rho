@@ -8,9 +8,9 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{SessionNewQueried, SessionPromptQueried},
+    methods::{SessionNew, SessionPromptQueried},
     ClientEnvironment, ContentBlock, DaemonFeature, PromptAuthor, SessionId, SessionNewParams,
-    SessionNewQuery, SessionPart, SessionPromptParams, SessionPromptQuery,
+    SessionPart, SessionPromptParams, SessionPromptQuery,
 };
 
 use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
@@ -82,22 +82,20 @@ pub(super) fn new_session(
     let agent = (resolved(workspace) == resolved(&launch.cwd))
         .then(|| launch.agent.clone())
         .flatten();
-    SessionNewParams {
-        cwd: workspace.to_path_buf(),
-        environment: ClientEnvironment::of_this_process(),
-        agent,
-        setup,
-        parent: None,
-        grant: None,
-        worktree,
-    }
+    SessionNewParams::new(
+        workspace.to_path_buf(),
+        ClientEnvironment::of_this_process(),
+    )
+    .agent(agent)
+    .setup(setup)
+    .worktree(worktree)
 }
 
 /// Opens a session as `params` say.
 pub(super) async fn open(daemon: &Daemon, params: &SessionNewParams) -> anyhow::Result<SessionId> {
     // Nothing here shows what the session would warn of.
-    let query = SessionNewQuery::from(params.clone()).unattended();
-    let opened = ask::<SessionNewQueried>(daemon, &query).await?;
+    let query = params.clone().unattended();
+    let opened = ask::<SessionNew>(daemon, &query).await?;
     // Nothing runs in a checkout the person kept it out of.
     rho_sessions::worktree::require(params.worktree, opened.worktree.as_ref())?;
     Ok(opened.session)

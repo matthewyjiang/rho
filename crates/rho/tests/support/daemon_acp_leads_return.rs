@@ -128,9 +128,9 @@ async fn a_session_on_claude_code_goes_back_to_rho() {
                     stage.environment.clone(),
                     /*parent*/ None,
                 );
-                opening.params.setup = taking_turns();
+                opening.setup = taking_turns();
                 client
-                    .request::<rho_protocol::methods::SessionNewQueried>(&opening)
+                    .request::<rho_protocol::methods::SessionNew>(&opening)
                     .await
                     .unwrap()
                     .session

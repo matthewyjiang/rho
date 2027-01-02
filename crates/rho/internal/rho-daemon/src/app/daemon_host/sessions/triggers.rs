@@ -17,7 +17,7 @@ use std::{
 
 use rho_protocol::{
     self as wire, ClientEnvironment, ErrorCode, IdleWake, RpcError, SessionGrant, SessionNewParams,
-    SessionNewQuery, SessionRenameParams, SessionSetup,
+    SessionRenameParams, SessionSetup,
 };
 use rho_sdk::{ProcessEnvironment, SessionId};
 use tokio::{task::JoinSet, time::Instant};
@@ -472,20 +472,12 @@ impl Sessions {
                 Some(limits.fold(ModeCap::from_wire(mode), ModeCap::lower))
             }
         };
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: folder,
-            // Hooks follow the setting, for an agent's trigger as far as its
+        let mut query = // Hooks follow the setting, for an agent's trigger as far as its
             // session trusts them.
-            environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
-            agent,
-            setup: SessionSetup {
+            SessionNewParams::new(folder, untrusting(self.login.environment().await).knowing_hooks_setting()).agent(agent).setup(SessionSetup {
                 idle_wake: IdleWake::Turn,
                 ..SessionSetup::default()
-            },
-            parent,
-            grant: limit.map(held_to),
-            worktree: false,
-        });
+            }).parent(parent).grant(limit.map(held_to));
         query.permission_mode = mode.map(|mode| mode.0.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let session = Box::pin(self.open_new_for(query, Opener::Trigger))

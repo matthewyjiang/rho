@@ -4,9 +4,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionNewQueried, AgentRuntime, Client, ClientError, ErrorCode, ModelRef,
-    PermissionMode, ReasoningLevel, SessionChange, SessionEvent, SessionId, SessionNewParams,
-    SessionNewQuery, SessionSetup, StartedSessionDefaults,
+    methods::SessionNew, AgentRuntime, Client, ClientError, ErrorCode, ModelRef, PermissionMode,
+    ReasoningLevel, SessionChange, SessionEvent, SessionId, SessionNewParams, SessionSetup,
+    StartedSessionDefaults,
 };
 
 use super::{configure, end, switch, Stage};
@@ -124,20 +124,12 @@ async fn start(
         Names::AgentOnRho(agent) => (Some(agent), Some(AgentRuntime::Rho)),
         Names::Claude => (None, Some(AgentRuntime::ClaudeCli)),
     };
-    let query = SessionNewQuery::new(
-        SessionNewParams {
-            cwd: stage.sandbox.workspace.clone(),
-            environment: stage.environment.clone(),
-            agent: agent.map(str::to_owned),
-            setup: SessionSetup::default(),
-            parent: parent.cloned(),
-            grant: None,
-            worktree: false,
-        },
-        runtime,
-    );
+    let query = SessionNewParams::new(stage.sandbox.workspace.clone(), stage.environment.clone())
+        .agent(agent.map(str::to_owned))
+        .parent(parent.cloned())
+        .runtime(runtime);
     client
-        .request::<SessionNewQueried>(&query)
+        .request::<SessionNew>(&query)
         .await
         .map(|opened| (opened.session, opened.options.model.current))
         .map_err(|error| match error {
@@ -409,9 +401,9 @@ async fn a_chosen_mode_opens_what_the_configs_mode_would_refuse() {
     let client = sandbox.start_daemon("tool-call").await;
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None)
         .permission_mode(PermissionMode::Bypass);
-    opening.params.agent = Some("lead".to_owned());
+    opening.agent = Some("lead".to_owned());
     let lead = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the lead opens in Bypass")
         .session;
@@ -422,9 +414,9 @@ async fn a_chosen_mode_opens_what_the_configs_mode_would_refuse() {
         configure(&client, &lead, mode).await.unwrap();
         for worktree in [false, true] {
             let mut worker = on_claude_code(sandbox, stage.environment.clone(), Some(lead.clone()));
-            worker.params.agent = Some("pr-worker".to_owned());
-            worker.params.worktree = worktree;
-            let worker = client.request::<SessionNewQueried>(&worker).await;
+            worker.agent = Some("pr-worker".to_owned());
+            worker.worktree = worktree;
+            let worker = client.request::<SessionNew>(&worker).await;
             opened.push(
                 worker
                     .map(|opened| opened.options.permission_mode.current)

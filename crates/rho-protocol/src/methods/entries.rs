@@ -145,7 +145,7 @@ pub struct SessionAttachQuery {
     /// ignores it, as does a session an agent runtime ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_tool_output: Option<super::ToolOutputDeferral>,
-    /// As [`super::SessionNewQuery::unattended`], for a session this attach
+    /// As [`super::SessionNewParams::unattended`], for a session this attach
     /// reopens. One that is loaded is attached to as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,

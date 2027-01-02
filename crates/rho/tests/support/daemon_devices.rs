@@ -391,9 +391,7 @@ async fn a_device_lists_itself_through_the_bridge() {
 // Owner: daemon session new, from a paired device.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_opens_a_session_in_the_mode_it_asks_for() {
-    use rho_protocol::{
-        methods::SessionNewQueried, PermissionMode, SessionNewParams, SessionNewQuery, SessionSetup,
-    };
+    use rho_protocol::{methods::SessionNew, PermissionMode, SessionNewParams, SessionSetup};
 
     let bridge = Bridge::start().await;
     let (phone, _, _) = bridge
@@ -403,18 +401,13 @@ async fn a_device_opens_a_session_in_the_mode_it_asks_for() {
             /*forged*/ "rho-ui",
         )
         .await;
-    let query = SessionNewQuery::from(SessionNewParams {
-        cwd: bridge.sandbox.workspace.clone(),
-        environment: bridge.sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    })
+    let query = SessionNewParams::new(
+        bridge.sandbox.workspace.clone(),
+        bridge.sandbox.client_environment(),
+    )
     .permission_mode(PermissionMode::Bypass);
 
-    let opened = phone.request::<SessionNewQueried>(&query).await.unwrap();
+    let opened = phone.request::<SessionNew>(&query).await.unwrap();
 
     assert_eq!(
         opened.options.permission_mode.current,

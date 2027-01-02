@@ -49,15 +49,8 @@ async fn open_child(sandbox: &Sandbox, client: &Client, parent: &SessionId) -> S
 }
 
 fn child_request(sandbox: &Sandbox, parent: &SessionId) -> SessionNewParams {
-    SessionNewParams {
-        cwd: sandbox.workspace.clone(),
-        environment: sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: Some(parent.clone()),
-        grant: None,
-        worktree: false,
-    }
+    SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+        .parent(Some(parent.clone()))
 }
 
 /// Applies `change` to `session`; its options then.
@@ -614,10 +607,10 @@ model = "grok-4.6"
     .await;
     for (agent, _, model, level) in cases {
         let options = client
-            .request::<SessionNew>(&SessionNewParams {
-                agent: Some(agent.to_owned()),
-                environment: environment.iter().cloned().collect(),
-                ..child_request(&sandbox, &parent)
+            .request::<SessionNew>(&{
+                let mut request = child_request(&sandbox, &parent).agent(Some(agent.to_owned()));
+                request.environment = environment.iter().cloned().collect();
+                request
             })
             .await
             .unwrap()
@@ -891,10 +884,7 @@ async fn a_message_accepted_while_waiting_for_a_slot_outlives_the_daemon() {
         let sender = sandbox.new_session(&client).await;
         let running = start_child(&sandbox, &client, &sender).await;
         let receiver = client
-            .request::<SessionNew>(&SessionNewParams {
-                setup: taking_turns(),
-                ..child_request(&sandbox, &sender)
-            })
+            .request::<SessionNew>(&child_request(&sandbox, &sender).setup(taking_turns()))
             .await
             .unwrap()
             .session;

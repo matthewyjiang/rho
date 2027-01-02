@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{RuntimeList, SessionCancel, SessionConfigure, SessionNewQueried, SessionSteer},
+    methods::{RuntimeList, SessionCancel, SessionConfigure, SessionNew, SessionSteer},
     AgentRuntime, ApprovalAsk, Ask, Client, ClientEnvironment, ClientError, ErrorCode, InputAnswer,
     JobState, Operation, PermissionMode, RuntimeListParams, RuntimeModels, SessionCancelParams,
-    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionNewParams,
-    SessionNewQuery, SessionSetup, SessionSteerParams, TurnErrorKind, TurnOutcome,
+    SessionChange, SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionSetup,
+    SessionSteerParams, TurnErrorKind, TurnOutcome,
 };
 use serde_json::{json, Value};
 
@@ -105,20 +105,10 @@ impl FakeKiro {
     }
 
     /// A new session on Kiro in the sandbox's workspace, in `mode`.
-    fn query(&self, sandbox: &Sandbox, mode: PermissionMode) -> SessionNewQuery {
-        SessionNewQuery::new(
-            SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: self.environment.clone(),
-                agent: None,
-                setup: SessionSetup::default(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            },
-            Some(AgentRuntime::Kiro),
-        )
-        .permission_mode(mode)
+    fn query(&self, sandbox: &Sandbox, mode: PermissionMode) -> SessionNewParams {
+        SessionNewParams::new(sandbox.workspace.clone(), self.environment.clone())
+            .runtime(Some(AgentRuntime::Kiro))
+            .permission_mode(mode)
     }
 }
 
@@ -143,9 +133,9 @@ fn script(kiro: Value, turns: Value) -> Value {
     json!({"kiro": kiro, "turns": turns})
 }
 
-async fn open(client: &Client, query: &SessionNewQuery) -> SessionId {
+async fn open(client: &Client, query: &SessionNewParams) -> SessionId {
     client
-        .request::<SessionNewQueried>(query)
+        .request::<SessionNew>(query)
         .await
         .expect("the session opens")
         .session
@@ -707,8 +697,8 @@ async fn a_session_starts_one_on_kiro_in_a_mode_that_asks_nobody() {
             json!([[text("rho-kiro-child"), stop()]]),
         ));
         let mut query = kiro.query(&sandbox, mode);
-        query.params.parent = parent.cloned();
-        opened.push(match client.request::<SessionNewQueried>(&query).await {
+        query.parent = parent.cloned();
+        opened.push(match client.request::<SessionNew>(&query).await {
             Ok(session) => {
                 let session = session.session;
                 Ok(reply(

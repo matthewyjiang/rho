@@ -22,7 +22,7 @@ impl LinkedService for Named {
     fn new_session(
         &self,
         _: &DaemonIdentity,
-        _: SessionNewQuery,
+        _: SessionNewParams,
     ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
         named(SESSION_NEW)
     }

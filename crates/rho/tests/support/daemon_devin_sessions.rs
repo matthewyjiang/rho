@@ -10,11 +10,10 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{RuntimeList, SessionConfigure, SessionNewQueried},
+    methods::{RuntimeList, SessionConfigure, SessionNew},
     AgentRuntime, Client, ClientEnvironment, ClientError, ErrorCode, JobState, ModelRef,
     PermissionMode, PermissionModeUnsupported, RuntimeListParams, RuntimeModels, SessionChange,
-    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionNewQuery,
-    SessionSetup, TurnOutcome,
+    SessionConfigureParams, SessionEvent, SessionId, SessionNewParams, SessionSetup, TurnOutcome,
 };
 
 use super::{
@@ -172,29 +171,19 @@ async fn open_on_devin(
 }
 
 /// A new session on Devin in the sandbox's workspace, from `environment`.
-fn devin_query(sandbox: &Sandbox, environment: &ClientEnvironment) -> SessionNewQuery {
-    SessionNewQuery::new(
-        SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: environment.clone(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        },
-        Some(AgentRuntime::Devin),
-    )
+fn devin_query(sandbox: &Sandbox, environment: &ClientEnvironment) -> SessionNewParams {
+    SessionNewParams::new(sandbox.workspace.clone(), environment.clone())
+        .runtime(Some(AgentRuntime::Devin))
 }
 
 /// The session `query` opens, with the mode it opened in, or how the
 /// daemon refused it: its code, message and data.
 async fn open_queried(
     client: &Client,
-    query: &SessionNewQuery,
+    query: &SessionNewParams,
 ) -> Result<(SessionId, PermissionMode), (Option<ErrorCode>, String, Option<serde_json::Value>)> {
     client
-        .request::<SessionNewQueried>(query)
+        .request::<SessionNew>(query)
         .await
         .map(|opened| (opened.session, opened.options.permission_mode.current))
         .map_err(|error| match error {
@@ -1055,22 +1044,19 @@ options = { other = "keep" }
     let table = ConfigTable::RuntimeDefaults;
     let before = get(&client, table).await;
     let query = devin_query(&sandbox, &environment);
-    let unseen = client.request::<SessionNewQueried>(&query).await.unwrap();
+    let unseen = client.request::<SessionNew>(&query).await.unwrap();
     assert_eq!(unseen.options.model.current, devin("gone"));
     let mut explicit = query.clone();
-    explicit.params.setup.model = Some(SetupModel::new(devin("devin-auto")));
+    explicit.setup.model = Some(SetupModel::new(devin("devin-auto")));
     explicit.runtime_options = runtime_options(&[("platform", "linux")]);
-    let first = client
-        .request::<SessionNewQueried>(&explicit)
-        .await
-        .unwrap();
+    let first = client.request::<SessionNew>(&explicit).await.unwrap();
     assert_eq!(first.options.model.current, devin("devin-auto"));
     prompt(&client, &first.session, "First.", &environment).await;
     assert_eq!(
         settled_job(&sandbox, &client, &first.session).await.state,
         JobState::Completed
     );
-    let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
+    let opened = client.request::<SessionNew>(&query).await.unwrap();
     assert_eq!(opened.options.model.current, devin("default"));
     let (mut follower, attached) =
         Follower::attach(&sandbox, &opened.session, Vec::new(), None).await;
@@ -1111,7 +1097,7 @@ options = { other = "keep" }
     )
     .await
     .unwrap();
-    let changed = client.request::<SessionNewQueried>(&query).await.unwrap();
+    let changed = client.request::<SessionNew>(&query).await.unwrap();
     assert_eq!(changed.options.model.current, devin("devin-ultra"));
     set(
         &client,

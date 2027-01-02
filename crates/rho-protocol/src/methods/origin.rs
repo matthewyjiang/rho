@@ -271,7 +271,7 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
-    /// As [`super::SessionNewQuery::unattended`], for a session this prompt
+    /// As [`super::SessionNewParams::unattended`], for a session this prompt
     /// reopens. One that is loaded runs as it is, and one another session
     /// prompts follows that session instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

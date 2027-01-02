@@ -65,15 +65,7 @@ async fn open_session_of(
 ) -> SessionId {
     call::<SessionNew>(
         client,
-        &SessionNewParams {
-            cwd,
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent,
-            grant: None,
-            worktree: false,
-        },
+        &SessionNewParams::new(cwd, sandbox.client_environment()).parent(parent),
     )
     .await
     .unwrap()
@@ -450,15 +442,9 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
     let start = async |agent: Option<&'static str>, parent: SessionId| {
         let session = call::<SessionNew>(
             &client,
-            &SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: sandbox.client_environment(),
-                agent: agent.map(str::to_owned),
-                setup: SessionSetup::default(),
-                parent: Some(parent),
-                grant: None,
-                worktree: false,
-            },
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(agent.map(str::to_owned))
+                .parent(Some(parent)),
         )
         .await
         .unwrap()

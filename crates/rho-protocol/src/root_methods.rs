@@ -743,7 +743,6 @@ pub use crate::methods::SessionMcpResourceResponse;
 pub use crate::methods::SessionMcpServer;
 pub use crate::methods::SessionMcpStatus;
 pub use crate::methods::SessionNewParams;
-pub use crate::methods::SessionNewQuery;
 pub use crate::methods::SessionNewResponse;
 pub use crate::methods::SessionObserveParams;
 pub use crate::methods::SessionObserveQuery;

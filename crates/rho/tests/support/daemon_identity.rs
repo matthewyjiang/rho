@@ -129,15 +129,10 @@ async fn new_session(
     environment: ClientEnvironment,
 ) -> Result<SessionId, Option<ErrorCode>> {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: agent.map(str::to_owned),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .agent(agent.map(str::to_owned)),
+        )
         .await
         .map(|opened| opened.session)
         .map_err(|error| match error {

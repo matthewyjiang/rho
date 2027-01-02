@@ -63,11 +63,11 @@ pub trait LinkedService: Send + Sync {
         ready(true)
     }
 
-    /// [`crate::Service::new_session_query`], for `peer`.
+    /// [`crate::Service::new_session`], for `peer`.
     fn new_session(
         &self,
         peer: &DaemonIdentity,
-        query: SessionNewQuery,
+        query: SessionNewParams,
     ) -> impl Future<Output = Result<SessionNewResponse, RpcError>> + Send {
         let _ = query;
         refused(peer, SESSION_NEW)

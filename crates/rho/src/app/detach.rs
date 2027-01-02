@@ -100,11 +100,9 @@ fn session_new(
     let added = rho_sessions::added_dirs::launch_added_dirs(passed.add_dirs, &cwd)
         .map_err(|error| AutomationExit::configuration(format!("{error:#}")))?;
     let worktree = matches!(cli.command, Some(Command::Run { worktree: true, .. }));
-    Ok(SessionNewParams {
-        cwd,
-        environment,
-        agent: passed.agent.map(str::to_owned),
-        setup: SessionSetup {
+    Ok(SessionNewParams::new(cwd, environment)
+        .agent(passed.agent.map(str::to_owned))
+        .setup(SessionSetup {
             additional_directories: added.as_slice().to_vec(),
             mcp_servers: Vec::new(),
             without: passed.without,
@@ -117,11 +115,8 @@ fn session_new(
             session_secret_asks: rho_protocol::SecretAsks::Unsupported,
             system_prompt: None,
             model: None,
-        },
-        parent: None,
-        grant: None,
-        worktree,
-    })
+        })
+        .worktree(worktree))
 }
 
 /// Starts the turn of the prompt `rho run` takes from `parts` and, with
@@ -150,8 +145,8 @@ async fn start(
     use std::io::{self, Write};
 
     use rho_protocol::{
-        methods::{SessionNewQueried, SessionPrompt},
-        ContentBlock, ErrorCode, SessionNewQuery, SessionPromptParams,
+        methods::{SessionNew, SessionPrompt},
+        ContentBlock, ErrorCode, SessionNewParams, SessionPromptParams,
     };
 
     use super::automation;
@@ -176,9 +171,9 @@ async fn start(
         .client;
     let worktree = new.worktree;
     // Nobody watches a detached run.
-    let query = SessionNewQuery::from(new).unattended();
+    let query = new.unattended();
     let opened = client
-        .request::<SessionNewQueried>(&query)
+        .request::<SessionNew>(&query)
         .await
         .map_err(|error| {
             let message = format!("could not open a daemon session: {error}");

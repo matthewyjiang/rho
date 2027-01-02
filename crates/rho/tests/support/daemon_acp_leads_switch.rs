@@ -5,9 +5,9 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionConfigure, SessionNewQueried},
+    methods::{SessionConfigure, SessionNew},
     Client, ClientError, ErrorCode, ModelRef, PermissionMode, SessionChange,
-    SessionConfigureParams, SessionId, SessionNewParams, SessionNewQuery,
+    SessionConfigureParams, SessionId, SessionNewParams,
 };
 use serde_json::json;
 
@@ -65,20 +65,11 @@ pub(super) async fn opened_on_rho(
     agent: &str,
     folder: &Path,
 ) -> SessionId {
-    let query = SessionNewQuery::new(
-        SessionNewParams {
-            cwd: folder.to_path_buf(),
-            environment: stage.environment.clone(),
-            agent: Some(agent.to_owned()),
-            setup: taking_turns(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        },
-        /*runtime*/ None,
-    );
+    let query = SessionNewParams::new(folder.to_path_buf(), stage.environment.clone())
+        .agent(Some(agent.to_owned()))
+        .setup(taking_turns());
     client
-        .request::<SessionNewQueried>(&query)
+        .request::<SessionNew>(&query)
         .await
         .expect("the agent opens on rho's loop")
         .session

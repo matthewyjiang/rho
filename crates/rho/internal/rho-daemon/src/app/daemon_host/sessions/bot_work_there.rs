@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use rho_protocol::{
     self as wire,
-    methods::{SessionNewQueried, SessionPromptQueried},
+    methods::{SessionNew, SessionPromptQueried},
     BotWorkFor, ClientEnvironment, ClientError, DaemonIdentity, ErrorCode, IdempotencyKey,
-    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionNewParams, SessionNewQuery,
+    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionNewParams,
     SessionPromptParams, SessionPromptQuery, SessionSetup, StreamId,
 };
 
@@ -166,18 +166,13 @@ impl Sessions {
             NoStart::NotThere(why) => NotOpened::failed(format!("{why}.")),
         })?;
         let mode = work.mode.into();
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: work.folder.clone(),
-            environment: ClientEnvironment::default(),
-            agent: None,
-            setup: SessionSetup {
+        let mut query = SessionNewParams::new(work.folder.clone(), ClientEnvironment::default())
+            .setup(SessionSetup {
                 idle_wake: IdleWake::Turn,
                 ..SessionSetup::default()
-            },
-            parent: None,
-            grant: Some(at_most(work.mode).into()),
-            worktree: true,
-        });
+            })
+            .grant(Some(at_most(work.mode).into()))
+            .worktree(true);
         query.permission_mode = Some(mode);
         let parent = session_to_wire(chat.id.clone());
         let starter = SessionAddress::new(reach.this.identity().id, parent.clone());
@@ -188,7 +183,7 @@ impl Sessions {
         tracing::info!(target: "rho_coding_agent::app::daemon_host::sessions::bot_work_there", machine = %machine.name, chat = %chat.id, folder = ?work.folder, "asking a linked machine for a session for approved work");
         // Without a limit, as every start on a linked machine: a worktree may
         // take a while, and a link that ends ends the wait.
-        let opened = link.client.request::<SessionNewQueried>(&query).await;
+        let opened = link.client.request::<SessionNew>(&query).await;
         let opened = opened.map_err(|error| match error {
             ClientError::Rpc { error, .. } => {
                 tracing::warn!(target: "rho_coding_agent::app::daemon_host::sessions::bot_work_there", %error, machine = %machine.name, "a linked machine opened no session for the bot's work");

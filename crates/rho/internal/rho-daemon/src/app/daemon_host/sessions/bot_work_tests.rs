@@ -659,15 +659,8 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
 
         // Of what this machine lets its own sessions do, a linked one's gets
         // nothing here.
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: shop.clone(),
-            environment: ClientEnvironment::default(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: true,
-        });
+        let mut query =
+            SessionNewParams::new(shop.clone(), ClientEnvironment::default()).worktree(true);
         query.permission_mode = Some(bypass.into());
         let before = worktrees();
         let linked = Opener::LinkedMachine(RemoteStarter::Unnamed);
@@ -855,15 +848,8 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         assert!(!worker.workspace.join("note.txt").exists());
         let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
         assert_eq!(limit.unwrap().scope.max_mode, Some(ModeCap(mode)));
-        let child = SessionNewQuery::from(SessionNewParams {
-            cwd: shop.clone(),
-            environment: ClientEnvironment::default(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(session_to_wire(worker.id.clone())),
-            grant: None,
-            worktree: false,
-        });
+        let child = SessionNewParams::new(shop.clone(), ClientEnvironment::default())
+            .parent(Some(session_to_wire(worker.id.clone())));
         let child = Box::pin(sessions.try_open_new(child, Opener::Client)).await;
         let Ok(child) = child else {
             panic!("the work could start no session");

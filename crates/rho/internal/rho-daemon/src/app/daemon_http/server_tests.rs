@@ -474,15 +474,7 @@ async fn connect_client(
 }
 
 fn session_new_params(environment: ClientEnvironment) -> SessionNewParams {
-    SessionNewParams {
-        cwd: PathBuf::from("/tmp"),
-        environment,
-        agent: None,
-        setup: Default::default(),
-        parent: None,
-        grant: None,
-        worktree: false,
-    }
+    SessionNewParams::new(PathBuf::from("/tmp"), environment)
 }
 
 /// The status `request` gets from the harness, and its `WWW-Authenticate`.

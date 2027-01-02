@@ -4,7 +4,7 @@
 //!
 //! A session runs on rho's own loop, or on an agent of another runtime
 //! (Claude Code, Antigravity, Devin, Kiro) over ACP, which keeps its own
-//! conversation. [`super::SessionNewQuery::runtime`] picks it. Such a
+//! conversation. [`super::SessionNewParams::runtime`] picks it. Such a
 //! session runs as that runtime's built-in agent, or, on Claude Code, as an
 //! agent of rho's that can run there ([`super::AgentInfo::runtimes`]). An
 //! agent definition of a user's whose runtime is not rho runs only through
@@ -361,7 +361,7 @@ pub struct RuntimeInfo {
     /// The models a session on it may run.
     pub models: RuntimeModels,
     /// The options a person chooses for a session on it
-    /// ([`super::SessionNewQuery::runtime_options`]), as its agent offered
+    /// ([`super::SessionNewParams::runtime_options`]), as its agent offered
     /// them to the last new session rho opened on it; a session may still
     /// name the agent's others. A daemon that
     /// does not name [`super::DaemonFeature::PersonRuntimeOptions`] lists
@@ -498,7 +498,7 @@ impl SeenRuntimeOptions {
 #[non_exhaustive]
 pub struct RuntimeOption {
     /// What a session names it by, in
-    /// [`super::SessionNewQuery::runtime_options`].
+    /// [`super::SessionNewParams::runtime_options`].
     pub id: String,
     /// The agent's name for it.
     pub name: String,
@@ -723,7 +723,7 @@ impl EngineUnsupported {
 
 /// The `data` of a [`crate::ErrorCode::AgentNotForSessions`] error: the
 /// agent a session would run as, whose definition names another runtime
-/// than rho's. Open the session with [`super::SessionNewQuery::runtime`]
+/// than rho's. Open the session with [`super::SessionNewParams::runtime`]
 /// set to `runtime` instead, which runs that runtime's built-in agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]

@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    DetachReason, SessionNewParams, SessionNewQuery, WorktreeDeletion, WorktreeToDelete,
-};
+use rho_protocol::{DetachReason, SessionNewParams, WorktreeDeletion, WorktreeToDelete};
 use rho_sdk::CancellationToken;
 use tempfile::TempDir;
 
@@ -440,18 +438,7 @@ async fn a_stop_ends_the_fetch_of_a_new_sessions_worktree() {
         .unwrap();
     let origin = format!("git://{}/api", remote.local_addr().unwrap());
     git(&repository, &["remote", "add", "origin", &origin]);
-    let query = SessionNewQuery::new(
-        SessionNewParams {
-            cwd: repository.clone(),
-            environment: Default::default(),
-            agent: None,
-            setup: Default::default(),
-            parent: None,
-            grant: None,
-            worktree: true,
-        },
-        /*runtime*/ None,
-    );
+    let query = SessionNewParams::new(repository.clone(), Default::default()).worktree(true);
 
     let tripwire = std::time::Duration::from_secs(20);
     let opening = tokio::time::timeout(tripwire, sessions.open_new(query));

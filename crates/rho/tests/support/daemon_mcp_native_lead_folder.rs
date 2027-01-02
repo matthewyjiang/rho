@@ -146,15 +146,10 @@ async fn a_lead_starts_no_lead_in_its_own_folder() {
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     // It takes no daemon turns, so no notice of a turn's end follows a result.
     let lead = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: Some("lead".into()),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .agent(Some("lead".into())),
+        )
         .await
         .unwrap()
         .session;

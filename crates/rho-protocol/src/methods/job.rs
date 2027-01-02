@@ -177,7 +177,7 @@ pub struct JobSummary {
     pub parent: Option<JobId>,
     /// The session of another machine that started this one's session, for
     /// a [`JobKind::Session`] job a linked machine started through session
-    /// control ([`super::SessionNewQuery::started_by`]); `parent` is then
+    /// control ([`super::SessionNewParams::started_by`]); `parent` is then
     /// `None`. Absent for every other job.
     ///
     /// NEXT_MAJOR(rho-protocol): make JobSummary::parent a SessionAddress and remove parent_address.
@@ -186,7 +186,7 @@ pub struct JobSummary {
     /// The linked machine that started this one's session with no session
     /// of its own, for a [`JobKind::Session`] job an outside agent there
     /// started through session control
-    /// ([`super::SessionNewQuery::started_by_machine`]); `parent` and
+    /// ([`super::SessionNewParams::started_by_machine`]); `parent` and
     /// `parent_address` are then `None`. Absent for every other job.
     ///
     /// NEXT_MAJOR(rho-protocol): name a job's starter with one field that is a job, a session address or a machine, and remove started_by_machine.

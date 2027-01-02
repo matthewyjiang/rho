@@ -8,8 +8,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, ModelRefresh, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure,
-        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew,
-        SessionNewQueried, SessionPrompt, SessionSteer, SessionTree,
+        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew, SessionNew,
+        SessionPrompt, SessionSteer, SessionTree,
     },
     AgentRuntime, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
     ContentBlock, EngineUnsupported, ErrorCode, InputAnswer, InputRequest, JobListParams, JobState,
@@ -17,8 +17,8 @@ use rho_protocol::{
     RuntimeListParams, RuntimeModels, SessionAnswerParams, SessionCancelParams, SessionCapability,
     SessionChange, SessionConfigureParams, SessionEvent, SessionForkParams,
     SessionHooksReloadParams, SessionId, SessionInspectParams, SessionMcpReloadParams,
-    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionReport, SessionSetup,
-    SessionSteerParams, SessionTreeParams, SetupModel, ToolCallId, TurnErrorKind, TurnOutcome,
+    SessionNewParams, SessionPromptParams, SessionReport, SessionSetup, SessionSteerParams,
+    SessionTreeParams, SetupModel, ToolCallId, TurnErrorKind, TurnOutcome,
 };
 
 use super::sessions::{
@@ -38,7 +38,7 @@ async fn new_agent_session(
     environment: ClientEnvironment,
 ) -> SessionId {
     client
-        .request::<SessionNewQueried>(&on_antigravity(sandbox, environment, /*parent*/ None))
+        .request::<SessionNew>(&on_antigravity(sandbox, environment, /*parent*/ None))
         .await
         .expect("the agent's session opens")
         .session
@@ -50,7 +50,7 @@ pub(super) fn on_antigravity(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
-) -> SessionNewQuery {
+) -> SessionNewParams {
     on_runtime(AgentRuntime::Antigravity, sandbox, environment, parent)
 }
 
@@ -60,7 +60,7 @@ pub(super) fn on_claude_code(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
-) -> SessionNewQuery {
+) -> SessionNewParams {
     on_runtime(AgentRuntime::ClaudeCli, sandbox, environment, parent)
 }
 
@@ -71,19 +71,10 @@ fn on_runtime(
     sandbox: &Sandbox,
     environment: ClientEnvironment,
     parent: Option<SessionId>,
-) -> SessionNewQuery {
-    SessionNewQuery::new(
-        SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: None,
-            setup: SessionSetup::default(),
-            parent,
-            grant: None,
-            worktree: false,
-        },
-        Some(runtime),
-    )
+) -> SessionNewParams {
+    SessionNewParams::new(sandbox.workspace.clone(), environment)
+        .parent(parent)
+        .runtime(Some(runtime))
 }
 
 /// The capabilities `session`'s engine event advertises off, as a client
@@ -657,15 +648,10 @@ async fn a_users_agent_of_another_runtime_runs_no_session() {
     let client = sandbox.start_daemon("tool-call").await;
 
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: Some("antigravity-worker".to_owned()),
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .agent(Some("antigravity-worker".to_owned())),
+        )
         .await
         .map(drop)
         .map_err(|error| match error {
@@ -805,7 +791,7 @@ async fn a_refused_mode_adds_no_worktree_or_branch() {
         fake_antigravity_playing(&sandbox, "session.json"),
         Some(parent),
     );
-    inherited.params.worktree = true;
+    inherited.worktree = true;
     let mut configured = on_runtime(
         AgentRuntime::Devin,
         &sandbox,
@@ -846,8 +832,7 @@ async fn a_refused_mode_adds_no_worktree_or_branch() {
         ),
         (&inherited, ErrorCode::SessionOpenFailed, None),
     ] {
-        let Err(ClientError::Rpc { error, .. }) = client.request::<SessionNewQueried>(query).await
-        else {
+        let Err(ClientError::Rpc { error, .. }) = client.request::<SessionNew>(query).await else {
             panic!("expected a refused open");
         };
         assert_eq!((error.error_code(), error.data), (Some(code), data));
@@ -855,7 +840,7 @@ async fn a_refused_mode_adds_no_worktree_or_branch() {
     assert_eq!(checkouts(), before);
 
     let opened = client
-        .request::<SessionNewQueried>(&inherited.permission_mode(PermissionMode::Bypass))
+        .request::<SessionNew>(&inherited.permission_mode(PermissionMode::Bypass))
         .await
         .unwrap();
     let worktree = opened.worktree.unwrap();
@@ -896,7 +881,7 @@ async fn a_refused_agent_session_leaves_nothing_saved() {
     };
     let before = transcripts();
     let opened = client
-        .request::<SessionNewQueried>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
+        .request::<SessionNew>(&on_antigravity(&sandbox, environment, Some(parent.clone())))
         .await
         .map(drop)
         .map_err(|error| match error {
@@ -935,7 +920,7 @@ pub(super) async fn new_claude_session(
     environment: ClientEnvironment,
 ) -> SessionId {
     client
-        .request::<SessionNewQueried>(&on_claude_code(sandbox, environment, /*parent*/ None))
+        .request::<SessionNew>(&on_claude_code(sandbox, environment, /*parent*/ None))
         .await
         .expect("the agent's session opens")
         .session
@@ -1048,7 +1033,7 @@ async fn a_person_answers_what_an_agents_session_asks_in_started_auto() {
     let client = sandbox.start_daemon("tool-call").await;
     let parent = sandbox.new_session(&client).await;
     let session = client
-        .request::<SessionNewQueried>(
+        .request::<SessionNew>(
             &on_claude_code(&sandbox, environment.clone(), Some(parent))
                 .permission_mode(PermissionMode::Auto),
         )
@@ -1345,25 +1330,18 @@ async fn a_started_session_runs_on_the_runtime_a_person_chose() {
                    runtime: Option<AgentRuntime>,
                    model: Option<&ModelRef>,
                    agent: Option<&str>| {
-        let query = SessionNewQuery::new(
-            SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: environment.clone(),
-                agent: agent.map(str::to_owned),
-                setup: SessionSetup {
-                    model: model.cloned().map(SetupModel::new),
-                    ..SessionSetup::default()
-                },
-                parent: Some(parent.clone()),
-                grant: None,
-                worktree: false,
-            },
-            runtime,
-        );
+        let query = SessionNewParams::new(sandbox.workspace.clone(), environment.clone())
+            .agent(agent.map(str::to_owned))
+            .setup(SessionSetup {
+                model: model.cloned().map(SetupModel::new),
+                ..SessionSetup::default()
+            })
+            .parent(Some(parent.clone()))
+            .runtime(runtime);
         let client = &client;
         async move {
             client
-                .request::<SessionNewQueried>(&query)
+                .request::<SessionNew>(&query)
                 .await
                 .map(|opened| (opened.session, opened.options.model.current))
                 .map_err(|error| match error {
@@ -1484,14 +1462,14 @@ model = { provider = "claude-code", model = "haiku" }"#,
         .expect("the daemon takes Claude Code's listed model");
     let naming = |model: ModelRef, parent: Option<SessionId>| {
         let mut query = on_claude_code(&sandbox, environment.clone(), parent);
-        query.params.setup.model = Some(SetupModel::new(model));
+        query.setup.model = Some(SetupModel::new(model));
         query
     };
-    let open = |query: SessionNewQuery| {
+    let open = |query: SessionNewParams| {
         let client = &client;
         async move {
             client
-                .request::<SessionNewQueried>(&query)
+                .request::<SessionNew>(&query)
                 .await
                 .map(|opened| (opened.session, opened.options.model.current))
                 .map_err(|error| match error {
@@ -1646,20 +1624,10 @@ async fn open_started(
     environment: &ClientEnvironment,
     parent: &SessionId,
 ) -> (SessionId, ModelRef, PermissionMode) {
-    let query = SessionNewQuery::new(
-        SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: environment.clone(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(parent.clone()),
-            grant: None,
-            worktree: false,
-        },
-        /*runtime*/ None,
-    );
+    let query = SessionNewParams::new(sandbox.workspace.clone(), environment.clone())
+        .parent(Some(parent.clone()));
     let opened = client
-        .request::<SessionNewQueried>(&query)
+        .request::<SessionNew>(&query)
         .await
         .expect("the started session opens");
     (
@@ -1908,20 +1876,11 @@ async fn a_new_session_on_a_runtime_the_machine_lacks_is_refused() {
         (Some(AgentRuntime::ClaudeCli), None),
         (None, Some("claude-cli".to_owned())),
     ] {
-        let opening = SessionNewQuery::new(
-            SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: no_claude.clone(),
-                agent,
-                setup: SessionSetup::default(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            },
-            runtime,
-        );
+        let opening = SessionNewParams::new(sandbox.workspace.clone(), no_claude.clone())
+            .agent(agent)
+            .runtime(runtime);
         let opened = client
-            .request::<SessionNewQueried>(&opening)
+            .request::<SessionNew>(&opening)
             .await
             .map(drop)
             .map_err(|error| match error {
@@ -1997,7 +1956,7 @@ async fn the_runtime_list_offers_to_install_claude_codes_missing_adapter() {
     let installed = listed("node-bin").await;
     let without_node = listed("no-bin").await;
     let opened = client
-        .request::<SessionNewQueried>(&on_claude_code(
+        .request::<SessionNew>(&on_claude_code(
             &sandbox,
             client_with("node-bin"),
             /*parent*/ None,

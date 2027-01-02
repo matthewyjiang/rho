@@ -8,12 +8,10 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{
-        JobList, SessionAttach, SessionDelete, SessionNew, SessionNewQueried, SessionPrompt,
-    },
+    methods::{JobList, SessionAttach, SessionDelete, SessionNew, SessionNew, SessionPrompt},
     Client, ClientEnvironment, ContentBlock, DeleteWork, ErrorCode, GrantAccess, GrantWorkspaces,
     JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionDeleteParams,
-    SessionGrant, SessionId, SessionNewParams, SessionNewQuery, SessionPromptParams, SessionSetup,
+    SessionGrant, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,
 };
 use serde_json::{json, Value};
 
@@ -41,15 +39,11 @@ async fn open(
     grant: Option<SessionGrant>,
 ) -> SessionId {
     client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment,
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: parent.cloned(),
-            grant,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), environment)
+                .parent(parent.cloned())
+                .grant(grant),
+        )
         .await
         .unwrap()
         .session
@@ -460,20 +454,14 @@ async fn a_mode_asked_for_on_open_is_held_to_the_grants_cap() {
         ..limited_to_the_workspace(&sandbox, 0)
     };
     let open_in = |parent: Option<SessionId>, grant: Option<SessionGrant>, mode| {
-        let query = SessionNewQuery::from(SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent,
-            grant,
-            worktree: false,
-        })
-        .permission_mode(mode);
+        let query = SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+            .parent(parent)
+            .grant(grant)
+            .permission_mode(mode);
         let client = &client;
         async move {
             client
-                .request::<SessionNewQueried>(&query)
+                .request::<SessionNew>(&query)
                 .await
                 .map(|opened| opened.options.permission_mode.current)
                 .map_err(|error| error.error_code())
@@ -548,13 +536,14 @@ async fn a_plan_cap_takes_effect_before_checking_default_auto() {
     sandbox.set_permission_mode("auto");
     let client = sandbox.start_daemon("tool-call").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            grant: Some(SessionGrant {
-                max_permission_mode: Some(PermissionMode::Plan),
-                ..limited_to_the_workspace(&sandbox, 0)
-            }),
-            ..sandbox.new_session_params(sandbox.client_environment())
-        })
+        .request::<SessionNew>(
+            &sandbox
+                .new_session_params(sandbox.client_environment())
+                .grant(Some(SessionGrant {
+                    max_permission_mode: Some(PermissionMode::Plan),
+                    ..limited_to_the_workspace(&sandbox, 0)
+                })),
+        )
         .await
         .unwrap();
     assert_eq!(opened.options.permission_mode.current, PermissionMode::Plan);

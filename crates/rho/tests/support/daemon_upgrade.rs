@@ -364,15 +364,8 @@ async fn an_upgrade_waits_for_a_session_being_opened() {
         .spawn_daemon(sandbox.rho_at(&install.path, "tool-call"), &[])
         .await;
     let (opener, mut notifications) = sandbox.connect_following().await;
-    let params = SessionNewParams {
-        cwd: sandbox.workspace.clone(),
-        environment: sandbox.client_environment(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: None,
-        grant: None,
-        worktree: true,
-    };
+    let params = SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+        .worktree(true);
     // Keeps the connection, which only the restart closes.
     let opening =
         tokio::spawn(async move { (opener.request::<SessionNew>(&params).await, opener) });

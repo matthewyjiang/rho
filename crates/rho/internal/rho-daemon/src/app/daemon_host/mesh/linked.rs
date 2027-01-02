@@ -23,7 +23,7 @@
 //!   its own or as itself.
 //!
 //! It names only its own sessions: as the session that starts a session
-//! here ([`SessionNewQuery::started_by`]), which the session's job records,
+//! here ([`SessionNewParams::started_by`]), which the session's job records,
 //! and as the sender of a prompt or steer
 //! ([`SessionPromptQuery::from_address`]), whose turn then owes it the
 //! notice of its end. One naming another machine's session is refused, and
@@ -34,7 +34,7 @@
 //!
 //! It starts a session with no session of its own in the call, as an
 //! outside agent's call there does, by naming itself
-//! ([`SessionNewQuery::started_by_machine`]), which the session's job
+//! ([`SessionNewParams::started_by_machine`]), which the session's job
 //! records. The session is held as one its sessions start is, and no turn
 //! of it owes a notice: the outside agent learns how its turns end by
 //! waiting on it.
@@ -51,7 +51,7 @@ use rho_protocol::{
     RpcError, SessionAddress, SessionAnswerQuestionByAgentParams,
     SessionAnswerQuestionByAgentResponse, SessionAnswerQuestionParams,
     SessionAnswerQuestionResponse, SessionCancelParams, SessionCancelResponse,
-    SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId, SessionNewQuery,
+    SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId, SessionNewParams,
     SessionNewResponse, SessionPromptQuery, SessionPromptResponse, SessionQueueMessageParams,
     SessionQueueReadResponse, SessionQueueRemoveResponse, SessionSteerQuery, SessionSteerResponse,
 };
@@ -220,12 +220,12 @@ impl LinkedService for Mesh {
     async fn new_session(
         &self,
         peer: &DaemonIdentity,
-        mut query: SessionNewQuery,
+        mut params: SessionNewParams,
     ) -> Result<SessionNewResponse, RpcError> {
         let (sessions, limit) = self.driving(peer, SESSION_NEW).await?;
         // A session has one starter: a session of the linked machine, that
         // machine itself, or, as no rho sends, none named.
-        let starter = match (query.started_by.take(), query.started_by_machine.take()) {
+        let starter = match (params.started_by.take(), params.started_by_machine.take()) {
             (Some(session), None) => RemoteStarter::Session(self.peers_session(peer, session)?),
             (None, Some(machine)) => RemoteStarter::Machine(peers_machine(peer, machine)?),
             (None, None) => RemoteStarter::Unnamed,
@@ -236,7 +236,6 @@ impl LinkedService for Mesh {
                 ));
             }
         };
-        let params = &mut query.params;
         if params.parent.is_some() {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -290,7 +289,7 @@ impl LinkedService for Mesh {
         // starter, is the one place that says so.
         let starter_logged = format!("{starter:?}");
         let opened = sessions
-            .open_new_for(query, Opener::LinkedMachine(starter))
+            .open_new_for(params, Opener::LinkedMachine(starter))
             .await?;
         tracing::info!(target: "rho_coding_agent::app::daemon_host::mesh::linked",
             machine = %limit.machine,

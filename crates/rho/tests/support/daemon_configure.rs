@@ -111,10 +111,11 @@ async fn a_lead_uses_the_configured_reasoning_until_the_session_chooses_another(
     std::fs::write(path, config.to_string()).unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            agent: Some("lead".into()),
-            ..sandbox.new_session_params(sandbox.client_environment())
-        })
+        .request::<SessionNew>(
+            &sandbox
+                .new_session_params(sandbox.client_environment())
+                .agent(Some("lead".into())),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -146,15 +147,10 @@ async fn a_change_reaches_attached_clients_and_the_next_turn() {
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("inspect").await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (session, before) = (opened.session, opened.options);
@@ -273,15 +269,10 @@ async fn a_model_change_runs_the_session_on_the_auth_it_names() {
     let client = sandbox.start_daemon("inspect").await;
     // The session runs on `xai-oauth`; its client also holds an xAI key.
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: with_xai_key(&sandbox),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            with_xai_key(&sandbox),
+        ))
         .await
         .unwrap();
     let on_auth = |auth: &str| SessionChange::Model {
@@ -541,7 +532,7 @@ async fn a_change_outlasts_the_idle_unload() {
 // Owner: daemon session settings.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_requires_a_classifier_even_as_the_default() {
-    use rho_protocol::{methods::SessionNewQueried, SessionNewQuery};
+    use rho_protocol::{methods::SessionNew, SessionNewParams};
 
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("auto");
@@ -550,9 +541,10 @@ async fn auto_requires_a_classifier_even_as_the_default() {
         .try_new_session(&client, sandbox.client_environment())
         .await
         .unwrap_err();
-    let query = SessionNewQuery::from(sandbox.new_session_params(sandbox.client_environment()))
+    let query = sandbox
+        .new_session_params(sandbox.client_environment())
         .permission_mode(PermissionMode::Supervised);
-    let opened = client.request::<SessionNewQueried>(&query).await.unwrap();
+    let opened = client.request::<SessionNew>(&query).await.unwrap();
     assert_eq!(
         opened.options.permission_mode.current,
         PermissionMode::Supervised

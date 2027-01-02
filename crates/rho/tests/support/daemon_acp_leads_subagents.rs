@@ -2,7 +2,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionNewQueried},
+    methods::{JobList, SessionNew},
     JobListParams, JobState, JobSummary,
 };
 use serde_json::{json, Value};
@@ -47,9 +47,9 @@ result = [start("reviewer"), start("default"), start("on-rho")]
     std::fs::write(added.join("AGENTS.md"), "API-RULES").unwrap();
     std::fs::write(sandbox.isolated.rho_home().join("AGENTS.md"), "OWN-RULES").unwrap();
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
-    opening.params.setup.additional_directories = vec![added.clone()];
+    opening.setup.additional_directories = vec![added.clone()];
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the session opens on Claude Code")
         .session;

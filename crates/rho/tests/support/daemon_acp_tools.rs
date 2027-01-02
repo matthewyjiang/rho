@@ -12,9 +12,7 @@ use serde_json::{json, Value};
 
 use rho_a2ui::{AllowedMessage, Catalog, Express, Framing, PromptOptions};
 use rho_protocol::{
-    methods::{
-        SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction, TriggersSave,
-    },
+    methods::{SessionAttach, SessionDelete, SessionNew, SessionSurfaceAction, TriggersSave},
     AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client, ClientEnvironment,
     DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode, PlanEntry, PlanStatus,
     ProtocolVersion, SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId,
@@ -205,9 +203,9 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon("tool-call").await;
     let mut opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
-    opening.params.setup = drawing();
+    opening.setup = drawing();
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the agent's session opens")
         .session;
@@ -516,7 +514,7 @@ async fn an_antigravity_checklist_is_the_sessions_plan_across_a_restart() {
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let opening = on_antigravity(&sandbox, environment.clone(), /*parent*/ None);
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the agent's session opens")
         .session;
@@ -579,9 +577,9 @@ pub(super) async fn new_drawn_claude_session(
     environment: ClientEnvironment,
 ) -> SessionId {
     let mut opening = on_claude_code(sandbox, environment, /*parent*/ None);
-    opening.params.setup = drawing();
+    opening.setup = drawing();
     client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the agent's session opens")
         .session
@@ -1195,12 +1193,12 @@ pub(super) async fn new_woken_claude_session(
     environment: ClientEnvironment,
 ) -> SessionId {
     let mut opening = on_claude_code(sandbox, environment, /*parent*/ None);
-    opening.params.setup = SessionSetup {
+    opening.setup = SessionSetup {
         idle_wake: IdleWake::Turn,
         ..SessionSetup::default()
     };
     client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the agent's session opens")
         .session

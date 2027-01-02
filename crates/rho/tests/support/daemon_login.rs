@@ -217,15 +217,10 @@ async fn a_relayed_login_signs_in_a_running_session() {
     let sandbox = Sandbox::new();
     let client = start_daemon(&sandbox).await;
     let opened = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: None,
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(&SessionNewParams::new(
+            sandbox.workspace.clone(),
+            sandbox.client_environment(),
+        ))
         .await
         .unwrap();
     let (session, before) = (opened.session, opened.options);
@@ -300,15 +295,10 @@ async fn a_login_moves_a_session_that_named_no_auth_to_it() {
         .unwrap();
         let client = start_daemon(&sandbox).await;
         let session = client
-            .request::<SessionNew>(&SessionNewParams {
-                cwd: sandbox.workspace.clone(),
-                environment: sandbox.client_environment(),
-                agent: agent.map(str::to_owned),
-                setup: SessionSetup::default(),
-                parent: None,
-                grant: None,
-                worktree: false,
-            })
+            .request::<SessionNew>(
+                &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                    .agent(agent.map(str::to_owned)),
+            )
             .await
             .unwrap()
             .session;

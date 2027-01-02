@@ -188,15 +188,10 @@ async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody
 
     let persons = sandbox.new_session(&client).await;
     let started = client
-        .request::<SessionNew>(&SessionNewParams {
-            cwd: sandbox.workspace.clone(),
-            environment: sandbox.client_environment(),
-            agent: None,
-            setup: SessionSetup::default(),
-            parent: Some(persons.clone()),
-            grant: None,
-            worktree: false,
-        })
+        .request::<SessionNew>(
+            &SessionNewParams::new(sandbox.workspace.clone(), sandbox.client_environment())
+                .parent(Some(persons.clone())),
+        )
         .await
         .expect("it opens as its starter did")
         .session;

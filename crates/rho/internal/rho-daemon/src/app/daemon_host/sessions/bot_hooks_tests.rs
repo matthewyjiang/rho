@@ -3,8 +3,8 @@ use std::{path::PathBuf, sync::Arc};
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotLevel, ClientEnvironment, ContentBlock, InputAnswer, PromptAuthor, SessionAnswerParams,
-    SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams, SessionNewQuery,
-    SessionPromptParams, SessionPromptQuery, SessionSetup,
+    SessionAttachParams, SessionAttachQuery, SessionId, SessionNewParams, SessionPromptParams,
+    SessionPromptQuery, SessionSetup,
 };
 
 use super::*;
@@ -147,15 +147,8 @@ async fn work_runs_with_the_hooks_of_a_trusted_project() {
         .map(|value| (TRUST_PROJECT_HOOKS_ENV.to_owned(), value))
         .into_iter()
         .collect();
-    let child = SessionNewQuery::from(SessionNewParams {
-        cwd: asking.shop.clone(),
-        environment: environment.knowing_hooks_setting(),
-        agent: None,
-        setup: SessionSetup::default(),
-        parent: Some(session_to_wire(work.id.clone())),
-        grant: None,
-        worktree: false,
-    });
+    let child = SessionNewParams::new(asking.shop.clone(), environment.knowing_hooks_setting())
+        .parent(Some(session_to_wire(work.id.clone())));
     let child = Box::pin(asking.sessions.open_new(child)).await.unwrap();
     let child = parse_session(&child.session).unwrap();
     let child = asking.sessions.loaded().get(&child).cloned().unwrap();

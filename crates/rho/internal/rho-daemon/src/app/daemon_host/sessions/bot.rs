@@ -9,7 +9,7 @@ use std::{
 
 use rho_protocol::{
     self as wire, ErrorCode, IdleWake, PermissionMode, RpcError, SecretAsks, SessionNewParams,
-    SessionNewQuery, SessionRenameParams, SessionSetup, SignIn,
+    SessionRenameParams, SessionSetup, SignIn,
 };
 
 use super::{
@@ -255,15 +255,9 @@ impl Sessions {
         let folder = bot.folder_in(place);
         std::fs::create_dir_all(&folder)
             .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
-        let mut query = SessionNewQuery::from(SessionNewParams {
-            cwd: folder,
-            environment,
-            agent: Some(BOT_AGENT_ID.to_owned()),
-            setup,
-            parent: None,
-            grant: None,
-            worktree: false,
-        });
+        let mut query = SessionNewParams::new(folder, environment)
+            .agent(Some(BOT_AGENT_ID.to_owned()))
+            .setup(setup);
         query.permission_mode = mode;
         query.unattended = presence == Presence::NobodyThere;
         // Boxed, as `open_new` is: opening keeps much on the stack.

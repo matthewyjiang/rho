@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     BotChannelLeadParams as Target, BotId, BotLevel, ContentBlock, ErrorCode, InputAnswer,
-    SessionAnswerParams, SessionEvent, SessionNewParams, SessionNewQuery,
+    SessionAnswerParams, SessionEvent, SessionNewParams,
 };
 
 use rho_sdk::{
@@ -34,18 +34,14 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     };
     let notes = tempfile::tempdir().unwrap();
     let open = |idle_wake| {
-        sessions.open_new(SessionNewQuery::from(SessionNewParams {
-            cwd: notes.path().to_owned(),
-            environment: Default::default(),
-            agent: Some(LEAD_AGENT_ID.to_owned()),
-            setup: rho_protocol::SessionSetup {
-                idle_wake,
-                ..Default::default()
-            },
-            parent: None,
-            grant: None,
-            worktree: false,
-        }))
+        sessions.open_new(
+            SessionNewParams::new(notes.path().to_owned(), Default::default())
+                .agent(Some(LEAD_AGENT_ID.to_owned()))
+                .setup(rho_protocol::SessionSetup {
+                    idle_wake,
+                    ..Default::default()
+                }),
+        )
     };
     let opted_out = open(rho_protocol::IdleWake::Never).await.unwrap();
     assert!(sessions.check_lead(&opted_out.session).await.is_err());
@@ -322,18 +318,16 @@ async fn designate(
     bots: &rho_bot::Bots,
     notes: &std::path::Path,
 ) -> Arc<super::LoadedSession> {
-    let lead = Box::pin(sessions.open_new(SessionNewQuery::from(SessionNewParams {
-        cwd: notes.to_owned(),
-        environment: Default::default(),
-        agent: Some(LEAD_AGENT_ID.to_owned()),
-        setup: rho_protocol::SessionSetup {
-            idle_wake: rho_protocol::IdleWake::Turn,
-            ..Default::default()
-        },
-        parent: None,
-        grant: None,
-        worktree: false,
-    })))
+    let lead = Box::pin(
+        sessions.open_new(
+            SessionNewParams::new(notes.to_owned(), Default::default())
+                .agent(Some(LEAD_AGENT_ID.to_owned()))
+                .setup(rho_protocol::SessionSetup {
+                    idle_wake: rho_protocol::IdleWake::Turn,
+                    ..Default::default()
+                }),
+        ),
+    )
     .await
     .unwrap()
     .session;

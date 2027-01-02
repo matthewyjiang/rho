@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionConfigure, SessionListDetailed, SessionNewQueried},
+    methods::{JobList, SessionAttach, SessionConfigure, SessionListDetailed, SessionNew},
     Client, ClientEnvironment, ClientError, ErrorCode, IdleWake, JobListParams, JobState,
     JobSummary, SessionAttachParams, SessionChange, SessionConfigureParams, SessionId,
     SessionListParams, SessionOptions, SessionSetup,
@@ -224,11 +224,11 @@ RHO_TUI_TEST_MODE=matrix exec 'RHO' __acp-fixture-agent --script "ROOT/$turn.$n.
             self.environment.clone(),
             /*parent*/ None,
         );
-        opening.params.cwd = folder.to_path_buf();
-        opening.params.agent = Some("lead".to_owned());
-        opening.params.setup = taking_turns();
+        opening.cwd = folder.to_path_buf();
+        opening.agent = Some("lead".to_owned());
+        opening.setup = taking_turns();
         client
-            .request::<SessionNewQueried>(&opening)
+            .request::<SessionNew>(&opening)
             .await
             .expect("the lead opens on Claude Code")
             .session
@@ -386,9 +386,9 @@ async fn a_lead_opens_and_reopens_on_claude_code() {
     let sandbox = &stage.sandbox;
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
-    opening.params.agent = Some("lead".to_owned());
+    opening.agent = Some("lead".to_owned());
     let session = client
-        .request::<SessionNewQueried>(&opening)
+        .request::<SessionNew>(&opening)
         .await
         .expect("the lead opens on Claude Code")
         .session;
@@ -442,9 +442,9 @@ async fn an_agent_claude_code_cannot_run_leaves_no_worktree() {
     init_repo(&sandbox.workspace);
     let client = sandbox.start_daemon("tool-call").await;
     let mut opening = on_claude_code(sandbox, stage.environment.clone(), /*parent*/ None);
-    opening.params.agent = Some("default".to_owned());
-    opening.params.worktree = true;
-    let refused = match client.request::<SessionNewQueried>(&opening).await {
+    opening.agent = Some("default".to_owned());
+    opening.worktree = true;
+    let refused = match client.request::<SessionNew>(&opening).await {
         Err(ClientError::Rpc { error, .. }) => (error.error_code(), error.message),
         other => panic!("the open is refused, got {other:?}"),
     };

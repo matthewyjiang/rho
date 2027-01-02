@@ -445,11 +445,11 @@ impl Service for DaemonHost {
         Ok(ReplaceResponse::default())
     }
 
-    async fn new_session_query(
+    async fn new_session(
         &self,
-        query: rho_protocol::SessionNewQuery,
+        params: rho_protocol::SessionNewParams,
     ) -> Result<SessionNewResponse, RpcError> {
-        self.sessions.open_new(query).await
+        self.sessions.open_new(params).await
     }
 
     async fn list_runtimes(
