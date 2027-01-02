@@ -157,6 +157,20 @@ fn an_answer_being_typed_is_no_draft() {
     assert!(app.input_ui.composer().is_request());
 }
 
+// Covers: the line break of a paste that comes as single keys sends the answer
+// so far, where a space the form does not take yet came before it.
+// Owner: paste burst timing, which a PTY cannot hold open.
+#[test]
+fn a_pasted_line_break_after_a_space_never_answers() {
+    let mut app = test_app();
+    app.open_request(free_text_form());
+    let now = Instant::now();
+    assert!(app.handle_paste_burst_key_at(key(KeyCode::Char('h')), now));
+    assert!(app.handle_paste_burst_key_at(key(KeyCode::Char('i')), now));
+    assert!(!app.handle_paste_burst_key_at(key(KeyCode::Char(' ')), now));
+    assert!(app.handle_paste_burst_key_at(key(KeyCode::Enter), now));
+}
+
 // Covers: `Tab` in a `!` command completes its path, so the `Enter` after it
 // does not answer the request above.
 // Owner: pure key policy
