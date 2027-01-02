@@ -24,7 +24,7 @@ fn open(home: &TempDir, text: &str) -> OpenHooks {
     std::fs::write(home.path().join("hooks.toml"), text).unwrap();
     let catalog = HookCatalog::discover(
         Some(home.path()),
-        None,
+        /*project_root*/ None,
         crate::workspace::ProjectTrust::Trusted,
     );
     let environment = SessionEnvironment::default();
@@ -101,7 +101,7 @@ async fn a_session_takes_what_was_saved_and_nothing_else_of_the_file() {
 }
 
 // Covers: two saves in one turn, of which the second would undo the first or
-// be lost; and a kind of hook the session can't run until it is opened again
+// be lost; a reload that read the files before them undoing both; and a kind of hook the session can't run until it is opened again
 // taking away those it runs.
 // Owner: host hook engine.
 #[tokio::test]
@@ -119,6 +119,8 @@ async fn saves_in_one_turn_add_up_but_for_one_the_session_cannot_take() {
         (file(&both[1..]), "log"),
     ];
     let came_to = saves.map(|(text, id)| hooks.save(&saved(&home, &text, only(id)).unwrap()));
+    let engine = hooks.engine.as_ref().unwrap();
+    engine.reload(HookCatalog::clone(&engine.catalog()));
     hooks.settle();
     assert_eq!(
         (came_to, runs(&hooks)),

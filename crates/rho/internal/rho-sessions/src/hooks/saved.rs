@@ -6,8 +6,8 @@
 //! because an agent can edit it. Only the person's `/hooks` reads the files
 //! again.
 //!
-//! What a save makes of a session's hooks is decided as it is saved and kept
-//! by its engine ([`HookEngine::save_for_later`]), until its turn has ended.
+//! Whether a session can take a save is decided as it is saved, and its engine
+//! keeps it ([`HookEngine::save_for_later`]) until its turn has ended.
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
@@ -159,10 +159,7 @@ impl OpenHooks {
                 None => SavedFor::Others,
             };
         };
-        let fits = engine.save_for_later(|runs| {
-            let next = runs.with_saved(saved);
-            self.ports.missing(&next).is_none().then_some(next)
-        });
+        let fits = engine.save_for_later(saved, |next| self.ports.missing(next).is_none());
         match fits {
             true => SavedFor::TurnEnd,
             false => SavedFor::Reopen,

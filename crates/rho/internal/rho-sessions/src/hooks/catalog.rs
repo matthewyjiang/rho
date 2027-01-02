@@ -88,6 +88,12 @@ impl HookCatalog {
         }
     }
 
+    /// These hooks with each of `saves` over them, oldest first.
+    pub(super) fn with_all_saved(&self, saves: &[SavedHooks]) -> Self {
+        let over = |hooks: Self, saved: &SavedHooks| hooks.with_saved(saved);
+        saves.iter().fold(self.clone(), over)
+    }
+
     /// These hooks with what was `saved` of one file in place of the same
     /// hooks here, in the file's order. Every other hook stays as it is here,
     /// wherever the file has it by now.
