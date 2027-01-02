@@ -396,30 +396,14 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_CONFIGURE)
     }
 
-    /// Handles `rho/session/mcp` unless [`Self::answer_session_mcp`] is
-    /// overridden: read the loaded session's MCP inventory without waiting
-    /// for a turn.
+    /// Handles `rho/session/mcp`: read the loaded session's MCP inventory
+    /// without waiting for a turn.
     fn session_mcp(
         &self,
         params: SessionMcpParams,
     ) -> impl Future<Output = Result<SessionMcpInventory, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP)
-    }
-
-    /// Handles `rho/session/mcp` as [`Self::session_mcp`] does, also saying
-    /// which stored secrets each server waits for
-    /// ([`SessionMcpInventoryAnswer`]). By default, the answer of
-    /// [`Self::session_mcp`], which says of none.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
-    fn answer_session_mcp(
-        &self,
-        params: SessionMcpParams,
-    ) -> impl Future<Output = Result<SessionMcpInventoryAnswer, RpcError>> + Send {
-        async move { Ok(self.session_mcp(params).await?.into()) }
     }
 
     /// Handles `rho/session/mcp/catalog`: list the prompts and resources the
@@ -453,31 +437,14 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MCP_COMPLETE)
     }
 
-    /// Handles `rho/session/mcp/reload` unless
-    /// [`Self::answer_session_mcp_reload`] is overridden: reconcile the
-    /// loaded session's MCP servers with the config as it is now, between
-    /// its turns.
+    /// Handles `rho/session/mcp/reload`: reconcile the loaded session's MCP
+    /// servers with the config as it is now, between its turns.
     fn session_mcp_reload(
         &self,
         params: SessionMcpReloadParams,
     ) -> impl Future<Output = Result<SessionMcpReloadResponse, RpcError>> + Send {
         let _ = params;
         unsupported(SESSION_MCP_RELOAD)
-    }
-
-    /// Handles `rho/session/mcp/reload` as [`Self::session_mcp_reload`]
-    /// does, its inventory also saying which stored secrets each server
-    /// waits for ([`SessionMcpReloadAnswer`]). By default, the answer of
-    /// [`Self::session_mcp_reload`], which says of none.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
-    fn answer_session_mcp_reload(
-        &self,
-        params: SessionMcpReloadParams,
-    ) -> impl Future<Output = Result<SessionMcpReloadAnswer, RpcError>> + Send {
-        async move { Ok(self.session_mcp_reload(params).await?.into()) }
     }
 
     /// Handles [`SESSION_PROCESSES`].

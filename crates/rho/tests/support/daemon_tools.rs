@@ -10,7 +10,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundStop,
-        SessionCancel, SessionDelete, SessionMcpAnswered,
+        SessionCancel, SessionDelete, SessionMcp,
     },
     BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
     McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
@@ -711,7 +711,7 @@ env_from_secret = ["TOKEN"]
 
     let unkeyed = run_session().await;
     let inventory = client
-        .request::<SessionMcpAnswered>(&SessionMcpParams { session: unkeyed })
+        .request::<SessionMcp>(&SessionMcpParams { session: unkeyed })
         .await
         .unwrap();
     client
@@ -727,8 +727,8 @@ env_from_secret = ["TOKEN"]
                 .iter()
                 .map(|row| {
                     (
-                        row.server.identity.as_str(),
-                        row.server.status,
+                        row.identity.as_str(),
+                        row.status,
                         row.missing_secrets.as_slice(),
                     )
                 })

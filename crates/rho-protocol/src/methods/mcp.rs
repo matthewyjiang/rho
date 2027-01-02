@@ -22,6 +22,7 @@ pub struct SessionMcpParams {
 
 /// Result of [`SESSION_MCP`]: a point-in-time inventory, not a subscription.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionMcpInventory {
     /// The configuration file the session was opened with, not the client's.
     pub config_path: PathBuf,
@@ -35,6 +36,23 @@ pub struct SessionMcpInventory {
     /// so this is the only sign that one loads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tool_sources_loading: bool,
+}
+
+impl SessionMcpInventory {
+    /// Builds it from each of its fields.
+    pub fn new(
+        config_path: PathBuf,
+        mode: SessionMcpMode,
+        servers: Vec<SessionMcpServer>,
+        tool_sources_loading: bool,
+    ) -> Self {
+        Self {
+            config_path,
+            mode,
+            servers,
+            tool_sources_loading,
+        }
+    }
 }
 
 /// How a session treated its MCP configuration.
@@ -56,6 +74,7 @@ pub enum SessionMcpMode {
 
 /// One configured MCP server and its session-owned status.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct SessionMcpServer {
     /// Qualified server identity, including its plugin namespace when present.
     pub identity: String,
@@ -74,6 +93,44 @@ pub struct SessionMcpServer {
     /// it, and from a daemon that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The stored secrets the server reads that hold no value, so it was
+    /// not started, in the order its config lists them: what a client
+    /// offers a field for and stores with [`crate::MCP_SECRET_SET`], under
+    /// the server's identity and each slot's name. Its `kind` says where
+    /// the value goes: `env` for a stdio server's variable, `header` for a
+    /// Streamable HTTP server's. Empty unless the server's status is
+    /// [`SessionMcpStatus::NeedsSecret`], and from a daemon that predates
+    /// it, whose `error` alone names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_secrets: Vec<super::McpSecretSlot>,
+    /// The tools a connected server exports to this session, in the order it
+    /// listed them. A mark set since the session opened shows here at once.
+    /// Absent for a server that is not connected, and from a daemon that
+    /// predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<super::McpToolInfo>>,
+}
+
+impl SessionMcpServer {
+    /// A server with only what every one has; the rest is set on it.
+    pub fn new(
+        identity: String,
+        enabled: bool,
+        status: SessionMcpStatus,
+        tool_count: u64,
+        detail: String,
+    ) -> Self {
+        Self {
+            identity,
+            enabled,
+            status,
+            tool_count,
+            detail,
+            error: None,
+            missing_secrets: Vec::new(),
+            tools: None,
+        }
+    }
 }
 
 /// A server's startup outcome in a session.
@@ -96,7 +153,7 @@ pub enum SessionMcpStatus {
     /// Configured but not loaded by this session.
     NotLoaded,
     /// Not started because stored secrets it reads hold no value;
-    /// [`super::SessionMcpServerAnswer::missing_secrets`] names them, and
+    /// [`SessionMcpServer::missing_secrets`] names them, and
     /// `error` says so as display text. [`crate::MCP_SECRET_SET`] stores one.
     NeedsSecret,
     /// Not started because it signs in with OAuth and no tokens are stored

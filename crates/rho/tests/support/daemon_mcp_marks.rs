@@ -3,9 +3,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{
-        McpConfigGet, McpConfigSet, McpList, McpProbe, SessionMcpAnswered, SessionMcpReloadAnswered,
-    },
+    methods::{McpConfigGet, McpConfigSet, McpList, McpProbe, SessionMcp, SessionMcpReload},
     Client, ClientEnvironment, McpConfigGetParams, McpConfigSetParams, McpListParams,
     McpProbeParams, McpProbeServer, McpServer, McpServerChange, McpToolInfo, SecretMap, SessionId,
     SessionMcpParams, SessionMcpReloadOutcome, SessionMcpReloadParams, SessionSetup,
@@ -45,12 +43,12 @@ for line in sys.stdin:
 
 async fn tools(client: &Client, session: &SessionId, server: &str) -> Option<Vec<McpToolInfo>> {
     let inventory = client
-        .request::<SessionMcpAnswered>(&SessionMcpParams {
+        .request::<SessionMcp>(&SessionMcpParams {
             session: session.clone(),
         })
         .await
         .unwrap();
-    let named = |row: &rho_protocol::SessionMcpServerAnswer| row.server.identity == server;
+    let named = |row: &rho_protocol::SessionMcpServer| row.identity == server;
     inventory.servers.into_iter().find(named)?.tools
 }
 
@@ -119,7 +117,7 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
         .await
         .unwrap();
     let reloaded = client
-        .request::<SessionMcpReloadAnswered>(&SessionMcpReloadParams::new(session.clone()))
+        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session.clone()))
         .await
         .unwrap();
     let listed = client

@@ -313,7 +313,6 @@ mod login;
 mod machine_starter;
 mod mark;
 mod mcp;
-mod mcp_answer;
 mod mcp_config;
 mod mcp_list;
 mod mcp_login;
@@ -418,7 +417,6 @@ pub use login::*;
 pub use machine_starter::*;
 pub use mark::*;
 pub use mcp::*;
-pub use mcp_answer::*;
 pub use mcp_config::*;
 pub use mcp_list::*;
 pub use mcp_login::*;
@@ -650,12 +648,11 @@ protocol! {
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
         SessionStartedInherit = SESSION_STARTED_INHERIT: SessionStartedInheritParams => SessionStartedInheritResponse,
-        // NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
-        SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
+        SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,
         SessionMcpComplete = SESSION_MCP_COMPLETE: SessionMcpCompleteParams => SessionMcpCompleteResponse,
-        SessionMcpReload = SESSION_MCP_RELOAD: SessionMcpReloadParams => SessionMcpReloadResponse as SessionMcpReloadAnswer,
+        SessionMcpReload = SESSION_MCP_RELOAD: SessionMcpReloadParams => SessionMcpReloadResponse,
         SessionProcesses = SESSION_PROCESSES: SessionProcessesParams => SessionProcessesResponse,
         SessionBackgroundList = SESSION_BACKGROUND_LIST: SessionBackgroundListParams => SessionBackgroundListResponse,
         SessionBackgroundStop = SESSION_BACKGROUND_STOP: SessionBackgroundStopParams => SessionBackgroundStopResponse,

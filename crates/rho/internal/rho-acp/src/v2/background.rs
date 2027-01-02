@@ -148,11 +148,12 @@ pub(super) fn changes(
             |before| match current.iter().find(|work| work.item == before.item) {
                 Some(now) if now.status.is_running() => None,
                 Some(now) => Some(now.clone()),
-                None => Some(BackgroundWork {
-                    status: BackgroundStatus::Unknown,
-                    exit_code: None,
-                    ..before.clone()
-                }),
+                None => {
+                    let mut gone = before.clone();
+                    gone.status = BackgroundStatus::Unknown;
+                    gone.exit_code = None;
+                    Some(gone)
+                }
             },
         )
         .collect();

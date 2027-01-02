@@ -622,9 +622,7 @@ impl ServiceCall {
             Self::InheritStartedSessions(params) => {
                 answer::<SessionStartedInherit, _>(|| service.inherit_started_sessions(params))
             }
-            Self::SessionMcp(params) => {
-                answer::<SessionMcpAnswered, _>(|| service.answer_session_mcp(params))
-            }
+            Self::SessionMcp(params) => answer::<SessionMcp, _>(|| service.session_mcp(params)),
             Self::SessionMcpCatalog(params) => {
                 answer::<SessionMcpCatalogRead, _>(|| service.session_mcp_catalog(params))
             }
@@ -635,7 +633,7 @@ impl ServiceCall {
                 answer::<SessionMcpComplete, _>(|| service.session_mcp_complete(params))
             }
             Self::SessionMcpReload(params) => {
-                answer::<SessionMcpReloadAnswered, _>(|| service.answer_session_mcp_reload(params))
+                answer::<SessionMcpReload, _>(|| service.session_mcp_reload(params))
             }
             Self::SessionProcesses(params) => {
                 answer::<SessionProcesses, _>(|| service.session_processes(params))

@@ -220,7 +220,7 @@ impl App {
     /// servers. Returns whether an overlay took them.
     pub(super) fn apply_doctor_mcp(
         &mut self,
-        inventory: Result<&rho_protocol::SessionMcpInventoryAnswer, &str>,
+        inventory: Result<&rho_protocol::SessionMcpInventory, &str>,
     ) -> bool {
         let Some(overlay) = self.doctor_overlay_mut() else {
             return false;

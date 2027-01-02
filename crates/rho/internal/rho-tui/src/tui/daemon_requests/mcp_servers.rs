@@ -5,9 +5,9 @@ use crate::tui::daemon_failure::ask_on;
 use std::{collections::BTreeSet, sync::Arc};
 
 use rho_protocol::{
-    methods::{McpConfigGet, McpConfigSet, SessionMcpAnswered, SessionMcpReload},
+    methods::{McpConfigGet, McpConfigSet, SessionMcp, SessionMcpReload},
     ErrorCode, McpConfigGetParams, McpConfigSetParams, McpSecret, McpServerChange, SecretSource,
-    SessionMcpInventoryAnswer, SessionMcpParams, SessionMcpReloadParams,
+    SessionMcpInventory, SessionMcpParams, SessionMcpReloadParams,
 };
 use tokio::sync::watch;
 
@@ -22,7 +22,7 @@ use rho_daemon_link::daemon_client::Link;
 /// Only config distinguishes a wildcard from individually marking every tool.
 async fn with_marks(
     link: &Link,
-    inventory: SessionMcpInventoryAnswer,
+    inventory: SessionMcpInventory,
 ) -> Result<Box<McpServers>, DaemonFailure> {
     let mut marked_whole = BTreeSet::new();
     if inventory.servers.iter().any(all_marked) {
@@ -42,7 +42,7 @@ async fn with_marks(
 /// Reads the session's servers, as `/mcp` shows them.
 pub(super) async fn read(target: &mut watch::Receiver<Target>) -> Result<Box<McpServers>, String> {
     let answer = on_attachment(target, |link, session| async move {
-        let inventory = ask_on::<SessionMcpAnswered>(&link, &SessionMcpParams { session }).await?;
+        let inventory = ask_on::<SessionMcp>(&link, &SessionMcpParams { session }).await?;
         with_marks(&link, inventory).await
     })
     .await;

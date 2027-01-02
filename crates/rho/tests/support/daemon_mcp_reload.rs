@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, McpSecretSet, SessionAnswer, SessionCancel, SessionMcp, SessionMcpReload,
-        SessionMcpReloadAnswered, SessionObserve,
+        SessionMcpReload, SessionObserve,
     },
     Ask, Client, DaemonNotification, ErrorCode, InputAnswer, JobKind, JobListParams, JobState,
     McpSecretKind, McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue,
@@ -142,7 +142,7 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
     let session = sandbox.new_session(&client).await;
     run(&sandbox, &client, &session, bash_true()).await;
     let waiting = client
-        .request::<SessionMcpReloadAnswered>(&SessionMcpReloadParams::new(session.clone()))
+        .request::<SessionMcpReload>(&SessionMcpReloadParams::new(session.clone()))
         .await
         .unwrap();
 
@@ -161,7 +161,7 @@ async fn a_reload_starts_the_server_whose_secret_was_stored() {
                 .inventory
                 .servers
                 .iter()
-                .map(|row| (row.server.status, row.missing_secrets.as_slice()))
+                .map(|row| (row.status, row.missing_secrets.as_slice()))
                 .collect::<Vec<_>>(),
             reloaded.outcome,
             reloaded

@@ -86,7 +86,7 @@ fn inventory_summary_matches_the_session_report() {
         session_mcp_inventory(&report, &McpCatalog::default(), Path::new("config.toml"));
     assert_eq!(McpSessionSummary::of_inventory(&inventory), Some(summary));
 
-    inventory.servers[0].server.status = SessionMcpStatus::Unknown;
+    inventory.servers[0].status = SessionMcpStatus::Unknown;
     assert_eq!(
         McpSessionSummary::of_inventory(&inventory),
         Some(McpSessionSummary {
@@ -138,9 +138,9 @@ fn inventory_rows_carry_each_problem_servers_error() {
         .iter()
         .map(|row| {
             (
-                row.server.identity.as_str(),
-                row.server.status,
-                row.server.error.as_deref(),
+                row.identity.as_str(),
+                row.status,
+                row.error.as_deref(),
                 row.missing_secrets.as_slice(),
             )
         })
@@ -209,13 +209,7 @@ fn a_connect_that_never_finished_fails_each_connecting_server_on_one_line() {
     let rows: Vec<_> = inventory
         .servers
         .iter()
-        .map(|row| {
-            (
-                row.server.identity.as_str(),
-                row.server.status,
-                row.server.error.as_deref(),
-            )
-        })
+        .map(|row| (row.identity.as_str(), row.status, row.error.as_deref()))
         .collect();
     assert_eq!(
         rows,

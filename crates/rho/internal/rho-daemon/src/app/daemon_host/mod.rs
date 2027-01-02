@@ -630,10 +630,10 @@ impl Service for DaemonHost {
         self.sessions.pull_request_unlink(params, unix_ms()).await
     }
 
-    async fn answer_session_mcp(
+    async fn session_mcp(
         &self,
         params: rho_protocol::SessionMcpParams,
-    ) -> Result<rho_protocol::SessionMcpInventoryAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionMcpInventory, RpcError> {
         self.sessions.mcp(params).await
     }
 
@@ -658,10 +658,10 @@ impl Service for DaemonHost {
         self.sessions.mcp_complete(params).await
     }
 
-    async fn answer_session_mcp_reload(
+    async fn session_mcp_reload(
         &self,
         params: rho_protocol::SessionMcpReloadParams,
-    ) -> Result<rho_protocol::SessionMcpReloadAnswer, RpcError> {
+    ) -> Result<rho_protocol::SessionMcpReloadResponse, RpcError> {
         self.sessions.reload_mcp(params).await
     }
 

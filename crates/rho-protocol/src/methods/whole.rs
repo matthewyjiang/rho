@@ -91,30 +91,6 @@ impl Method for SessionPromptQueried {
     type Result = SessionPromptAnswer;
 }
 
-/// [`SESSION_MCP`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionMcpInventoryAnswer`],
-/// where [`SessionMcp`] reads its [`SessionMcpInventory`] alone. The schema
-/// publishes the method once, under [`SessionMcp`].
-pub struct SessionMcpAnswered;
-
-impl Method for SessionMcpAnswered {
-    const NAME: &'static str = SESSION_MCP;
-    type Params = SessionMcpParams;
-    type Result = SessionMcpInventoryAnswer;
-}
-
-/// [`SESSION_MCP_RELOAD`] as the daemon answers it, which
-/// [`crate::Client::request`] decodes whole: [`SessionMcpReloadAnswer`],
-/// where [`SessionMcpReload`] reads its [`SessionMcpReloadResponse`] alone.
-/// The schema publishes the method once, under [`SessionMcpReload`].
-pub struct SessionMcpReloadAnswered;
-
-impl Method for SessionMcpReloadAnswered {
-    const NAME: &'static str = SESSION_MCP_RELOAD;
-    type Params = SessionMcpReloadParams;
-    type Result = SessionMcpReloadAnswer;
-}
-
 /// [`JOB_LIST`] as the daemon reads it, which [`crate::Client::request`]
 /// sends whole: [`JobListQuery`], where [`JobList`] sends its
 /// [`JobListParams`] alone. The schema publishes the method once, under

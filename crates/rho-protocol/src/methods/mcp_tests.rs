@@ -4,14 +4,15 @@ use serde_json::json;
 use super::*;
 
 fn server(status: SessionMcpStatus, error: Option<&str>) -> SessionMcpServer {
-    SessionMcpServer {
-        identity: "github".into(),
-        enabled: true,
+    let mut server = SessionMcpServer::new(
+        "github".into(),
+        /*enabled*/ true,
         status,
-        tool_count: 0,
-        detail: "streamable HTTP · https://example.com/mcp".into(),
-        error: error.map(str::to_owned),
-    }
+        /*tool_count*/ 0,
+        "streamable HTTP · https://example.com/mcp".into(),
+    );
+    server.error = error.map(str::to_owned);
+    server
 }
 
 // Covers: a failed server's `error` rides beside its `detail` and reads
