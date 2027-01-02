@@ -656,6 +656,19 @@ impl AppToolSet {
         }
     }
 
+    /// Adds what the extensions that are on give the agent. Rho's own tools
+    /// keep their names, whenever they come.
+    pub(crate) fn add_extension_tools(
+        &mut self,
+        extensions: Vec<crate::extensions::ExtensionTools>,
+    ) {
+        for bundle in extensions.into_iter().flat_map(|it| it.bundles()) {
+            self.inventory
+                .extend_yielding(bundle.tools(), bundle.context_exposure());
+            self.bundles.push(Box::new(bundle));
+        }
+    }
+
     /// Registers a bundle so nested calls and discovery see its tools immediately.
     pub fn add_bundle(&mut self, bundle: impl ToolBundle + 'static) {
         self.inventory

@@ -253,6 +253,7 @@ fn review_details(action: &ExtensionAction, preview: &ExtensionReview) -> Detail
                 || old.writes != definition.writes
                 || old.git_hosts != definition.git_hosts
                 || old.env != definition.env
+                || old.tools != definition.tools
             {
                 DetailBlock::Warning("Permissions changed".into())
             } else {

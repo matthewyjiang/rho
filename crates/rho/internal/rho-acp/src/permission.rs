@@ -179,6 +179,7 @@ fn tool_kind_for_operation(operation: &Operation) -> ToolKind {
         Operation::Network { .. } => ToolKind::Fetch,
         Operation::LoadSkill { .. }
         | Operation::ControlSession { .. }
+        | Operation::UseTool { .. }
         | Operation::AgentTool { .. }
         | Operation::Bot(_) => ToolKind::Other,
         // `Unknown`, or an operation a newer daemon sends.

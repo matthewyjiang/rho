@@ -6,9 +6,10 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use rho_protocol::{
-    ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus, ExtensionsListResponse,
-    ExtensionsSetEnabledParams,
+    ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus, ExtensionTool,
+    ExtensionToolAccess, ExtensionsListResponse, ExtensionsSetEnabledParams,
 };
+use rho_script::language::Access;
 use std::path::Path;
 
 fn inspect() -> Result<Vec<Entry>> {
@@ -47,12 +48,27 @@ pub fn set_setting(
     list()
 }
 
+/// What a review shows of each tool.
+pub(super) fn wire_tools(definition: &super::Definition) -> Vec<ExtensionTool> {
+    let tools = definition.tools.iter().map(|tool| {
+        let access = match tool.access {
+            Access::Read => ExtensionToolAccess::Read,
+            Access::Network => ExtensionToolAccess::Network,
+            Access::Write => ExtensionToolAccess::Write,
+        };
+        ExtensionTool::new(tool.name.clone(), access)
+    });
+    tools.collect()
+}
+
 pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
+    let tools = wire_tools(&d);
     let mut definition =
         ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes);
     definition.guard = d.guard;
     definition.git_hosts = d.git_hosts;
     definition.env = d.env;
+    definition.tools = tools;
     definition
 }
 
@@ -90,6 +106,23 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
     wire.install = entry.install;
     wire.revision = entry.revision;
     wire
+}
+
+/// The tools of an extension and what each can do, for both terminal reviews.
+pub fn tool_list(tools: &[ExtensionTool]) -> String {
+    if tools.is_empty() {
+        return "none".into();
+    }
+    let tools = tools.iter().map(|tool| {
+        let access = match tool.access {
+            ExtensionToolAccess::Read => "read only",
+            ExtensionToolAccess::Network => "read only, network",
+            ExtensionToolAccess::Write => "can make changes",
+            _ => "unknown access",
+        };
+        format!("{} ({access})", tool.name.escape_debug())
+    });
+    tools.collect::<Vec<_>>().join(", ")
 }
 
 /// Show each permission unambiguously in both terminal reviews.

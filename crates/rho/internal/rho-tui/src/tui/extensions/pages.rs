@@ -12,7 +12,7 @@ use rho_protocol::{
     ExtensionDefinition, ExtensionEntry, ExtensionOrigin, ExtensionStatus as Status,
     ExtensionsListResponse,
 };
-use rho_sessions::extensions::permission_list;
+use rho_sessions::extensions::{permission_list, tool_list};
 use uuid::Uuid;
 
 pub(super) const WARNING: &str =
@@ -238,6 +238,19 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         if !values.is_empty() || old.is_some_and(|old| !old.is_empty()) {
             rows.insert(at, row(label, values, old));
         }
+    }
+    let old_tools = match previous {
+        Previous::Installed(old) => Some(&old.tools),
+        _ => None,
+    };
+    if !definition.tools.is_empty() || old_tools.is_some_and(|old| !old.is_empty()) {
+        rows.push(Permission {
+            label: "Adds tools",
+            value: tool_list(&definition.tools),
+            previous: old_tools
+                .filter(|old| **old != definition.tools)
+                .map(|old| format!("(was: {})", tool_list(old))),
+        });
     }
     if definition.guard || old_guard == Some(true) {
         let answer = |yes| {

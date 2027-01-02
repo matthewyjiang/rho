@@ -77,6 +77,13 @@ pub fn described_operation(operation: &Operation) -> String {
             one_line(&asked_act(*action, session.as_ref(), text.as_deref())),
             one_line(&workspace.to_string_lossy()),
         ),
+        Operation::UseTool { name, arguments } => {
+            format!(
+                "use {} with {}",
+                one_line(name),
+                one_line(&arguments.to_string())
+            )
+        }
         Operation::AgentTool { title } => format!("use its tool: {}", one_line(title)),
         // `Operation` is non-exhaustive.
         _ => "do something this rho cannot name".to_owned(),

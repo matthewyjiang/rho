@@ -137,6 +137,53 @@ Use `stop(reason)` when a command shouldn't run at all, such as `return stop("Th
 - **Text check, not containment:** Guards inspect the command text, not shell semantics, aliases, or child processes. Use them to catch direct invocations, not to contain untrusted code.
 - **Fails closed:** Unlike `before_command` and `after_command`, an enabled guard blocks affected commands if the file is missing, edited, unreadable, has invalid settings, errors, times out, or returns an invalid reply. Review it in `/extensions` or disable it with `rho extensions disable <id>`, then retry.
 
+## Add tools for the agent
+
+`tools` in `extension()` gives the agent new tools. Each one names the function that runs it:
+
+```python
+extension(
+    name = "Weather",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Look up the forecast for a city",
+    runs = ["curl"],
+    tools = [tool(
+        name = "forecast",
+        description = "Get today's forecast for a city",
+        arguments = {
+            "city": text("City name"),
+            "unit": choice(["celsius", "fahrenheit"], description = "Unit", default = "celsius"),
+        },
+        run = forecast,
+        access = Access.NETWORK,
+    )],
+)
+
+def forecast(call):
+    unit = "m" if call.args.unit == "celsius" else "u"
+    answer = run(["curl", "-sf", "https://wttr.in/%s?format=3&%s" % (quote(call.args.city), unit)], timeout = 20)
+    if answer.code != 0:
+        return failed("No forecast for %s" % call.args.city)
+    return answer.out
+```
+
+`call` has `args`, `settings` and `cwd`. Every argument is populated; any argument the agent omits gets its default. An argument without a default is required. Return text, or data that the agent gets as JSON. `failed(message)` ends the call with an error the agent sees. The [extension reference](/integrations/extension-reference#tool) lists every field.
+
+**Access** declares what a call can change, including through any programs it starts. Rho checks it once, before the script runs:
+
+| Access | Asks first | In Plan mode |
+| --- | --- | --- |
+| `Access.READ` | No | Runs |
+| `Access.NETWORK` | No | Runs |
+| `Access.WRITE`, the default | Depends on the [permission mode](/configuration/permissions), like a shell command | Refused |
+
+Rho takes the author's word for it, so check it when you review the extension. A `before_tool_use` [hook](/hooks) without a `tools` list sees every call (including `Access.READ`) and can stop it before any program starts. Like MCP tools, extension tools can't be named in a hook's `tools` list.
+
+**Loading** decides what a tool costs. With `Loading.ON_DEMAND`, the default, the agent finds the tool through `tool_search` when it needs it. With `Loading.ALWAYS`, its description is part of every request.
+
+Programs run in the session's working directory, with its environment, and must be in `runs`. One call can take up to 120 seconds, including all its programs. A session lists the tools when it opens, so start a new one after you turn an extension on. Turning it off or editing its file stops the tools on the next call. Subagents and other agents such as Claude Code get them too. If a tool has the same name as a built-in Rho tool, Rho's built-in tool wins.
+
 ## Extension settings
 
 Declare settings in `extension()` as literals. For example, add this argument to the command extension declaration:
@@ -164,6 +211,14 @@ rho extensions check demo.star --command 'git status' --failed
 ```
 
 `check` loads just this file, installed or not. It gives `before_command` the sample, the current directory and an empty environment. Then `after_command` sees the effective command and a finished result with zero output bytes, successful unless you pass `--failed`. The JSON reports `command`, `effective` and `note`. The sample never runs. A call to `run` stops the simulation at `skipped_helper` with its argument list; later results are unknown, not tested. `skipped_log` names a requested log folder. No helpers run, no logs are written and no approval changes. If the file defines `guard_command`, `check` evaluates it against the effective command and reports its decision (`ask` or `stop` and its reason) without running the command.
+
+To try a tool, name it and pass its arguments as JSON:
+
+```sh
+rho extensions check weather.star --tool forecast --args '{"city": "Paris"}'
+```
+
+The JSON shows the tool definition the agent receives (`tool`), its `access`, `loading`, estimated description `tokens`, resolved `arguments`, and `result`. No program runs: a call to `run` stops the check and is reported under `skipped_helper`.
 
 ## When a file changes
 

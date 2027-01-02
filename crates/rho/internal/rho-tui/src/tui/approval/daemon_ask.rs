@@ -77,6 +77,7 @@ fn kind(operation: &Operation) -> Option<CapabilityKind> {
         Operation::Network { .. } => Some(CapabilityKind::Network),
         Operation::LoadSkill { .. } => Some(CapabilityKind::Skill),
         Operation::ControlSession { .. } => Some(CapabilityKind::SessionControl),
+        Operation::UseTool { .. } => Some(CapabilityKind::Tool),
         // Its title, not a capability, says what it does.
         Operation::AgentTool { .. } => None,
         // `Unknown`, or an operation a newer daemon sends.
@@ -138,6 +139,15 @@ fn details(operation: &Operation) -> ApprovalDetails {
             workspace,
             text.as_deref(),
         ),
+        Operation::UseTool { arguments, .. } => ApprovalDetails {
+            primary: arguments
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, value)| sanitize_controls(&format!("{name}: {value}")))
+                .collect(),
+            ..ApprovalDetails::default()
+        },
         Operation::AgentTool { title } => ApprovalDetails {
             primary: vec![sanitize_controls(title)],
             ..ApprovalDetails::default()

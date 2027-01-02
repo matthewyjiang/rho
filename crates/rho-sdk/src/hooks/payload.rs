@@ -109,6 +109,14 @@ pub enum HookCapability {
         workspace: PathBuf,
         text: Option<String>,
     },
+    /// A call of an extension's tool, authorized as a whole before its script
+    /// starts. `access` is what the extension says the tool can change (`read`,
+    /// `network` or `write`), and `arguments` the call's, as JSON text.
+    UseTool {
+        name: String,
+        access: String,
+        arguments: String,
+    },
 }
 
 /// Host policy result a blocking hook is allowed to see.
@@ -495,6 +503,21 @@ pub(crate) fn summarize_capability(
             path: path
                 .as_deref()
                 .map(|path| bounded_path(path, "payload.capability.path", bounds, truncation)),
+        },
+        CapabilityOperation::UseTool(tool) => HookCapability::UseTool {
+            name: bounded_string(
+                tool.name.clone(),
+                "payload.capability.name",
+                bounds,
+                truncation,
+            ),
+            access: tool.access.label().to_owned(),
+            arguments: bounded_string(
+                tool.arguments.to_string(),
+                "payload.capability.arguments",
+                bounds,
+                truncation,
+            ),
         },
         CapabilityOperation::ControlSession(target) => HookCapability::ControlSession {
             action: target.action.label().to_owned(),

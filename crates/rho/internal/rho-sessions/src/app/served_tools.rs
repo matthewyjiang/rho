@@ -424,6 +424,7 @@ impl ToolsSetup {
                 QuestionSupport::Unavailable => McpElicitationSupport::Unavailable,
             },
         });
+        set.add_extension_tools(crate::extensions::tools_for_session(&environment));
         let served = set.declared();
         let listed: Arc<[rmcp::model::Tool]> = served.iter().map(listed).collect();
         // A description past what the agent keeps reaches the model cut;

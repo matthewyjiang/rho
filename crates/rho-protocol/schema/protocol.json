@@ -8109,6 +8109,13 @@
           },
           "type": "array"
         },
+        "tools": {
+          "description": "Tools it gives the agent.",
+          "items": {
+            "$ref": "#/$defs/ExtensionTool"
+          },
+          "type": "array"
+        },
         "version": {
           "type": "string"
         },
@@ -8551,6 +8558,47 @@
         }
       ],
       "description": "Only [`Self::Enabled`] means the current revision is approved."
+    },
+    "ExtensionTool": {
+      "description": "A tool an extension gives the agent.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/ExtensionToolAccess"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "access"
+      ],
+      "type": "object"
+    },
+    "ExtensionToolAccess": {
+      "anyOf": [
+        {
+          "const": "read",
+          "description": "Nothing. Rho runs it without asking.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "Nothing, but it reaches the network. Rho runs it without asking.",
+          "type": "string"
+        },
+        {
+          "const": "write",
+          "description": "Something. Rho asks as it does for a command.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What a tool can change, by its author's word."
     },
     "ExtensionUpdate": {
       "description": "The old side of a reviewed update. Compare its permissions first. Only\nan enabled copy receives approval for the new script on confirmation.",
@@ -19145,6 +19193,25 @@
             "kind",
             "action",
             "workspace"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Run an extension's tool with `arguments`. The ask's `reason` names the\nextension. Rho asks only for a tool that can change something, and only\nfor the call as a whole.",
+          "properties": {
+            "arguments": true,
+            "kind": {
+              "const": "use_tool",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "arguments"
           ],
           "type": "object"
         },

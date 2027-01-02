@@ -190,6 +190,9 @@ impl PermissionMode {
                 CapabilityKind::SessionControl => PolicyDecision::Deny {
                     reason: "session control is not allowed in plan mode".into(),
                 },
+                CapabilityKind::Tool => PolicyDecision::Deny {
+                    reason: "this tool can make changes, which is not allowed in plan mode".into(),
+                },
                 CapabilityKind::Read
                 | CapabilityKind::Network
                 | CapabilityKind::Skill
@@ -203,7 +206,8 @@ impl PermissionMode {
                 // specific reason only when it adds information the chrome lacks.
                 CapabilityKind::Write
                 | CapabilityKind::Process
-                | CapabilityKind::SessionControl => PolicyDecision::RequireApproval {
+                | CapabilityKind::SessionControl
+                | CapabilityKind::Tool => PolicyDecision::RequireApproval {
                     reason: String::new(),
                 },
                 CapabilityKind::Read

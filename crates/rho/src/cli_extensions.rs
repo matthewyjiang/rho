@@ -2,16 +2,23 @@ use clap::Subcommand;
 
 #[derive(Subcommand, Clone, Debug)]
 pub enum ExtensionsCommand {
-    /// Try an extension on a sample command without running programs or writing logs.
+    /// Try an extension on a sample command or tool call without running programs or writing logs.
+    #[command(group(clap::ArgGroup::new("sample").required(true).args(["command", "tool"])))]
     Check {
         /// Starlark file to check. It doesn't need to be installed or enabled.
         file: std::path::PathBuf,
         /// Sample command, never run.
         #[arg(long)]
-        command: String,
+        command: Option<String>,
         /// Show how the extension handles a failed command.
-        #[arg(long)]
+        #[arg(long, requires = "command")]
         failed: bool,
+        /// Call a tool defined by the extension instead of a command.
+        #[arg(long)]
+        tool: Option<String>,
+        /// Tool arguments as JSON, such as '{"city": "Paris"}'.
+        #[arg(long, requires = "tool", value_name = "JSON", value_parser = json)]
+        args: Option<serde_json::Value>,
     },
     /// Copy an extension to ~/.rho/extensions. Starts disabled.
     Add {
@@ -72,4 +79,9 @@ pub enum ExtensionsCommand {
         #[arg(value_name = "NAME")]
         id: String,
     },
+}
+
+/// Clap alone would take the text as a JSON string.
+fn json(text: &str) -> Result<serde_json::Value, serde_json::Error> {
+    serde_json::from_str(text)
 }

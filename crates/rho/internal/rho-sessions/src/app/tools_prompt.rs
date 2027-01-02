@@ -260,6 +260,9 @@ pub(crate) async fn assemble_tools_and_prompt(
         .with_mcp(mcp)
     };
     tools.attach_openapi(openapi);
+    if attach_tool_sources {
+        tools.add_extension_tools(crate::extensions::tools_for_session(&options.environment));
+    }
     if let Some(reload_options) = reload_options {
         tools.allow_mcp_reload(reload_options, options.session_secret_asks);
     }

@@ -575,6 +575,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho extensions update [NAME] [--yes]` | [Check for updates](/integrations/extensions#update-extensions) without installing anything, or give a name to review and apply one update. `--yes` requires a name. |
 | `rho extensions remove <NAME> [--yes]` | Remove an unedited copy Rho added and keep its settings. |
 | `rho extensions list [--built-in]` | List your [extensions](/integrations/extensions) and their permissions without running them. `--built-in` lists those included with Rho instead. |
+| `rho extensions check <FILE> --tool <NAME> [--args <JSON>]` | [Try a tool](/integrations/extensions#try-an-extension-without-running-commands) of an extension without starting programs, and see what the agent gets and its tokens. |
 | `rho extensions check <FILE> --command <COMMAND> [--failed]` | [Try a sample](/integrations/extensions#try-an-extension-without-running-commands) without enabling the file, starting programs or writing logs. |
 | `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable`, `disable`, `update` and `remove`, use the name of its file or folder (`rtk`). |
 | `rho extensions enable <NAME> [--yes]` | Review and enable an extension. |

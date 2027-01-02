@@ -222,6 +222,40 @@ pub struct ExtensionDefinition {
     /// Variables of the user's login environment that its programs get.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
+    /// Tools it gives the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ExtensionTool>,
+}
+
+/// A tool an extension gives the agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ExtensionTool {
+    pub name: String,
+    pub access: ExtensionToolAccess,
+}
+
+impl ExtensionTool {
+    pub fn new(name: String, access: ExtensionToolAccess) -> Self {
+        Self { name, access }
+    }
+}
+
+/// What a tool can change, by its author's word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ExtensionToolAccess {
+    /// Nothing. Rho runs it without asking.
+    Read,
+    /// Nothing, but it reaches the network. Rho runs it without asking.
+    Network,
+    /// Something. Rho asks as it does for a command.
+    Write,
+    /// A value a newer daemon sends that this crate does not know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 impl ExtensionDefinition {
@@ -243,6 +277,7 @@ impl ExtensionDefinition {
             guard: false,
             git_hosts: Vec::new(),
             env: Vec::new(),
+            tools: Vec::new(),
         }
     }
 }

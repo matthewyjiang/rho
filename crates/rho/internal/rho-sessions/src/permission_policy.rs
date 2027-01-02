@@ -9,7 +9,7 @@ use std::{
 use rho_sdk::{
     ApprovalDecision, ApprovalFuture, ApprovalHandler, ApprovalRequest, CapabilityKind,
     CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
-    PolicyDecision, Workspace, WorkspacePolicy,
+    PolicyDecision, ToolAccess, Workspace, WorkspacePolicy,
 };
 
 use crate::{git::Reader, workspace::ProjectTrust, worktree::Allowed};
@@ -364,6 +364,12 @@ impl WorkspacePolicy for ModePolicy {
             request.operation()
         {
             return self.mode.page_action_decision();
+        }
+        // A tool that changes nothing needs no one's leave. Hooks still see it.
+        if let CapabilityOperation::UseTool(tool) = request.operation() {
+            if matches!(tool.access, ToolAccess::Read | ToolAccess::Network) {
+                return PolicyDecision::Allow;
+            }
         }
         match self.location(request) {
             Some(location) => self.evaluate_located(request, location),

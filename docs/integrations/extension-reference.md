@@ -4,7 +4,7 @@ title: Extension reference
 
 <!-- Made by `cargo run -p rho-script --example extension_reference page`. Change `crates/rho-script/src/language.rs` or `crates/rho-script/reference/intro.md` instead. -->
 
-This page lists every declaration and option available in a model provider extension file. Command extensions, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
+This page lists every declaration and option for model providers and tools in an extension file. Commands, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
 
 Rho's built-in providers use this format; loading custom user provider files is not supported yet.
 
@@ -72,7 +72,9 @@ Declares the extension at the top of every file and what it adds to Rho.
 | `version` | text | The extension's version, such as `0.1.0`. |
 | `api` | text | The extension API version this file is written for: `experimental-1`. |
 | `description` | text | Short one-sentence summary of what the extension does. |
-| `providers` | list of [`provider()`](#provider) | The model providers it adds. |
+| `runs` | list of text, optional | Programs this extension's functions may start with `run()`, by name. |
+| `providers` | list of [`provider()`](#provider), optional | The model providers it adds. |
+| `tools` | list of [`tool()`](#tool), optional | Tools this extension provides to the agent. |
 
 ### `provider()`
 
@@ -187,6 +189,56 @@ Endpoint and parser for reading remaining plan quota.
 | `url` | text | HTTPS URL to fetch usage from; Rho attaches the user's credentials automatically. |
 | `read` | function | Function that takes the parsed JSON response and returns a list of `bar()` entries (use `None` for a bar that couldn't be read). |
 
+### `tool()`
+
+A tool the agent can call.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `name` | text | Tool name the model calls: lowercase letters, digits and `_`, starting with a letter. |
+| `description` | text | Tells the model what the tool does and when to use it. |
+| `run` | function | Function called with `call` that returns the result; strings go to the model as text, other values as JSON. |
+| `arguments` | dictionary of names and [`text()`](#text), [`number()`](#number), [`boolean()`](#boolean) or [`choice()`](#choice), optional | Dictionary of named arguments the model passes to the tool. |
+| `access` | [`Access`](#access), optional | What the tool can change, determining whether Rho asks before running it. Default: `Access.WRITE`. |
+| `loading` | [`Loading`](#loading), optional | Whether the model sees the tool in every request or discovers it on demand. Default: `Loading.ON_DEMAND`. |
+
+### `text()`
+
+String argument.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Tells the model what to pass. |
+| `default` | text, optional | Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value. |
+
+### `number()`
+
+Whole number argument.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Tells the model what to pass. |
+| `default` | whole number, optional | Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value. |
+
+### `boolean()`
+
+Boolean argument (`True` or `False`).
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Tells the model what to pass. |
+| `default` | True or False, optional | Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value. |
+
+### `choice()`
+
+String argument restricted to a fixed list of values.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `choices` | list of text | Allowed string values the model can pass. |
+| `description` | text | Tells the model what to pass. |
+| `default` | text, optional | Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value. |
+
 ## In your functions
 
 ### `bar()`
@@ -252,5 +304,24 @@ Where a request includes reasoning from earlier assistant messages.
 | --- | --- |
 | `PastThinking.REASONING_CONTENT` | In the message's `reasoning_content` field. |
 | `PastThinking.CONTENT` | In a `thinking` part at the start of the message's `content`, as on Mistral. |
+
+### `Access`
+
+What a tool can change, including through any programs it starts.
+
+| Value | Meaning |
+| --- | --- |
+| `Access.READ` | Changes nothing; runs without asking, including in Plan mode. |
+| `Access.NETWORK` | Reads from the network and changes nothing; runs without asking, including in Plan mode. |
+| `Access.WRITE` | Can make changes; follows the permission mode like a shell command and is refused in Plan mode. |
+
+### `Loading`
+
+When the model receives a tool's description.
+
+| Value | Meaning |
+| --- | --- |
+| `Loading.ALWAYS` | Included in every request (uses tokens on each turn). |
+| `Loading.ON_DEMAND` | Loaded only when the model searches for it with `tool_search`. |
 
 </div>

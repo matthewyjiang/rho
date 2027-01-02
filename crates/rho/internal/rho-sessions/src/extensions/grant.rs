@@ -14,6 +14,8 @@ pub(super) struct Grant {
     git_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     env: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<rho_protocol::ExtensionTool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub enum Status {
     Disabled,
     Enabled,
     NeedsApproval,
-    /// It was approved without the guard, hosts or variables it has now.
+    /// It was approved without the guard, hosts, variables or tools it has now.
     Changed,
     CodeChanged,
     PermissionsChanged {
@@ -36,6 +38,7 @@ pub enum Status {
 
 impl Grant {
     pub fn new(name: &str, digest: [u8; 32], definition: Definition) -> Self {
+        let tools = definition.tools();
         Self {
             digest,
             guard: definition.guard.then(|| name.to_owned()),
@@ -43,6 +46,7 @@ impl Grant {
             writes: definition.writes,
             git_hosts: definition.git_hosts,
             env: definition.env,
+            tools,
         }
     }
 
@@ -68,6 +72,7 @@ impl Grant {
             if definition.guard != grant.guard.is_some()
                 || definition.git_hosts != grant.git_hosts
                 || definition.env != grant.env
+                || definition.tools() != grant.tools
             {
                 return Status::Changed;
             }

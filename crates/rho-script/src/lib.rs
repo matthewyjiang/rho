@@ -16,6 +16,7 @@ mod limits;
 mod reader;
 pub mod reference;
 mod things;
+mod tool;
 
 use std::{
     any::Any,
@@ -31,12 +32,12 @@ use starlark::{
     environment::{FrozenModule, GlobalsBuilder, Module},
     eval::Evaluator,
     syntax::Dialect,
-    values::structs::AllocStruct,
+    values::{structs::AllocStruct, Heap, Value},
 };
 
 pub use functions::{provider, state};
 pub use limits::EngineLimits;
-pub use reader::read;
+pub use reader::{declared, read};
 pub use starlark::{environment::Globals, syntax::AstModule};
 pub use things::{Call, Function};
 
@@ -86,13 +87,28 @@ pub enum Argument {
     Data(Json),
     /// Its outermost fields by name: `cmd.text`. What they hold is data.
     Fields(Map<String, Json>),
+    /// Arguments by name, each read with a dot: `call.args.query`.
+    Parts(Vec<(&'static str, Argument)>),
+}
+
+impl Argument {
+    fn alloc<'v>(self, heap: Heap<'v>) -> Value<'v> {
+        match self {
+            Self::Data(data) => heap.alloc(data),
+            Self::Fields(fields) => heap.alloc(AllocStruct(fields)),
+            Self::Parts(parts) => {
+                let parts = parts.into_iter().map(|(name, it)| (name, it.alloc(heap)));
+                heap.alloc(AllocStruct(parts.collect::<Vec<_>>()))
+            }
+        }
+    }
 }
 
 /// One question for a [`Script`].
 #[non_exhaustive]
 pub struct Question {
     /// The function that answers it.
-    pub function: &'static str,
+    pub function: String,
     pub arguments: Vec<Argument>,
     pub limits: EngineLimits,
     pub runner: Runner,
@@ -103,12 +119,12 @@ pub struct Question {
 impl Question {
     /// A question with the default [`EngineLimits`].
     pub fn new(
-        function: &'static str,
+        function: impl Into<String>,
         arguments: impl Into<Vec<Argument>>,
         runner: Runner,
     ) -> Self {
         Self {
-            function,
+            function: function.into(),
             arguments: arguments.into(),
             limits: EngineLimits::default(),
             runner,
@@ -209,7 +225,7 @@ impl Script {
             functions::Call::new(question.runner, question.state, &question.limits, cancelled);
         let answer = Module::with_temp_heap(|module| {
             let limits = &question.limits;
-            let function = self.0.get(question.function)?;
+            let function = self.0.get(&question.function)?;
             let mut eval = Evaluator::new(&module);
             limits.apply(&mut eval)?;
             eval.extra = Some(&call);
@@ -218,10 +234,7 @@ impl Script {
             let arguments: Vec<_> = question
                 .arguments
                 .into_iter()
-                .map(|argument| match argument {
-                    Argument::Data(data) => heap.alloc(data),
-                    Argument::Fields(fields) => heap.alloc(AllocStruct(fields)),
-                })
+                .map(|argument| argument.alloc(heap))
                 .collect();
             let value = eval
                 .eval_function(heap.access_owned_frozen_value(&function), &arguments, &[])

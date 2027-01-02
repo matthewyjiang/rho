@@ -1,11 +1,11 @@
-//! Everything a provider's file can say. These types are the description: Rho
+//! What a file with providers or tools can say. These types are the description: Rho
 //! reads files into them, and the reference on the docs site is made of their
 //! comments, which are for people who write extensions.
 //!
 //! A value of an enum is written as its serde name, `Format.ANTHROPIC`. A
 //! struct is a call by its serde name, `api_key(env = "...")`.
 #![deny(missing_docs)]
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,11 @@ pub(crate) static THINGS: LazyLock<Vec<Thing>> = LazyLock::new(|| {
         Thing::of::<Effort>(),
         Thing::of::<ListedThinking>(),
         Thing::of::<Limits>(),
+        Thing::of::<Tool>(),
+        Thing::of::<Text>().first("description"),
+        Thing::of::<Number>().first("description"),
+        Thing::of::<Boolean>().first("description"),
+        Thing::of::<OneOf>().first("choices"),
     ]
 });
 
@@ -37,6 +42,8 @@ pub(crate) static CHOICES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
         Choice::of::<ReasoningLevel>(),
         Choice::of::<EffortField>(),
         Choice::of::<PastThinking>(),
+        Choice::of::<Access>(),
+        Choice::of::<Loading>(),
     ]
 });
 
@@ -52,8 +59,130 @@ pub struct Extension {
     pub api: String,
     /// Short one-sentence summary of what the extension does.
     pub description: String,
+    /// Programs this extension's functions may start with `run()`, by name.
+    #[serde(default)]
+    pub runs: Vec<String>,
     /// The model providers it adds.
+    #[serde(default)]
     pub providers: Vec<Call<Provider>>,
+    /// Tools this extension provides to the agent.
+    #[serde(default)]
+    pub tools: Vec<Call<Tool>>,
+}
+
+/// A tool the agent can call.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename = "tool", deny_unknown_fields)]
+pub struct Tool {
+    /// Tool name the model calls: lowercase letters, digits and `_`, starting with a letter.
+    pub name: String,
+    /// Tells the model what the tool does and when to use it.
+    pub description: String,
+    /// Dictionary of named arguments the model passes to the tool.
+    #[serde(default)]
+    pub arguments: BTreeMap<String, Input>,
+    /// Function called with `call` that returns the result; strings go to the model as text, other values as JSON.
+    pub run: Function,
+    /// What the tool can change, determining whether Rho asks before running it.
+    #[serde(default)]
+    pub access: Access,
+    /// Whether the model sees the tool in every request or discovers it on demand.
+    #[serde(default)]
+    pub loading: Loading,
+}
+
+/// What a tool can change, including through any programs it starts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub enum Access {
+    /// Changes nothing; runs without asking, including in Plan mode.
+    #[serde(rename = "Access.READ")]
+    Read,
+    /// Reads from the network and changes nothing; runs without asking, including in Plan mode.
+    #[serde(rename = "Access.NETWORK")]
+    Network,
+    /// Can make changes; follows the permission mode like a shell command and is refused in Plan mode.
+    #[default]
+    #[serde(rename = "Access.WRITE")]
+    Write,
+}
+
+/// When the model receives a tool's description.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub enum Loading {
+    /// Included in every request (uses tokens on each turn).
+    #[serde(rename = "Loading.ALWAYS")]
+    Always,
+    /// Loaded only when the model searches for it with `tool_search`.
+    #[default]
+    #[serde(rename = "Loading.ON_DEMAND")]
+    OnDemand,
+}
+
+/// One argument of a tool.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Input {
+    /// Text.
+    Text(Text),
+    /// A whole number.
+    Number(Number),
+    /// `True` or `False`.
+    Boolean(Boolean),
+    /// One of fixed texts.
+    Choice(OneOf),
+}
+
+/// String argument.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename = "text", deny_unknown_fields)]
+pub struct Text {
+    /// Tells the model what to pass.
+    pub description: String,
+    /// Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.
+    #[serde(default, deserialize_with = "given")]
+    pub default: Option<Option<String>>,
+}
+
+/// Whole number argument.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename = "number", deny_unknown_fields)]
+pub struct Number {
+    /// Tells the model what to pass.
+    pub description: String,
+    /// Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.
+    #[serde(default, deserialize_with = "given")]
+    pub default: Option<Option<i64>>,
+}
+
+/// Boolean argument (`True` or `False`).
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename = "boolean", deny_unknown_fields)]
+pub struct Boolean {
+    /// Tells the model what to pass.
+    pub description: String,
+    /// Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.
+    #[serde(default, deserialize_with = "given")]
+    pub default: Option<Option<bool>>,
+}
+
+/// String argument restricted to a fixed list of values.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(rename = "choice", deny_unknown_fields)]
+pub struct OneOf {
+    /// Allowed string values the model can pass.
+    pub choices: Vec<String>,
+    /// Tells the model what to pass.
+    pub description: String,
+    /// Value used when the model omits the argument; omit to make the argument required, or pass `None` for an optional argument with no default value.
+    #[serde(default, deserialize_with = "given")]
+    pub default: Option<Option<String>>,
+}
+
+/// Tells `default = None` from no default.
+fn given<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 /// A model provider with one base URL, model list, and pricing source.

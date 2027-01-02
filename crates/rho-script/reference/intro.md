@@ -4,7 +4,7 @@ title: Extension reference
 
 <!-- Made by `cargo run -p rho-script --example extension_reference page`. Change `crates/rho-script/src/language.rs` or `crates/rho-script/reference/intro.md` instead. -->
 
-This page lists every declaration and option available in a model provider extension file. Command extensions, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
+This page lists every declaration and option for model providers and tools in an extension file. Commands, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
 
 Rho's built-in providers use this format; loading custom user provider files is not supported yet.
 
