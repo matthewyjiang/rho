@@ -79,8 +79,12 @@ impl DaemonSession {
         // response is not dropped.
         let routed = daemon.route_channel(&id);
         let query = launch.attach_query(
-            SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process())
-                .with_setup(launch.setup.clone()),
+            SessionAttachParams::new(id.clone(), ClientEnvironment::of_this_process()).with_setup(
+                match &opened {
+                    Some(_) => launch.setup_again(),
+                    None => launch.setup.clone(),
+                },
+            ),
         );
         let mut response = match ask::<SessionAttach>(daemon, &query).await {
             Ok(answer) => answer,

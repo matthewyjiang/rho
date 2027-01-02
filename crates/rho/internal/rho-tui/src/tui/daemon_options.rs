@@ -49,7 +49,9 @@ pub(super) fn setting_name(change: &SessionChange) -> &'static str {
         SessionChange::PermissionMode { .. } => "permission mode",
         SessionChange::Context { .. } => "session context",
         SessionChange::AgentCatalog => "agent catalog",
-        SessionChange::AddDirectory { .. } => "added directories",
+        SessionChange::AddDirectory { .. } | SessionChange::RemoveDirectory { .. } => {
+            "added directories"
+        }
         SessionChange::ModelCatalog => "model lists",
         SessionChange::SelectNode { .. } => "conversation state",
         SessionChange::RewindWorkspace { .. } => "workspace",

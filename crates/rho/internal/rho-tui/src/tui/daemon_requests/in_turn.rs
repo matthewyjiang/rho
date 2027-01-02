@@ -229,7 +229,9 @@ impl InTurn {
         };
         let saves_rows = matches!(
             change,
-            SessionChange::Context { .. } | SessionChange::AddDirectory { .. }
+            SessionChange::Context { .. }
+                | SessionChange::AddDirectory { .. }
+                | SessionChange::RemoveDirectory { .. }
         );
         if error.is_none() && saves_rows {
             self.saved_rows.store(true, Ordering::Relaxed);

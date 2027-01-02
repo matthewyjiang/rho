@@ -8,7 +8,7 @@ use super::{
 use crate::tui::{daemon_failure::ask_on, TerminalScreen};
 use rho_protocol::{
     methods::SessionHistory, EntryId, ErrorCode, ReplayWindow, SessionHistoryParams,
-    SessionHistoryResponse,
+    SessionHistoryResponse, SessionSetup,
 };
 
 // The window Rho UI uses: #2242 measured whole resets taking minutes on
@@ -16,6 +16,16 @@ use rho_protocol::{
 const PAGE_BYTES: u64 = 64 * 1024;
 
 impl DaemonLaunch {
+    /// The setup to attach with again, or to fork with, once the session has
+    /// the launch's `--add-dir` directories: it keeps its own, without those
+    /// the person has since removed, which the launch's would bring back.
+    pub(in crate::tui) fn setup_again(&self) -> SessionSetup {
+        SessionSetup {
+            additional_directories: Vec::new(),
+            ..self.setup.clone()
+        }
+    }
+
     pub(super) fn attach_query(&self, params: SessionAttachParams) -> SessionAttachParams {
         let query = params;
         match self.screen {

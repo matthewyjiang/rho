@@ -1,5 +1,5 @@
 //! Commands that ask a daemon session about itself or widen its scope:
-//! `/add-dir`, `/context`, and `/hooks`.
+//! `/add-dir`, `/remove-dir`, `/context`, and `/hooks`.
 
 use anyhow::{ensure, Context, Result};
 
@@ -14,14 +14,16 @@ use crate::{
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "daemon_session_reports",
-    "Add a directory to a daemon session and read its context and hooks reports",
+    "Add a directory to a daemon session, remove another, and read its context and hooks reports",
     DEFAULT_SIZE,
     &[],
     /*smoke*/ false,
 );
 
 // Covers: `/add-dir` widens the daemon's session, not only this screen: a
-// TUI that reopens the session lists the directory; `/context` and `/hooks`
+// TUI that reopens the session lists the directory, and no longer one from
+// `--add-dir` that `/remove-dir` took out before the daemon restarted under
+// the TUI that launched with it; `/context` and `/hooks`
 // open on what the daemon reports for the session it owns.
 // Owner: interactive TUI as a daemon client
 pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
@@ -32,7 +34,9 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         .parent()
         .context("the workspace has a parent")?
         .join("shared-notes");
+    let removed = extra.with_file_name("old-notes");
     std::fs::create_dir(&extra)?;
+    std::fs::create_dir(&removed)?;
     let plan = RhoLaunchPlan::matrix(&runner.binary, &home, DEFAULT_SIZE)
         .with_env("OPENAI_API_KEY", "sk-test-matrix");
     let spawn = |plan: &RhoLaunchPlan| -> Result<PtyHarness> {
@@ -43,7 +47,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         }
         Ok(harness)
     };
-    let mut harness = spawn(&plan)?;
+    let mut harness = spawn(
+        &plan
+            .clone()
+            .with_arg("--add-dir")
+            .with_arg(removed.display().to_string()),
+    )?;
     let result = (|| -> Result<()> {
         harness.set_phase("add_directory");
         harness.wait_for_text("gpt-5.5", STARTUP)?;
@@ -52,6 +61,21 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("Type a message", SETTLE)?;
         harness.submit_text(&format!("/add-dir {}", extra.display()))?;
         harness.wait_for_text("added directory", SETTLE)?;
+
+        harness.set_phase("remove_directory");
+        harness.submit_text(&format!("/remove-dir {}", removed.display()))?;
+        harness.wait_for_text("removed directory", SETTLE)?;
+        let restart = home
+            .command(&runner.binary)
+            .args(["daemon", "restart"])
+            .output()?;
+        ensure!(
+            restart.status.success(),
+            "rho daemon restart failed: {}\ndaemon log:\n{}",
+            String::from_utf8_lossy(&restart.stderr),
+            home.daemon_log()
+        );
+        harness.wait_for_text("reconnected to rho daemon", STREAM)?;
 
         harness.set_phase("context_report");
         harness.submit_text("/context")?;
@@ -97,13 +121,20 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("resume_keeps_the_directory");
         harness.wait_for_text("fixture response: hello first", STREAM)?;
         harness.submit_text("/add-dir")?;
-        // The replayed row names the directory too: the listing must. A
-        // long path wraps the usage that follows it, so wait for the
-        // listing's start.
-        harness.wait_for_text("added directories:", SETTLE)?;
+        // The replayed rows name the directories too: the listing must.
+        harness.wait_for_screen("the listing", SETTLE, |screen| {
+            let text: String = screen.contents().split_whitespace().collect();
+            text.contains("usage:/add-dir")
+        })?;
+        let screen = harness.screen().contents();
+        let (_, listed) = screen
+            .rsplit_once("added directories:")
+            .context("the listing shows")?;
+        // A long path wraps anywhere.
+        let listed: String = listed.split_whitespace().collect();
         ensure!(
-            !harness.screen().contains_text("added directories: none"),
-            "the reopened session lists no added directory"
+            listed.contains("shared-notes") && !listed.contains("old-notes"),
+            "the reopened session does not list just the directory it kept:\n{screen}"
         );
         let code = harness.quit_with_exit_command()?;
         ensure!(code == 0, "the resumed session exited with code {code}");

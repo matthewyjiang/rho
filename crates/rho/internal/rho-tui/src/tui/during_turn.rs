@@ -338,6 +338,7 @@ impl App {
                 "mcp login"
             }
             CommandId::AddDir
+            | CommandId::RemoveDir
             | CommandId::Context
             | CommandId::Hooks
             | CommandId::Logout
@@ -466,6 +467,7 @@ impl App {
                 unreachable!("option commands returned above")
             }
             CommandId::AddDir
+            | CommandId::RemoveDir
             | CommandId::Compact
             | CommandId::CreateAgent
             | CommandId::Handoff

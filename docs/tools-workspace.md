@@ -102,6 +102,8 @@ Add another directory to the workspace scope with `--add-dir <path>` at launch (
 
 In checked [permission modes](/configuration/permissions), reads under an added directory are free in every mode, including `plan`. `auto` and `allow_edits` also allow writes to git-tracked files there, the same as in the main workspace; `supervised` asks before those writes and `plan` denies them. On Windows, adding a folder on a network share is also how these modes [reach it](/configuration/permissions). Each added directory also loads its own `AGENTS.md` chain, from its git root down to the directory. `/add-dir` tells the running session about the directory and any new instruction files without rebuilding the system prompt.
 
+`/remove-dir <path>` takes an added directory out again, also one that is gone from the disk. The running session is told that it, and the instruction files only it brought, no longer apply. Files stay where they are.
+
 Added directories belong to the session. They are saved with it and restored by `/resume` and cross-session tree selection; a saved directory that no longer exists is skipped with a notice. `/new` keeps only the directories passed with `--add-dir`. Delegated agents and side chats inherit the session's added directories. `/info` lists them under **Workspace**.
 
 ## File edits and writes

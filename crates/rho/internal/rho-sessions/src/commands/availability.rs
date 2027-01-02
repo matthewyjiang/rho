@@ -95,7 +95,9 @@ impl Need {
         match command {
             CommandId::Fast => Self::FastMode,
             CommandId::Persistent => Self::PersistentReasoning,
-            CommandId::AddDir => Self::Session(SessionCapability::AddDirectory),
+            CommandId::AddDir | CommandId::RemoveDir => {
+                Self::Session(SessionCapability::AddDirectory)
+            }
             // A handoff starts over from a summary Rho's compaction writes.
             CommandId::Compact | CommandId::Handoff => Self::Session(SessionCapability::Compact),
             CommandId::ChildSessions => Self::Session(SessionCapability::Delegation),

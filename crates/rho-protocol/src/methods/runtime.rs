@@ -642,8 +642,9 @@ pub enum SessionCapability {
     ModelSettings,
     /// Switch the permission mode ([`super::SessionChange::PermissionMode`]).
     PermissionMode,
-    /// Let the session's tools reach another directory
-    /// ([`super::SessionChange::AddDirectory`]).
+    /// Let the session's tools reach another directory, or no longer
+    /// reach one added so ([`super::SessionChange::AddDirectory`],
+    /// [`super::SessionChange::RemoveDirectory`]).
     AddDirectory,
     /// Add context without a turn ([`super::SessionChange::Context`]).
     AddContext,

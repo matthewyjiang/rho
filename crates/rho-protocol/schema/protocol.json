@@ -24844,7 +24844,7 @@
         },
         {
           "const": "add_directory",
-          "description": "Let the session's tools reach another directory\n([`super::SessionChange::AddDirectory`]).",
+          "description": "Let the session's tools reach another directory, or no longer\nreach one added so ([`super::SessionChange::AddDirectory`],\n[`super::SessionChange::RemoveDirectory`]).",
           "type": "string"
         },
         {
@@ -25177,6 +25177,23 @@
           "properties": {
             "kind": {
               "const": "add_directory",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Take the added directory at `path`, absolute, out of what the\nsession's tools reach, as [`Self::AddDirectory`] let them, and tell\nthe model so from its next turn on, with a saved row. `path` is one\nof [`SessionOptions::added_dirs`], which may be gone from the disk;\nany other is [`crate::ErrorCode::InvalidParams`]. Nothing is deleted.",
+          "properties": {
+            "kind": {
+              "const": "remove_directory",
               "type": "string"
             },
             "path": {

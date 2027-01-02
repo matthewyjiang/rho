@@ -183,7 +183,8 @@ impl App {
         Ok(ForkLaunch {
             daemon: session.daemon(),
             parent: SessionId::new(parent),
-            setup: session.launch().setup.clone(),
+            // The daemon gives a fork the session's own added directories.
+            setup: session.launch().setup_again(),
         })
     }
 

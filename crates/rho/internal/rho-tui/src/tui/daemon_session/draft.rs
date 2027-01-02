@@ -304,6 +304,7 @@ impl DaemonSession {
                 Ok(())
             }
             SessionChange::AddDirectory { path } => options.add_directory(path.clone()),
+            SessionChange::RemoveDirectory { path } => options.remove_directory(path).map(drop),
             // The session reads the agent and model lists as it opens; the
             // draft's models follow the auths the app reads
             // (`set_draft_auths`) and the lists the daemon fetches
@@ -323,10 +324,17 @@ impl DaemonSession {
             refused: applied.is_err(),
         });
         match (applied, &change) {
-            (Ok(()), SessionChange::AddDirectory { path }) => {
+            (
+                Ok(()),
+                SessionChange::AddDirectory { path } | SessionChange::RemoveDirectory { path },
+            ) => {
+                let did = match change {
+                    SessionChange::RemoveDirectory { .. } => "removed",
+                    _ => "added",
+                };
                 // As the daemon says it of an opened session.
                 self.pending.push(DaemonView::Notice(format!(
-                    "added directory {}",
+                    "{did} directory {}",
                     rho_other_agents::paths::display(path)
                 )));
                 self.pending
