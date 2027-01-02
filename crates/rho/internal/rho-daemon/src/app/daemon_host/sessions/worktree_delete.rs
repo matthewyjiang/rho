@@ -557,10 +557,14 @@ impl Sessions {
     /// The worktree directories there are, canonical as the paths of the
     /// worktrees added there are.
     fn worktree_roots(&self) -> io::Result<Vec<PathBuf>> {
+        let missing = |error: &io::Error| {
+            use io::ErrorKind::{NotADirectory, NotFound};
+            matches!(error.kind(), NotFound | NotADirectory)
+        };
         [&self.worktrees.root, &self.worktrees.old_root]
             .into_iter()
             .map(|root| rho_other_agents::paths::canonicalize(root))
-            .filter(|root| !matches!(root, Err(error) if error.kind() == io::ErrorKind::NotFound))
+            .filter(|root| !root.as_ref().is_err_and(missing))
             .collect()
     }
 
