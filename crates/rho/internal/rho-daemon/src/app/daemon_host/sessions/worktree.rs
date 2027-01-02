@@ -133,6 +133,8 @@ impl Prune {
 /// checks and deletes take in turn.
 pub(super) struct Folders {
     pub(super) root: PathBuf,
+    /// Where a Rho before 4.0 added them.
+    pub(super) old_root: PathBuf,
     /// How many worktrees may be checked at once, over every pass, list and
     /// delete running: a person can ask again while one still runs. Take a
     /// permit before a session's reopen lock or one of `unowned`.
@@ -155,6 +157,7 @@ impl Folders {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
             root: rho_sessions::worktree::root(rho_home),
+            old_root: rho_sessions::worktree::old_root(rho_home),
             checks: tokio::sync::Semaphore::new(rho_sessions::worktree::checks_at_once()),
             sizes: tokio::sync::Semaphore::new(rho_sessions::worktree::checks_at_once()),
             unowned: KeyedLocks::default(),
@@ -523,9 +526,11 @@ impl Sessions {
             .iter()
             .filter_map(|record| Some(record.worktree.as_ref()?.path.as_path()))
             .collect();
-        let unowned =
-            rho_sessions::worktree::unowned(&self.worktrees.root, &owned, &self.worktrees.checks)
-                .await;
+        let unowned = join_all(
+            [&self.worktrees.root, &self.worktrees.old_root]
+                .map(|root| rho_sessions::worktree::unowned(root, &owned, &self.worktrees.checks)),
+        )
+        .await;
         // Only a new session's job gets a worktree, and a reopen reuses
         // that job, so one record holds each.
         records
@@ -537,7 +542,7 @@ impl Sessions {
                 }),
                 _ => None,
             })
-            .chain(unowned.into_iter().map(Target::Unowned))
+            .chain(unowned.into_iter().flatten().map(Target::Unowned))
             .collect()
     }
 

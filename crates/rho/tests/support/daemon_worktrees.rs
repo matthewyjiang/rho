@@ -188,7 +188,7 @@ async fn worktrees_no_session_owns_are_listed_and_pruned() {
     let sandbox = Sandbox::new();
     init_repo(&sandbox.workspace);
     let _client = sandbox.start_daemon("fixed").await;
-    let root = sandbox.isolated.rho_home().join("worktrees");
+    let root = sandbox.isolated.rho_home().join("work/worktrees");
     std::fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let add = |name: &str| {
@@ -757,8 +757,8 @@ async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
     );
 }
 
-/// Adds a worktree of each name that no session owns, and returns the folder
-/// they are in.
+/// Adds a worktree of each name that no session owns, where a Rho before 4.0
+/// added them, and returns that folder.
 #[cfg(unix)]
 fn add_worktrees(sandbox: &Sandbox, names: &[String]) -> PathBuf {
     init_repo(&sandbox.workspace);

@@ -227,7 +227,7 @@ fn fake_antigravity_agent_runs_in_its_own_worktree() {
         ),
         (
             Some("ok"),
-            canonical(&home.rho_home().join("worktrees")),
+            canonical(&home.rho_home().join("work/worktrees")),
             canonical(&home.workspace),
             canonical(&worktree),
             branch,

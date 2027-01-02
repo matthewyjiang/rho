@@ -63,7 +63,7 @@ rho mcp token rotate grok --scope write --workspace ~/src/app \
 
 The token reaches every session in those folders, including the ones you open yourself in the TUI or a web UI, so the Bot can [pick them up](#pick-up-your-sessions). It reaches none outside them. To let it find and drive every session on the main machine, use `--workspace /`; it can then start sessions anywhere too. Running `rotate` again issues a new secret, so update the connector (step 5) after you change what the token reaches.
 
-A session the Bot starts with `worktree: true` runs in a [worktree](/daemon#sessions-in-worktrees) under `~/.rho/worktrees`. It still counts as in the folder it was started in, so the token reaches it.
+A session the Bot starts with `worktree: true` runs in a [worktree](/daemon#sessions-in-worktrees) under `~/.rho/work/worktrees`. It still counts as in the folder it was started in, so the token reaches it.
 
 ## In Grok Bot
 
