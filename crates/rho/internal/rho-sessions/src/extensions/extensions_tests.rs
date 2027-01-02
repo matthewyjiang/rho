@@ -831,7 +831,10 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains(home.to_str().unwrap()), "{error}");
     fs::remove_file(&parent).unwrap();
-    fs::create_dir_all(&home).unwrap();
+    call().await.unwrap();
+    let restored = cwd.join("restored");
+    fs::create_dir_all(restored.join("home")).unwrap();
+    std::os::unix::fs::symlink(&restored, &parent).unwrap();
     fs::write(&scripts, "not a directory").unwrap();
     call().await.unwrap();
     fs::remove_file(&scripts).unwrap();
@@ -839,6 +842,13 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     fs::rename(&scripts, home.join("saved")).unwrap();
     fs::write(&scripts, "not a directory").unwrap();
     call().await.unwrap();
+    fs::remove_file(&scripts).unwrap();
+    let _ = hooks(
+        &home,
+        "def guard_command(cmd):\n    return stop('Restored')\n",
+    );
+    let error = call().await.unwrap_err().to_string();
+    assert!(error.contains("Restored"), "{error}");
     let unreadable = grants.join("a".repeat(64));
     fs::create_dir(&unreadable).unwrap();
     let error = call().await.unwrap_err().to_string();
@@ -847,7 +857,7 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     fs::write(&grants, "not a directory").unwrap();
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains(grants.to_str().unwrap()), "{error}");
-    assert_eq!(fs::read_to_string(cwd.join("ran")).unwrap(), "xx");
+    assert_eq!(fs::read_to_string(cwd.join("ran")).unwrap(), "xxx");
 }
 
 // Covers: a pre-guard CLI approved the bytes but never showed the guard permission.

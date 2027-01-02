@@ -170,10 +170,7 @@ impl Active {
         Arc::new(Self {
             home: home.to_owned(),
             cwd: cwd.to_owned(),
-            roots: home
-                .canonicalize()
-                .map(|home| OnceLock::from(Roots::at(home, Some(cwd))))
-                .unwrap_or_default(),
+            roots: OnceLock::new(),
             selection: Mutex::default(),
         })
     }
