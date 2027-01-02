@@ -3,6 +3,7 @@
 //! daemon. Desktop clients ask for it, locally or over ssh, to offer an
 //! update.
 
+use rho_sessions::config::Releases;
 use serde::Serialize;
 
 use super::{install_script_ref, By, InstallMethod, Lookups, UpdateInfo};
@@ -30,6 +31,8 @@ pub struct UpdateCheck {
     /// The two differ for a Scoop install on Windows, which only the
     /// daemon updates.
     pub needs_terminal: bool,
+    /// The releases `latest` is the newest of.
+    pub channel: Releases,
 }
 
 impl UpdateCheck {
@@ -48,6 +51,7 @@ impl UpdateCheck {
             latest_tag,
             latest_version,
             current_version,
+            target,
         } = update;
         Ok(Self {
             current: current_version,
@@ -58,6 +62,7 @@ impl UpdateCheck {
                 .then(|| method.update_command_in(&install_script_ref(latest_tag), lookups))
                 .transpose()?,
             needs_terminal: method.needs_terminal(by),
+            channel: target.releases(),
         })
     }
 }

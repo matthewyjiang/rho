@@ -10,10 +10,13 @@ use anyhow::Context;
 use rho_daemon::{
     daemon_install,
     update::{
-        announce, detect_install_method, latest_release, prepare, update_in_place, By,
-        InstallMethod, Lookups, Plan, Report, UpdateCheck, Updater,
+        announce, check_switched, detect_install_method, following, latest_release, prepare,
+        save_switch, update_in_place, By, InstallMethod, Lookups, Plan, Report, Switched, Target,
+        UpdateCheck, Updater,
     },
 };
+use rho_daemon_link::release_lookup::release_tag_to_version;
+use rho_sessions::config::Releases;
 
 /// How `rho update --check` prints its report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +40,28 @@ impl Report for Terminal {
     }
 }
 
-pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
+/// Runs `rho update`, which with `switch` also moves this machine to those
+/// releases.
+pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyhow::Result<()> {
     let method = detect_install_method();
+    let target = match switch {
+        Some(releases) => Target::switch(releases, method)?,
+        None => Target::followed(method),
+    };
     let mut terminal = Terminal;
-    let Some(plan) = prepare(method, By::RhoUpdate, current_version, &mut terminal).await? else {
+    let Some(plan) = prepare(
+        method,
+        By::RhoUpdate,
+        target,
+        current_version,
+        &mut terminal,
+    )
+    .await?
+    else {
+        if let Some(releases) = switch {
+            let line = save_switch(releases, Switched::NothingNewer, current_version)?;
+            println!("{line}");
+        }
         return Ok(());
     };
     announce(method, &plan, &Lookups::OfThisProcess, &mut terminal)?;
@@ -57,7 +78,12 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
         })
         .ok();
     match plan {
-        Plan::Run { git_ref } => run_update_command(method, &git_ref).await?,
+        Plan::Run { git_ref } => {
+            run_update_command(method, &git_ref).await?;
+            if let (Some(_), Some(version)) = (switch, release_tag_to_version(&git_ref)) {
+                check_switched(method, &version).await?;
+            }
+        }
         Plan::Print { git_ref, why } => {
             println!("{}", why.why());
             println!("copy and run this command yourself to update:");
@@ -66,6 +92,10 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
             return Ok(());
         }
         Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
+    }
+    if let Some(releases) = switch {
+        let line = save_switch(releases, Switched::Installed, current_version)?;
+        println!("{line}");
     }
     if let Some(watched) = watched {
         if let Err(error) = watched.follow(&mut output).await {
@@ -104,15 +134,11 @@ async fn run_update_command(method: InstallMethod, git_ref: &str) -> anyhow::Res
 /// Runs `rho update --check`. Unlike `rho update`, which goes on without the
 /// release, a failed lookup is an error: the check has nothing else to report.
 pub(crate) async fn run_check(current_version: &str, format: CheckFormat) -> anyhow::Result<()> {
-    let update = latest_release(current_version)
+    let method = detect_install_method();
+    let update = latest_release(current_version, Target::followed(method))
         .await
         .context("could not check the latest rho release")?;
-    let check = UpdateCheck::new(
-        update,
-        detect_install_method(),
-        By::RhoUpdate,
-        &Lookups::OfThisProcess,
-    )?;
+    let check = UpdateCheck::new(update, method, By::RhoUpdate, &Lookups::OfThisProcess)?;
     match format {
         CheckFormat::Json => println!("{}", serde_json::to_string(&check)?),
         CheckFormat::Text => print_summary(&check),
@@ -122,6 +148,7 @@ pub(crate) async fn run_check(current_version: &str, format: CheckFormat) -> any
 
 fn print_summary(check: &UpdateCheck) {
     println!("install method: {}", check.method.label());
+    println!("{}", following(check.channel));
     let Some(command) = &check.command else {
         println!(
             "rho is up to date (v{}, latest release v{}).",

@@ -35,6 +35,7 @@ use rho_sessions::app::{
     config_repository::ConfigRepository,
     session_runtime::LeftOut,
 };
+use rho_sessions::config::Releases;
 
 /// The most threads the daemon blocks at once. Each running codemode script
 /// takes one until it ends, and so does a turn that waits for the disk. Once
@@ -354,7 +355,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             super::detach::run(cli, prompt.clone(), *stdin, *timeout).await,
         ));
     }
-    if let Some(Command::Update { check, json }) = &cli.command {
+    if let Some(Command::Update {
+        check,
+        json,
+        beta,
+        stable,
+    }) = &cli.command
+    {
         let version = env!("CARGO_PKG_VERSION");
         let result = if *check {
             let format = if *json {
@@ -364,7 +371,12 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             };
             update_cli::run_check(version, format).await
         } else {
-            update_cli::run_update(version).await?;
+            let switch = match (*beta, *stable) {
+                (true, _) => Some(Releases::Beta),
+                (false, true) => Some(Releases::Stable),
+                (false, false) => None,
+            };
+            update_cli::run_update(version, switch).await?;
             for note in super::separate_servers::service_notes() {
                 eprintln!("warning: {note}");
             }

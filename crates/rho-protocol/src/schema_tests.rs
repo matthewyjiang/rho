@@ -696,6 +696,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("UpdateRestart", reads_as(unseen(), UpdateRestart::Unknown)),
         (
+            "ReleaseChannel",
+            reads_as(unseen(), ReleaseChannel::Unknown),
+        ),
+        (
             "UpdateRestarting",
             reads_as(unseen_kind(), UpdateRestarting::Unknown),
         ),

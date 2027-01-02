@@ -38,7 +38,40 @@ pub const DAEMON_UPDATE_CHECK: &str = "rho/daemon/update/check";
 /// Params of [`DAEMON_UPDATE_CHECK`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct DaemonUpdateCheckParams {}
+pub struct DaemonUpdateCheckParams {
+    /// Looks up what switching this machine to these releases would
+    /// install, which going back to [`ReleaseChannel::Stable`] may be an
+    /// older rho. Absent, the releases it follows. Send it only to a daemon
+    /// that names [`super::DaemonFeature::ReleaseChannels`]: an earlier one
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<ReleaseChannel>,
+}
+
+impl DaemonUpdateCheckParams {
+    /// Asks what switching to `channel` would install.
+    pub fn switching_to(channel: ReleaseChannel) -> Self {
+        Self {
+            channel: Some(channel),
+        }
+    }
+}
+
+/// Which releases a machine's rho updates to. Protocol minors may add
+/// values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ReleaseChannel {
+    Stable,
+    /// The newest release, betas included.
+    Beta,
+    /// A value this crate does not know. A daemon asked for it answers
+    /// [`crate::ErrorCode::InvalidParams`].
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
 
 /// Result of [`DAEMON_UPDATE_CHECK`]: what `rho update --check --json`
 /// prints on the daemon's machine, in its field names, for the rho the
@@ -53,7 +86,9 @@ pub struct DaemonUpdateCheck {
     pub current: String,
     /// The latest release's version.
     pub latest: String,
-    /// `latest` is newer than `current`.
+    /// An update would install `latest`: it is newer than `current`, or the
+    /// check asked for a switch back from a beta to
+    /// [`ReleaseChannel::Stable`].
     pub update_available: bool,
     /// How rho was installed there, which says how it updates.
     pub method: UpdateMethod,
@@ -67,9 +102,24 @@ pub struct DaemonUpdateCheck {
     /// package manager asks for `sudo`'s password: [`DAEMON_UPDATE`] would
     /// answer [`UpdateOutcome::NeedsTerminal`] rather than install it.
     pub needs_terminal: bool,
+    /// The releases `latest` is the newest of: the ones asked for, or the
+    /// ones the machine follows. [`ReleaseChannel::Stable`] to a check that
+    /// asked for another means rho was installed with a `method` that has
+    /// only Stable. Absent from a daemon that does not name
+    /// [`super::DaemonFeature::ReleaseChannels`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<ReleaseChannel>,
 }
 
 impl DaemonUpdateCheck {
+    /// The check, of the releases of `channel`.
+    pub fn with_channel(self, channel: ReleaseChannel) -> Self {
+        Self {
+            channel: Some(channel),
+            ..self
+        }
+    }
+
     /// A daemon running rho `current`, installed by `method`, with nothing
     /// newer than it: the latest release is `latest`.
     pub fn up_to_date(
@@ -85,6 +135,7 @@ impl DaemonUpdateCheck {
             method,
             command: None,
             needs_terminal,
+            channel: None,
         }
     }
 
@@ -104,6 +155,7 @@ impl DaemonUpdateCheck {
             method,
             command: Some(command.into()),
             needs_terminal,
+            channel: None,
         }
     }
 }
@@ -115,11 +167,31 @@ pub struct DaemonUpdateParams {
     /// When the daemon moves onto the rho it installed.
     #[serde(default, skip_serializing_if = "UpdateRestart::is_when_idle")]
     pub restart: UpdateRestart,
+    /// Switches the machine to these releases: installs the newest of them,
+    /// which going back to [`ReleaseChannel::Stable`] may be an older rho,
+    /// then follows them. Nothing is saved when the install fails; with
+    /// nothing newer to install it is saved all the same. Absent, the update
+    /// follows the releases the machine does. Send it only to a daemon that
+    /// names [`super::DaemonFeature::ReleaseChannels`]: an earlier one
+    /// ignores it and updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<ReleaseChannel>,
 }
 
 impl DaemonUpdateParams {
     pub fn new(restart: UpdateRestart) -> Self {
-        Self { restart }
+        Self {
+            restart,
+            channel: None,
+        }
+    }
+
+    /// The update, switching the machine to the releases of `channel`.
+    pub fn switching_to(self, channel: ReleaseChannel) -> Self {
+        Self {
+            channel: Some(channel),
+            ..self
+        }
     }
 }
 

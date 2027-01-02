@@ -31,6 +31,7 @@ impl Install for Driven {
     fn install<'a>(
         &'a self,
         _: ClientEnvironment,
+        _: Option<Releases>,
         replaced: Option<String>,
         progress: &'a mut Progress,
     ) -> impl Future<Output = anyhow::Result<Unattended>> + Send + 'a {
@@ -356,6 +357,23 @@ async fn the_result_waits_for_the_update_and_holds_the_watch_until_then() {
             "{outcome:?}"
         );
     }
+}
+
+// Covers: a channel a newer client names is refused, rather than taken for
+// an update of the releases the machine follows.
+// Owner: daemon update host calls.
+#[tokio::test]
+async fn a_channel_the_daemon_does_not_know_starts_no_update() {
+    let driving = driving(0, None);
+
+    let refused = driving.updates.start(
+        caller(1, "rho-ui"),
+        DaemonUpdateParams::new(UpdateRestart::WhenIdle).switching_to(ReleaseChannel::Unknown),
+        ClientEnvironment::default(),
+    );
+
+    assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidParams.code());
+    assert_eq!(driving.updates.follow(), Follow::Watch);
 }
 
 // Covers: a failed update answers an error that says why and ends with the

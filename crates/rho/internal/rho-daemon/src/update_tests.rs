@@ -201,6 +201,13 @@ fn script_update_command_display_uses_platform_installer() {
     // from mutable `main`.
     assert!(command.contains("rho-coding-agent-v1.2.3/scripts/install"));
     assert!(!command.contains("/main/scripts/install"));
+    // It installs that release too, where the script alone would install
+    // the latest stable one over a beta's update.
+    assert!(command.contains("RHO_VERSION="));
+    assert!(!InstallMethod::Script
+        .update_command("main")
+        .unwrap()
+        .contains("RHO_VERSION="));
 
     #[cfg(windows)]
     {

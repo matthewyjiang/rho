@@ -718,6 +718,14 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the SessionPlace feature gate; every daemon keeps every session's place.
     SessionPlace,
+    /// [`super::DAEMON_UPDATE`] and [`super::DAEMON_UPDATE_CHECK`] take a
+    /// [`super::ReleaseChannel`], which switches the machine between Stable
+    /// and the beta. An earlier daemon ignores it and updates as usual.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the ReleaseChannels feature gate and RefusedConnection::release_channels; every daemon takes a channel.
+    ReleaseChannels,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
