@@ -1107,11 +1107,6 @@
           "type": "string"
         },
         {
-          "const": "none",
-          "description": "With nothing: the profile takes no credential, as a local Ollama\nserver's `none` or a custom provider without a key. Only\n[`crate::methods::PROVIDER_LIST`] sends it; [`AUTH_LIST`] leaves such\nprofiles out.",
-          "type": "string"
-        },
-        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4477,187 +4472,6 @@
         "detail"
       ],
       "type": "object"
-    },
-    "CliProxyApiEndpoint": {
-      "description": "The full inference API base on the selected machine, including any prefix.",
-      "properties": {
-        "api": {
-          "$ref": "#/$defs/CliProxyApiWire"
-        },
-        "base_url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "base_url",
-        "api"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiGetParams": {
-      "description": "Params of [`AUTH_CLIPROXYAPI_GET`]. Needs capability `answer`.",
-      "properties": {
-        "candidate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiEndpoint"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Omit for the saved endpoint, or the daemon's defaults before opt-in."
-        },
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment"
-        }
-      },
-      "required": [
-        "environment"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiGetResponse": {
-      "description": "Result of [`AUTH_CLIPROXYAPI_GET`].",
-      "properties": {
-        "preview": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiPreview"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Absent only for a legacy custom host. Use its normal sign-in instead."
-        }
-      },
-      "type": "object"
-    },
-    "CliProxyApiKeyState": {
-      "anyOf": [
-        {
-          "enum": [
-            "keyless",
-            "stored"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "environment",
-          "description": "A client environment override wins. A replacement is refused.",
-          "type": "string"
-        },
-        {
-          "const": "store_unavailable",
-          "description": "The store could not be read. Resolve this before confirming.",
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "What leaving the key field blank means at the previewed destination."
-    },
-    "CliProxyApiPreview": {
-      "description": "Show the destination and key state together. Re-read after changing the\ndestination or choosing a store. Never transfer a key between drafts.",
-      "properties": {
-        "current": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiEndpoint"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Absent when the daemon is not yet configured."
-        },
-        "destination": {
-          "$ref": "#/$defs/CliProxyApiEndpoint"
-        },
-        "key_state": {
-          "$ref": "#/$defs/CliProxyApiKeyState"
-        },
-        "store": {
-          "$ref": "#/$defs/CredentialStoreStatus",
-          "description": "The store effective for the asking client's sessions."
-        }
-      },
-      "required": [
-        "destination",
-        "key_state",
-        "store"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiSetParams": {
-      "description": "Params of [`AUTH_CLIPROXYAPI_SET`]. Needs capability `answer`.",
-      "properties": {
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment"
-        },
-        "key": {
-          "description": "An optional nonblank replacement inference key. Omit to keep the\npreviewed state. To clear an installed key use `rho/auth/logout`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "preview": {
-          "$ref": "#/$defs/CliProxyApiPreview",
-          "description": "The preview the user confirmed. A stale preview is refused."
-        }
-      },
-      "required": [
-        "environment",
-        "preview"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiSetResponse": {
-      "description": "Result of [`AUTH_CLIPROXYAPI_SET`]. The profile is saved even when its\nmodels could not be discovered.",
-      "properties": {
-        "refreshed": {
-          "items": {
-            "$ref": "#/$defs/ModelListRefresh"
-          },
-          "type": "array"
-        },
-        "unchecked": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/UncheckedKey"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "refreshed"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiWire": {
-      "anyOf": [
-        {
-          "enum": [
-            "responses",
-            "chat-completions"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "The API used for turns. Both discover models at the same base."
     },
     "ClientCapability": {
       "description": "Something a connection declares it does, which the daemon then lets it\ndo. A method that needs a capability the connection did not declare is\nrefused with [`crate::ErrorCode::CapabilityRequired`]. The daemon reads\nit, so it has no `Unknown`.",
@@ -21291,15 +21105,8 @@
       "description": "One choice on a setup screen's provider step: a provider as a person\npicks it, which may sign in to several of rho's providers, as OpenAI's\nAPI key (`openai`) and ChatGPT account (`openai-codex`) do.",
       "properties": {
         "id": {
-          "description": "A rho provider id naming the entry, such as `openai`, which a client\nmay key a logo on. The models it leads to are in\n[`super::ModelList::models`] under each method's own provider.",
+          "description": "A rho provider id naming the entry, such as `openai`, which a client\nmay key a logo on. The models it leads to are in\n[`super::ModelList::models`] under each\nmethod's own provider.",
           "type": "string"
-        },
-        "methods": {
-          "description": "How to sign in, in rho's order of preference. A method is named by\nits `provider` and `auth` together: every keyless method's `auth`\nis `none`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove `methods` and [`SignInMethod`], always send `setup`, and drop `ProviderListParams::setup`.\n\n`setup` says the same and more; a client from before it reads only this.",
-          "items": {
-            "$ref": "#/$defs/SignInMethod"
-          },
-          "type": "array"
         },
         "name": {
           "description": "What a person reads, such as `OpenAI`.",
@@ -21310,21 +21117,14 @@
           "type": "boolean"
         },
         "setup": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ProviderOffer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Present only on an opted-in list. Creation offers have no legacy methods."
+          "$ref": "#/$defs/ProviderOffer",
+          "description": "The ways to sign in, in rho's order of preference."
         }
       },
       "required": [
         "id",
         "name",
-        "methods"
+        "setup"
       ],
       "type": "object"
     },
@@ -21333,10 +21133,6 @@
       "properties": {
         "environment": {
           "$ref": "#/$defs/ClientEnvironment"
-        },
-        "setup": {
-          "description": "Include setup offers and public credential state. Requires `answer`.",
-          "type": "boolean"
         }
       },
       "type": "object"
@@ -31458,45 +31254,6 @@
         }
       ]
     },
-    "SignInMethod": {
-      "description": "One way to sign in to a [`ProviderEntry`].",
-      "properties": {
-        "auth": {
-          "description": "The auth profile, as [`super::AuthSummary::auth`] names it, such as\n`codex`, or `none` for [`AuthKind::Keyless`].",
-          "type": "string"
-        },
-        "default_endpoint": {
-          "description": "The address a setup screen offers first for a host logged in\nthrough its address, such as `http://127.0.0.1:11434/v1` for a\nlocal Ollama server; `None` when rho knows none. Only a method with\n[`Self::needs_endpoint`] has one.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "kind": {
-          "$ref": "#/$defs/AuthKind",
-          "description": "How the client signs in with it: [`AuthKind::ApiKey`] through\n[`super::AUTH_KEY`], [`AuthKind::Login`] through\n[`super::AUTH_LOGIN`], or [`AuthKind::Keyless`], with no\ncredential, so a setup screen asks for none."
-        },
-        "label": {
-          "description": "A short label read beside the entry's name, such as\n`ChatGPT account`.",
-          "type": "string"
-        },
-        "needs_endpoint": {
-          "description": "Whether the provider is a host logged in through its address, as a\nlocal Ollama server is: before any sign-in, a client puts the\nprovider's entry, with its `base_url`, in the `providers` table\n([`super::CONFIG_TABLE_SET`]), and the daemon lists none of its\nmodels until then; a [`super::MODEL_REFRESH`] with `only` then\nfetches them.",
-          "type": "boolean"
-        },
-        "provider": {
-          "description": "The rho provider it signs in to, such as `openai-codex`, which\n[`super::ModelList::models`] lists its models under.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "auth",
-        "provider",
-        "label",
-        "kind"
-      ],
-      "type": "object"
-    },
     "SkillAccess": {
       "anyOf": [
         {
@@ -37247,22 +37004,6 @@
       },
       "result": {
         "$ref": "#/$defs/AuthChooseStoreResponse"
-      }
-    },
-    "rho/auth/cliproxyapi/get": {
-      "params": {
-        "$ref": "#/$defs/CliProxyApiGetParams"
-      },
-      "result": {
-        "$ref": "#/$defs/CliProxyApiGetResponse"
-      }
-    },
-    "rho/auth/cliproxyapi/set": {
-      "params": {
-        "$ref": "#/$defs/CliProxyApiSetParams"
-      },
-      "result": {
-        "$ref": "#/$defs/CliProxyApiSetResponse"
       }
     },
     "rho/auth/key": {

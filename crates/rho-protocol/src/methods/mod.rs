@@ -149,8 +149,6 @@
 //! | [`PROVIDER_LIST`] | [`ProviderListParams`] | [`ProviderListResponse`] |
 //! | [`PROVIDER_SETUP`] | [`ProviderSetupParams`] | [`ProviderSetupResponse`] |
 //! | [`AUTH_LIST`] | [`AuthListParams`] | [`AuthListResponse`] |
-//! | [`AUTH_CLIPROXYAPI_GET`] | [`CliProxyApiGetParams`] | [`CliProxyApiGetResponse`] |
-//! | [`AUTH_CLIPROXYAPI_SET`] | [`CliProxyApiSetParams`] | [`CliProxyApiSetResponse`] |
 //! | [`AUTH_KEY`] | [`AuthKeyParams`] | [`AuthKeyResponse`] |
 //! | [`AUTH_LOGOUT`] | [`AuthLogoutParams`] | [`AuthLogoutResponse`] |
 //! | [`AUTH_LOGIN`] | [`AuthLoginParams`] | [`AuthLoginResponse`] |
@@ -281,7 +279,6 @@ pub(crate) mod bot_look;
 pub(crate) mod bot_picture;
 mod browser;
 mod catalog;
-mod cliproxyapi;
 mod compression;
 mod config;
 mod config_table;
@@ -387,7 +384,6 @@ pub use bot_look::*;
 pub use bot_picture::*;
 pub use browser::*;
 pub use catalog::*;
-pub use cliproxyapi::*;
 pub use compression::*;
 pub use config::*;
 pub use config_table::*;
@@ -756,8 +752,6 @@ protocol! {
         ProviderList = PROVIDER_LIST: ProviderListParams => ProviderListResponse,
         ProviderSetup = PROVIDER_SETUP: ProviderSetupParams => ProviderSetupResponse,
         AuthList = AUTH_LIST: AuthListParams => AuthListResponse,
-        CliProxyApiGet = AUTH_CLIPROXYAPI_GET: CliProxyApiGetParams => CliProxyApiGetResponse,
-        CliProxyApiSet = AUTH_CLIPROXYAPI_SET: CliProxyApiSetParams => CliProxyApiSetResponse,
         AuthKey = AUTH_KEY: AuthKeyParams => AuthKeyResponse,
         AuthLogout = AUTH_LOGOUT: AuthLogoutParams => AuthLogoutResponse,
         AuthLogin = AUTH_LOGIN: AuthLoginParams => AuthLoginResponse,

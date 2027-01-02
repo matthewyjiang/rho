@@ -74,12 +74,7 @@ impl App {
         } else {
             self.provider_offers
                 .iter()
-                .find(|entry| {
-                    entry
-                        .setup
-                        .as_ref()
-                        .is_some_and(|offer| offer.methods.contains(&method))
-                })
+                .find(|entry| entry.setup.methods.contains(&method))
                 .map_or_else(|| method.label.clone(), |entry| entry.name.clone())
         };
         self.open_provider_form(Box::new(Form::new(method, title)));

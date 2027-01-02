@@ -25,7 +25,6 @@
 
 mod clients;
 mod file;
-pub(super) use file::save_error_code;
 mod mcp;
 mod shared;
 

@@ -238,9 +238,6 @@ const NEEDS_ANSWER: &[&str] = &[
     AGENTS_FILE_DELETE,
     AGENTS_FILE_SET,
     AGENTS_MODEL_SET,
-    // Preview reveals whether a destination has a key; save chooses where turns go.
-    AUTH_CLIPROXYAPI_GET,
-    AUTH_CLIPROXYAPI_SET,
     // The bot acts under a name of the person's, and a level lets other
     // people's text start turns and ask for work, so a model must not change
     // either. Asking Discord about its servers' channels and people is the
@@ -340,7 +337,9 @@ const NEEDS_ANSWER: &[&str] = &[
     // not choose what it says.
     PROMPT_TEMPLATES_FILE_DELETE,
     PROMPT_TEMPLATES_FILE_SET,
-    // Chooses a destination for credentials and conversations.
+    // The list reveals which servers have a key; setup chooses where
+    // credentials and conversations go.
+    PROVIDER_LIST,
     PROVIDER_SETUP,
     // The sign-in of a runtime's agent on this machine acts for the person
     // whose browser approves it, and runs a program for them.

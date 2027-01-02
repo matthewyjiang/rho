@@ -107,20 +107,6 @@ impl SettingsService for DaemonHost {
         self.monitor.enable(owner, params).await
     }
 
-    async fn get_cliproxyapi(
-        &self,
-        params: CliProxyApiGetParams,
-    ) -> Result<CliProxyApiGetResponse, RpcError> {
-        cliproxyapi::get(params, self.store_environment).await
-    }
-
-    async fn set_cliproxyapi(
-        &self,
-        params: CliProxyApiSetParams,
-    ) -> Result<CliProxyApiSetResponse, RpcError> {
-        cliproxyapi::set(params, self.store_environment, &self.sessions).await
-    }
-
     async fn answer_config_schema(&self) -> Result<ConfigSchemaAnswer, RpcError> {
         Ok(self.sessions.settings().schema())
     }

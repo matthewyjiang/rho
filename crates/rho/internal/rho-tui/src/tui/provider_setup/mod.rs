@@ -11,8 +11,8 @@ use super::{
 };
 pub(super) use form::Form;
 use rho_protocol::{
-    methods::ProviderList, ClientEnvironment, ErrorCode, ProviderEntry, ProviderListParams,
-    SetupMethod, SetupPurpose,
+    methods::ProviderList, ClientEnvironment, ProviderEntry, ProviderListParams, SetupMethod,
+    SetupPurpose,
 };
 
 pub(super) enum SaveFailure {
@@ -25,8 +25,6 @@ pub(super) enum SetupFailure {
     Unconfirmed,
     Unsupported,
     Catalog,
-    /// The daemon predates `setup` in `rho/provider/list`.
-    OldDaemon,
 }
 
 pub(super) struct Loaded {
@@ -54,10 +52,6 @@ impl App {
                 "Couldn't load providers. Try again.",
                 "could not load providers: Rho did not return the list; try again",
             ),
-            SetupFailure::OldDaemon => (
-                "Rho is still running an older version. Run rho daemon restart, then try again.",
-                "could not load providers: Rho is still running an older version; run rho daemon restart, then try again",
-            ),
         };
         self.note_in_setup(super::setup_screen::NoticeTone::Error, notice);
         self.insert_entry(&super::Entry::Error(transcript.into()));
@@ -70,17 +64,11 @@ impl App {
         let link = self.info.session.daemon.connected_link();
         async move {
             let link = link.await.map_err(|_| SetupFailure::Catalog)?;
-            let params = ProviderListParams::for_setup(ClientEnvironment::of_this_process());
-            match ask_on::<ProviderList>(&link, &params).await {
-                Ok(response) if response.providers.iter().any(|entry| entry.setup.is_some()) => {
-                    Ok(response.providers)
-                }
-                Ok(_) => Err(SetupFailure::OldDaemon),
-                Err(error) if error.error_code() == Some(ErrorCode::MethodNotFound) => {
-                    Err(SetupFailure::OldDaemon)
-                }
-                Err(_) => Err(SetupFailure::Catalog),
-            }
+            let params = ProviderListParams::new(ClientEnvironment::of_this_process());
+            ask_on::<ProviderList>(&link, &params)
+                .await
+                .map(|response| response.providers)
+                .map_err(|_| SetupFailure::Catalog)
         }
     }
 
@@ -185,8 +173,7 @@ impl App {
         let methods = || {
             self.provider_offers
                 .iter()
-                .filter_map(|entry| entry.setup.as_ref())
-                .flat_map(|offer| &offer.methods)
+                .flat_map(|entry| &entry.setup.methods)
         };
         if let Some(method) = methods().find(|m| m.id == value || m.auth.as_deref() == Some(value))
         {
@@ -205,9 +192,7 @@ impl App {
         let Some(entry) = self.provider_offers.iter().find(|entry| entry.id == value) else {
             return Ok(false);
         };
-        let Some(offer) = entry.setup.as_ref() else {
-            return Ok(false);
-        };
+        let offer = &entry.setup;
         if !matches!(
             offer.purpose,
             SetupPurpose::Conversation | SetupPurpose::Decision

@@ -56,8 +56,6 @@ rho/agents/file/set no: /agents reads and writes the files
 rho/agents/list no: /agents reads and writes the files
 rho/agents/model/set no: /agents reads and writes the files
 rho/auth/choose_store no: /login sets the store itself
-rho/auth/cliproxyapi/get no: /login sets it up another way
-rho/auth/cliproxyapi/set no: /login sets it up another way
 rho/auth/key tui
 rho/auth/list no: the TUI reads the credential store
 rho/auth/login tui

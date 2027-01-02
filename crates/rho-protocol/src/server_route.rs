@@ -257,9 +257,6 @@ impl Connection {
                             ServiceCall::ForkSession(params) => {
                                 declared.permit_setup(&params.setup)?
                             }
-                            ServiceCall::ListProviders(params) if params.setup => {
-                                declared.permit(PROVIDER_SETUP)?
-                            }
                             ServiceCall::ListRuntimes(params) => {
                                 declared.permit_runtime_list(params)?
                             }
@@ -481,8 +478,6 @@ impl ServiceCall {
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)

@@ -159,24 +159,6 @@ pub trait SettingsService: Send + Sync {
         unsupported(LIMITS_CLIPROXYAPI_ENABLE)
     }
 
-    /// Previews CLIProxyAPI inference setup without contacting the host.
-    fn get_cliproxyapi(
-        &self,
-        params: CliProxyApiGetParams,
-    ) -> impl Future<Output = Result<CliProxyApiGetResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(AUTH_CLIPROXYAPI_GET)
-    }
-
-    /// Confirms CLIProxyAPI inference setup. Never log the supplied key.
-    fn set_cliproxyapi(
-        &self,
-        params: CliProxyApiSetParams,
-    ) -> impl Future<Output = Result<CliProxyApiSetResponse, RpcError>> + Send {
-        let _ = params;
-        unsupported(AUTH_CLIPROXYAPI_SET)
-    }
-
     /// Answers `rho/config/schema`, every agent setting, unless
     /// [`Self::answer_config_schema`] is overridden.
     fn config_schema(&self) -> impl Future<Output = Result<ConfigSchema, RpcError>> + Send {

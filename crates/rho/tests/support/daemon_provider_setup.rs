@@ -20,6 +20,7 @@ use super::{
 };
 
 const CREATE: &str = "+openai-compatible";
+const PROXY: &str = "+cliproxyapi";
 
 struct Setup {
     client: Client,
@@ -35,13 +36,12 @@ impl Setup {
     }
 
     async fn method(&self, id: &str) -> SetupMethod {
-        let params = ProviderListParams::for_setup(self.environment.clone());
+        let params = ProviderListParams::new(self.environment.clone());
         let listed = self.client.request::<ProviderList>(&params).await.unwrap();
         listed
             .providers
             .into_iter()
-            .filter_map(|entry| entry.setup)
-            .flat_map(|offer| offer.methods)
+            .flat_map(|entry| entry.setup.methods)
             .find(|method| method.id == id)
             .unwrap_or_else(|| panic!("no method {id}"))
     }
@@ -205,4 +205,39 @@ async fn a_saved_sign_in_succeeds_without_its_model_list() {
     assert!(!log.contains(FIRST_KEY), "{log}");
     let config = std::fs::read_to_string(&fixture.sandbox.isolated.config_path).unwrap();
     assert!(config.contains(&address), "{config}");
+}
+
+// Covers: CLIProxyAPI can be set up before the config names it, and its saved
+// key must not go to another base on the same server.
+// Owner: daemon provider setup, over the real socket and HTTP.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proxy_key_stays_with_its_exact_base() {
+    let valid = Arc::new(Mutex::new(FIRST_KEY.to_owned()));
+    let server = spawn_provider(Arc::clone(&valid));
+    let fixture = Fixture::start(&valid, &[]).await;
+    let setup = Setup::connect(&fixture).await;
+    let config = || std::fs::read_to_string(&fixture.sandbox.isolated.config_path).unwrap();
+    let before = config();
+
+    let team = format!("http://{server}/team/v1");
+    let team = [("address", team.as_str())];
+    let refused = setup.submit(PROXY, &team, Some("wrong"), None).await;
+    assert_eq!(invalid_field(refused).as_deref(), Some("key"));
+    assert_eq!(config(), before);
+
+    let saved = connected(setup.submit(PROXY, &team, Some(FIRST_KEY), None).await);
+    assert_eq!(
+        (saved.provider.as_str(), saved.models.len(), saved.checked),
+        ("cliproxyapi", 1, true)
+    );
+    let kept = connected(setup.submit(PROXY, &[], None, None).await);
+    assert!(kept.checked);
+
+    let before = config();
+    let other = format!("http://{server}/other/v1");
+    let moved = setup
+        .submit(PROXY, &[("address", other.as_str())], None, None)
+        .await;
+    assert_eq!(invalid_field(moved).as_deref(), Some("key"));
+    assert_eq!(config(), before);
 }

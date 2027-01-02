@@ -48,7 +48,6 @@ mod agents;
 mod agents_file;
 mod auth;
 mod bridge_calls;
-mod cliproxyapi;
 mod compression;
 mod configured;
 mod device_credential;

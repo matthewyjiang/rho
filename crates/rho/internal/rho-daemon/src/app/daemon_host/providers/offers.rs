@@ -22,6 +22,9 @@ use sha2::{Digest, Sha256};
 const CREATE: &str = "+openai-compatible";
 const PROXY: &str = "+cliproxyapi";
 
+/// The entries a setup screen shows before the rest, in this order.
+const POPULAR: [&str; 4] = ["anthropic", "openai", "xai", "meta"];
+
 /// What a method sets up, as its ID names it.
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -54,6 +57,7 @@ pub(super) struct Catalog<'a> {
 }
 
 impl Catalog<'_> {
+    /// Every entry: [`POPULAR`] in its order, then the rest by name.
     pub fn entries(&self) -> Result<Vec<ProviderEntry>, RpcError> {
         let mut entries = Vec::new();
         for group in catalog::login_groups() {
@@ -71,13 +75,9 @@ impl Catalog<'_> {
                 }
             }
             methods.sort_by_key(|(later, _)| *later);
-            let mut entry = super::entry(&group)
-                .unwrap_or_else(|| ProviderEntry::new(group.id, group.prompt, vec![]));
-            entry.setup = Some(ProviderOffer::new(
-                purpose,
-                methods.into_iter().map(|(_, method)| method).collect(),
-            ));
-            entries.push(entry);
+            let methods = methods.into_iter().map(|(_, method)| method).collect();
+            let offer = ProviderOffer::new(purpose, methods);
+            entries.push(ProviderEntry::new(group.id, group.prompt, offer));
         }
         if let Some(method) = self.proxy()? {
             let offer = ProviderOffer::new(SetupPurpose::Conversation, vec![method]);
@@ -85,20 +85,24 @@ impl Catalog<'_> {
                 .iter_mut()
                 .find(|entry| entry.id == CliProxyApi::NAME)
             {
-                entry.setup = Some(offer);
+                entry.setup = offer;
             } else {
-                let mut entry = ProviderEntry::new(CliProxyApi::NAME, "CLIProxyAPI", vec![]);
-                entry.setup = Some(offer);
-                entries.push(entry);
+                entries.push(ProviderEntry::new(CliProxyApi::NAME, "CLIProxyAPI", offer));
             }
         }
-        let mut entry = ProviderEntry::new(CREATE, "Custom server", vec![]);
-        entry.setup = Some(ProviderOffer::new(
-            SetupPurpose::Conversation,
-            vec![self.create()],
-        ));
-        entries.push(entry);
-        super::sort(&mut entries);
+        let offer = ProviderOffer::new(SetupPurpose::Conversation, vec![self.create()]);
+        entries.push(ProviderEntry::new(CREATE, "Custom server", offer));
+        for entry in &mut entries {
+            entry.popular = POPULAR.contains(&entry.id.as_str());
+        }
+        entries.sort_by_cached_key(|entry| {
+            let popular = POPULAR.iter().position(|id| *id == entry.id);
+            (
+                popular.unwrap_or(POPULAR.len()),
+                entry.name.to_lowercase(),
+                entry.id.clone(),
+            )
+        });
         Ok(entries)
     }
 

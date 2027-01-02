@@ -23,7 +23,7 @@ pub(super) fn provider_rows(entries: &[ProviderEntry], purpose: LoginPurpose) ->
     let mut items = entries
         .iter()
         .filter_map(|entry| {
-            let offer = entry.setup.as_ref()?;
+            let offer = &entry.setup;
             if purpose == LoginPurpose::RhoModels && offer.purpose == SetupPurpose::Decision {
                 return None;
             }
@@ -214,9 +214,7 @@ mod tests {
     #[test]
     fn only_any_sign_in_offers_what_cannot_run_rhos_agent() {
         let entry = |id: &str, purpose| {
-            let mut entry = ProviderEntry::new(id, id, vec![]);
-            entry.setup = Some(rho_protocol::ProviderOffer::new(purpose, vec![]));
-            entry
+            ProviderEntry::new(id, id, rho_protocol::ProviderOffer::new(purpose, vec![]))
         };
         let entries = [
             entry("typesafe", SetupPurpose::Decision),

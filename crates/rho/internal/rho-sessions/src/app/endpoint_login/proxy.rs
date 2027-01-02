@@ -82,7 +82,7 @@ impl ProxyLogin {
         Ok(!key.is_empty() || self.blank == Blank::Unreadable)
     }
 
-    pub fn lock(repository: &ConfigRepository) -> anyhow::Result<crate::edit_lock::EditFileLock> {
+    fn lock(repository: &ConfigRepository) -> anyhow::Result<crate::edit_lock::EditFileLock> {
         let path = repository
             .configured_path()?
             .with_file_name(".cliproxyapi-login.lock");

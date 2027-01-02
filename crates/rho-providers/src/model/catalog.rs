@@ -241,16 +241,6 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
     }
 }
 
-/// Generic prompt for an auth profile's kind ("API Key", "OAuth"), even when
-/// a login group shows that method under its own name.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-providers): remove `generic_login_method_prompt`; nothing in rho calls it.
-pub fn generic_login_method_prompt(auth: &str) -> Option<&'static str> {
-    provider::resolve_auth_mode(auth).map(|(_, mode)| login_method_prompt(mode.auth_kind))
-}
-
 /// The name a cross-provider login group gives the method of `auth` where
 /// its kind's generic prompt would not tell the group's methods apart, as
 /// OpenCode's "Zen pay-as-you-go"; `None` for a method shown by its kind.
