@@ -317,6 +317,7 @@ fn review_details(
             if old.guard != definition.guard
                 || old.runs != definition.runs
                 || old.writes != definition.writes
+                || old.git_hosts != definition.git_hosts
             {
                 DetailBlock::Warning("Permissions changed".into())
             } else {

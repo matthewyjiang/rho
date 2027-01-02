@@ -94,9 +94,6 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
         }
         ExtensionsCommand::List => {
             let entries = entries()?;
-            if entries.is_empty() {
-                writeln!(out, "No extensions found. Put one in `~/.rho/extensions/` or a project's `.rho/extensions/`.")?;
-            }
             for (index, entry) in entries.iter().enumerate() {
                 if index != 0 {
                     writeln!(out)?;

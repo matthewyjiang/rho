@@ -15,7 +15,7 @@ use rho_protocol::{
 };
 
 use super::{
-    adapter::ExternalForge, holds_sign_in, no_forge, quiet_gh, Changes, ForgeListing, ForgeLogin,
+    holds_sign_in, no_forge, quiet_gh, script::ScriptForge, Changes, ForgeListing, ForgeLogin,
     ForgeRegistry, GhCli, MachineForge, PrId,
 };
 use crate::forges::ForgeProgram;
@@ -117,7 +117,7 @@ impl MachineForge for GhCli {
     }
 }
 
-impl MachineForge for ExternalForge {
+impl MachineForge for ScriptForge {
     fn act<'a>(
         &'a self,
         _login: &'a ForgeLogin,
@@ -151,7 +151,7 @@ impl MachineForge for ExternalForge {
         host: &'a str,
         source: ForgeSource,
     ) -> BoxFuture<'a, ListedForge> {
-        Box::pin(async move { listing.adapter(host, source, self).await })
+        Box::pin(async move { listing.script(host, source, self).await })
     }
 }
 

@@ -78,14 +78,17 @@ pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
     let mut definition =
         ExtensionDefinition::new(d.name, d.description, d.version, d.api, d.runs, d.writes);
     definition.guard = d.guard;
+    definition.git_hosts = d.git_hosts;
     definition
 }
 
 fn wire_entry(entry: Entry) -> ExtensionEntry {
     let display_name = entry.name().to_owned();
+    let path = entry.location().map(Path::to_owned);
     let origin = match entry.scope {
         Scope::User => ExtensionOrigin::User,
         Scope::Project => ExtensionOrigin::Project,
+        Scope::BuiltIn => ExtensionOrigin::BuiltIn,
     };
     let status = match entry.status {
         Status::Enabled => ExtensionStatus::Enabled,
@@ -99,7 +102,7 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
         },
         Status::Invalid(error) | Status::Interrupted(error) => ExtensionStatus::Invalid {
             error,
-            has_grant: entry.grant.is_file(),
+            has_grant: entry.grant.is_file() && entry.scope != Scope::BuiltIn,
         },
         Status::PermissionsChanged { runs, writes } => {
             ExtensionStatus::PermissionsChanged { runs, writes }
@@ -107,7 +110,7 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
     };
     let definition = entry.definition.map(wire_definition);
     let mut wire = ExtensionEntry::new(entry.id, display_name, origin, status);
-    wire.path = Some(entry.path);
+    wire.path = path;
     wire.definition = definition;
     wire.pending = entry.pending;
     wire.settings = entry.settings;

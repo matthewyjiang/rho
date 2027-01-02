@@ -4,7 +4,7 @@ use super::{grant::Grant, Definition, Source, Status};
 use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
-use starlark::syntax::{AstModule, Dialect};
+use starlark::syntax::AstModule;
 use std::{
     collections::BTreeMap,
     fs,
@@ -17,6 +17,8 @@ use std::{
 pub(super) enum Scope {
     User,
     Project,
+    /// Ships with Rho. No folder holds one.
+    BuiltIn,
 }
 
 pub struct Entry {
@@ -30,7 +32,10 @@ pub struct Entry {
     pub pending: Vec<String>,
     pub(super) settings_path: PathBuf,
     pub settings: Option<rho_protocol::ExtensionSettings>,
+    /// What records the choice: an approval, or that a built-in one is off.
     pub(super) grant: PathBuf,
+    /// The reviewed text, or a built-in one's own.
+    pub(super) text: Option<String>,
     pub(super) guard: Option<[u8; 32]>,
     pub(super) scope: Scope,
     pub(super) revision: Option<String>,
@@ -48,21 +53,20 @@ pub(super) fn inspect(home: &Path, cwd: Option<&Path>) -> Result<Vec<Entry>> {
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     let _lock = crate::edit_lock::acquire_edit_lock(&entry.grant)?;
+    let mut approval = Vec::new();
     if enabled {
         let reviewed = entry.revision.as_ref().context("invalid extension")?;
-        let (digest, definition) = entry.read()?;
+        let (digest, definition, _) = entry.read()?;
         ensure!(
-            entry.revision_for(digest, grant_bytes(&entry.grant)?.as_deref()) == *reviewed,
+            entry.revision_for(digest, entry.choice()?.as_deref()) == *reviewed,
             "{STALE}"
         );
-        rho_atomic_file::write_bytes_atomically(
-            &entry.grant,
-            &serde_json::to_vec(&Grant::new(
-                entry.id.split_once('/').unwrap().1,
-                digest,
-                definition,
-            ))?,
-        )?;
+        let name = entry.id.split_once('/').unwrap().1;
+        approval = serde_json::to_vec(&Grant::new(name, digest, definition))?;
+    }
+    // A file says that one of the person's own is on, or a built-in one off.
+    if enabled != (entry.scope == Scope::BuiltIn) {
+        rho_atomic_file::write_bytes_atomically(&entry.grant, &approval)?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
             return Err(error.into());
@@ -88,24 +92,48 @@ impl Entry {
         }
     }
 
+    /// The file, unless it's part of Rho.
+    pub fn location(&self) -> Option<&Path> {
+        (self.scope != Scope::BuiltIn).then_some(&self.path)
+    }
+
+    /// What was last chosen for it. A built-in one is off only if that is
+    /// certain.
+    fn choice(&self) -> Result<Option<Vec<u8>>> {
+        match self.scope {
+            Scope::BuiltIn => Ok(self.grant.exists().then(Vec::new)),
+            Scope::User | Scope::Project => grant_bytes(&self.grant),
+        }
+    }
+
     fn review(&mut self) -> Result<()> {
-        let (digest, definition) = self.read()?;
+        let (digest, definition, text) = self.read()?;
+        ensure!(
+            self.scope != Scope::Project || definition.git_hosts.is_empty(),
+            "project extensions can't connect Git hosts; put it in ~/.rho/extensions"
+        );
         self.install = super::install::recorded_source(&self.receipt, Some(digest));
-        let grant = grant_bytes(&self.grant)?;
-        if let Some(bytes) = &grant {
+        let grant = self.choice()?;
+        if self.scope == Scope::BuiltIn {
+            self.status = match grant {
+                Some(_) => Status::Disabled,
+                None => Status::Enabled,
+            };
+        } else if let Some(bytes) = &grant {
             self.status = Grant::status(self.scope, bytes, digest, &definition);
         }
         self.revision = Some(self.revision_for(digest, grant.as_deref()));
         self.definition = Some(definition);
+        self.text = Some(text);
         self.settings = super::settings::inspect(self);
         Ok(())
     }
 
     pub(super) fn current_revision(&self) -> Result<String> {
-        let source = source(&self.path)?;
+        let source = self.source()?;
         Ok(self.revision_for(
             Sha256::digest(source.as_bytes()).into(),
-            grant_bytes(&self.grant)?.as_deref(),
+            self.choice()?.as_deref(),
         ))
     }
 
@@ -128,10 +156,21 @@ impl Entry {
         hex::encode(hash.finalize())
     }
 
-    fn read(&self) -> Result<([u8; 32], Definition)> {
-        let source = source(&self.path)?;
+    fn source(&self) -> Result<String> {
+        match self.scope {
+            Scope::BuiltIn => self
+                .text
+                .clone()
+                .context("a built-in extension has no text"),
+            Scope::User | Scope::Project => source(&self.path),
+        }
+    }
+
+    fn read(&self) -> Result<([u8; 32], Definition, String)> {
+        let source = self.source()?;
         let digest = Sha256::digest(source.as_bytes()).into();
-        Ok((digest, parse(&self.path, source)?.1))
+        let definition = parse(&self.path, source.clone())?.1;
+        Ok((digest, definition, source))
     }
 }
 
@@ -139,7 +178,7 @@ pub(super) fn source(path: &Path) -> Result<String> {
     read_text(path, "source")
 }
 pub(super) fn read_text(path: &Path, kind: &str) -> Result<String> {
-    let limit = crate::starlark_limits::EngineLimits::default().max_heap_bytes;
+    let limit = rho_script::EngineLimits::default().max_heap_bytes;
     let mut source = String::new();
     rho_workflow::open_resolved_file(path)?
         .take(limit as u64 + 1)
@@ -152,8 +191,7 @@ pub(super) fn read_text(path: &Path, kind: &str) -> Result<String> {
     Ok(source)
 }
 pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definition)> {
-    let ast = AstModule::parse(&path.to_string_lossy(), source, &Dialect::Standard)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let ast = rho_script::parse(&path.to_string_lossy(), source)?;
     let definition = Definition::read(&ast)?;
     Ok((ast, definition))
 }
@@ -226,6 +264,7 @@ impl Scope {
         match self {
             Self::User => "user",
             Self::Project => "project",
+            Self::BuiltIn => "built-in",
         }
     }
 }
@@ -281,7 +320,7 @@ impl Root {
                         (script, Status::Invalid(reason.to_owned()))
                     }
                     Scope::Project => (script, Status::Disabled),
-                    Scope::User => match script.canonicalize() {
+                    Scope::User | Scope::BuiltIn => match script.canonicalize() {
                         Ok(resolved) => (resolved, Status::Disabled),
                         Err(error) => (
                             script,
@@ -322,7 +361,7 @@ impl Root {
         Ok(())
     }
 
-    fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
+    pub(super) fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
         Entry {
             id: format!("{}/{name}", self.scope.prefix()),
             ambiguous: false,
@@ -335,6 +374,7 @@ impl Root {
             install: None,
             settings: None,
             grant: self.grant(name),
+            text: None,
             guard: None,
             scope: self.scope,
             revision: None,
@@ -373,11 +413,14 @@ impl Root {
         Ok(())
     }
 
+    pub(super) fn state_of(&self, name: &str) -> PathBuf {
+        self.state.join(name)
+    }
     pub fn settings(&self, name: &str) -> PathBuf {
-        self.state.join(name).join("settings.toml")
+        self.state_of(name).join("settings.toml")
     }
     pub fn receipt(&self, name: &str) -> PathBuf {
-        self.state.join(name).join("install.json")
+        self.state_of(name).join("install.json")
     }
 
     /// Every approval file, including those whose extension is gone.
@@ -410,6 +453,7 @@ fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
 }
 
 pub(super) struct Roots {
+    built_in: Root,
     locations: Vec<Root>,
     pub project: Option<PathBuf>,
 }
@@ -449,6 +493,7 @@ impl Roots {
             }
         }
         Self {
+            built_in: root(Scope::BuiltIn, PathBuf::new(), "built-in".into()),
             locations: roots,
             project: project_root,
         }
@@ -462,7 +507,13 @@ impl Roots {
     }
 
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
-        let mut entries = self.candidates()?;
+        Ok(self.reviewed(self.candidates()?))
+    }
+
+    /// `entries` and the built-in ones, each read and held against what was
+    /// chosen for it.
+    pub(super) fn reviewed(&self, mut entries: Vec<Entry>) -> Vec<Entry> {
+        super::built_in::add(&self.built_in, &mut entries);
         for entry in &mut entries {
             if matches!(entry.status, Status::Disabled) {
                 if let Err(error) = entry.review() {
@@ -474,14 +525,15 @@ impl Roots {
                     super::install::recorded_source(&entry.receipt, /*digest*/ None);
             }
         }
-        Ok(entries)
+        one_extension_per_host(&mut entries);
+        entries
     }
 
-    fn candidates(&self) -> Result<Vec<Entry>> {
-        let mut entries = BTreeMap::<String, Entry>::new();
+    /// The extensions whose files are there, by ID.
+    pub(super) fn files(&self) -> BTreeMap<String, Entry> {
+        let mut entries = BTreeMap::new();
         for location in &self.locations {
             let root = &location.dir;
-            let scope = location.scope;
             let scripts = match fs::read_dir(root) {
                 Ok(files) => location.scripts(files, &mut entries),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -490,6 +542,15 @@ impl Roots {
             if let Err(error) = scripts {
                 tracing::warn!(%error, path = %root.display(), "could not read extensions");
             }
+        }
+        entries
+    }
+
+    fn candidates(&self) -> Result<Vec<Entry>> {
+        let mut entries = self.files();
+        for location in &self.locations {
+            let root = &location.dir;
+            let scope = location.scope;
             // A missing or invalid script must not silently remove a guard.
             for path in location.grants()? {
                 let Some(bytes) = grant_bytes(&path)? else {
@@ -528,5 +589,31 @@ impl Roots {
             }
         }
         Ok(entries.into_values().collect())
+    }
+}
+
+/// The person's own extension that is on keeps its hosts: another that names
+/// one can't be turned on. A built-in one only steps back for that host.
+fn one_extension_per_host(entries: &mut [Entry]) {
+    let mut taken = BTreeMap::<String, (String, String)>::new();
+    for on in [true, false] {
+        for entry in &mut *entries {
+            if entry.scope != Scope::User || (entry.status == Status::Enabled) != on {
+                continue;
+            }
+            let hosts = entry.definition.iter().flat_map(|d| &d.git_hosts);
+            let other = hosts
+                .clone()
+                .find_map(|host| Some((host, taken.get(host).filter(|(id, _)| *id != entry.id)?)));
+            if let Some((host, (_, name))) = other {
+                entry.status = Status::Invalid(format!(
+                    "{host} is already connected by {name}; turn it off first"
+                ));
+                entry.revision = None;
+            } else if on {
+                let owner = (entry.id.clone(), entry.name().to_owned());
+                taken.extend(hosts.map(|host| (host.clone(), owner.clone())));
+            }
+        }
     }
 }

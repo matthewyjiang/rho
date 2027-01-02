@@ -1,16 +1,20 @@
 use rho_protocol::ExtensionReview;
-use rho_sessions::extensions::{permission_list, Entry, Status, GUARD_ACTION, GUARD_SCOPE};
+use rho_sessions::extensions::{
+    permission_list, replace_hint, Entry, Status, GUARD_ACTION, GUARD_SCOPE,
+};
 use std::{
     io::{self, Write},
     path::Path,
 };
 
 const PROGRAM_WARNING: &str =
-    "Declared programs run with your permissions before command approval. They are not sandboxed.";
+    "Declared programs run with your permissions, without asking first. They are not sandboxed.";
 
 fn scope(id: &str) -> &'static str {
     if id.starts_with("project/") {
         "only this project"
+    } else if id.starts_with("built-in/") {
+        "comes with Rho"
     } else {
         "all projects"
     }
@@ -49,7 +53,10 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         entry.name().escape_debug(),
         scope(&entry.id)
     )?;
-    writeln!(out, "  Location: {}", path_text(&entry.path))?;
+    match entry.location() {
+        Some(path) => writeln!(out, "  Location: {}", path_text(path))?,
+        None => writeln!(out, "  {}", replace_hint(&entry.id))?,
+    }
     if let Some(install) = &entry.install {
         provenance(out, install)?;
     }
@@ -59,6 +66,9 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         writeln!(out, "  Format version: {}", script.api.escape_debug())?;
         if !script.description.is_empty() {
             writeln!(out, "  Description: {}", script.description.escape_debug())?;
+        }
+        if !script.git_hosts.is_empty() {
+            writeln!(out, "  Connects to: {}", permission_list(&script.git_hosts))?;
         }
         writeln!(out, "  Can run: {}", permission_list(&script.runs))?;
         writeln!(out, "  Can write to: {}", permission_list(&script.writes))?;
@@ -142,14 +152,21 @@ pub(super) fn review(
         scope(&preview.id)
     )?;
     if old.is_some_and(|old| {
-        old.guard == current.guard && old.runs == current.runs && old.writes == current.writes
+        old.guard == current.guard
+            && old.git_hosts == current.git_hosts
+            && old.runs == current.runs
+            && old.writes == current.writes
     }) {
         writeln!(out, "  Permissions unchanged")?;
     }
-    for (label, values, previous) in [
+    let old_hosts = old.map(|d| &d.git_hosts);
+    let connects = !current.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty());
+    let hosts = connects.then_some(("Connects to", &current.git_hosts, old_hosts));
+    let permissions = [
         ("Can run", &current.runs, old.map(|d| &d.runs)),
         ("Can write to", &current.writes, old.map(|d| &d.writes)),
-    ] {
+    ];
+    for (label, values, previous) in hosts.into_iter().chain(permissions) {
         write!(out, "  {label}: {}", permission_list(values))?;
         if let Some(before) = previous.filter(|p| *p != values) {
             write!(out, " (was: {})", permission_list(before))?;

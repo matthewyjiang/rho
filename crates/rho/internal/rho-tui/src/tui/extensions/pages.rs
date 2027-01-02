@@ -16,7 +16,7 @@ use rho_sessions::extensions::permission_list;
 use uuid::Uuid;
 
 pub(super) const WARNING: &str =
-    "These programs run with your permissions before command approval. They are not sandboxed.";
+    "These programs run with your permissions, without asking first. They are not sandboxed.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum Page {
@@ -147,38 +147,43 @@ impl Action {
     }
 }
 
+fn is_built_in(entry: &ExtensionEntry) -> bool {
+    entry.origin == ExtensionOrigin::BuiltIn
+}
+
 pub(super) fn has_actions(entry: &ExtensionEntry) -> bool {
-    entry.install.is_some() || settings::has_page(entry)
+    entry.install.is_some() || settings::has_page(entry) || is_built_in(entry)
 }
 
 pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse) -> UiPicker {
     let entries = response.entries;
-    let mut items: Vec<_> = entries
-        .iter()
-        .map(|item| PickerItem {
-            section: match item.origin {
-                ExtensionOrigin::User => Some("User".into()),
-                ExtensionOrigin::Project => Some("Project".into()),
-                _ => None,
-            },
-            selection_verb: Some(if has_actions(item) {
-                "open"
-            } else {
-                Action::for_entry(item).verb()
-            }),
-            badge: Some(settings::invalid_badge(item).unwrap_or_else(|| badge(&item.status))),
-            detail: Some(details(item).into()),
-            ..PickerItem::new(
-                item.display_name.escape_debug().to_string(),
-                item.id.clone(),
-            )
-        })
-        .collect();
+    let row = |item: &ExtensionEntry| PickerItem {
+        section: match item.origin {
+            ExtensionOrigin::User => Some("User".into()),
+            ExtensionOrigin::Project => Some("Project".into()),
+            ExtensionOrigin::BuiltIn => Some("Built in".into()),
+            _ => None,
+        },
+        selection_verb: Some(if has_actions(item) {
+            "open"
+        } else {
+            Action::for_entry(item).verb()
+        }),
+        badge: Some(settings::invalid_badge(item).unwrap_or_else(|| badge(&item.status))),
+        detail: Some(details(item).into()),
+        ..PickerItem::new(
+            item.display_name.escape_debug().to_string(),
+            item.id.clone(),
+        )
+    };
+    let (built_in, own): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| is_built_in(entry));
+    let mut items: Vec<_> = own.into_iter().map(row).collect();
     items.push(PickerItem {
         selection_verb: Some("add"),
-        detail: entries.is_empty().then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
+        detail: items.is_empty().then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
         ..PickerItem::new("Add extension…".into(), ADD.into())
     });
+    items.extend(built_in.into_iter().map(row));
     overlay(
         "extensions",
         "Extensions",
@@ -245,6 +250,13 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
         row("Can run", &definition.runs, runs),
         row("Can write to", &definition.writes, writes),
     ];
+    let old_hosts = match previous {
+        Previous::Installed(old) => Some(old.git_hosts.as_slice()),
+        _ => None,
+    };
+    if !definition.git_hosts.is_empty() || old_hosts.is_some_and(|old| !old.is_empty()) {
+        rows.insert(0, row("Connects to", &definition.git_hosts, old_hosts));
+    }
     if definition.guard || old_guard == Some(true) {
         let answer = |yes| {
             if yes {
@@ -395,6 +407,11 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             path.to_string_lossy().escape_debug().to_string(),
             DetailTone::Normal,
         ));
+    }
+    if is_built_in(entry) {
+        blocks.push(DetailBlock::Muted(rho_sessions::extensions::replace_hint(
+            &entry.id,
+        )));
     }
     if let Some(definition) = &entry.definition {
         fields.push(DetailField::new(

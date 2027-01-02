@@ -68,11 +68,11 @@ impl Reader {
     ///
     /// [`Checkout::go_by_branch`]: super::checkout::Checkout::go_by_branch
     pub(super) async fn goes_by_branch(&self) -> Result<bool, ReadError> {
-        let Some(adapter) = self.forges.adapter(&self.host).await else {
+        let Some(adapter) = self.forges.script(&self.host).await else {
             return Ok(false);
         };
         let by_commit = adapter.learn_goes_by_commit().await;
-        by_commit.map(|goes| !goes).map_err(ReadError::Adapter)
+        by_commit.map(|goes| !goes).map_err(ReadError::Script)
     }
 
     fn keep_budget(&self, budget: &Budget) {

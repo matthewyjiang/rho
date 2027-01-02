@@ -5694,6 +5694,7 @@ dependencies = [
 name = "rho-pull-requests"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "futures-util",
  "hex",
@@ -5706,6 +5707,7 @@ dependencies = [
  "rho-host-process",
  "rho-other-agents",
  "rho-protocol",
+ "rho-script",
  "rho-sdk",
  "rho-tui-pty",
  "serde",
@@ -5717,6 +5719,20 @@ dependencies = [
  "toml_edit",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "rho-script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "percent-encoding",
+ "pretty_assertions",
+ "rho-sdk",
+ "serde_json",
+ "starlark",
+ "tokio",
 ]
 
 [[package]]
@@ -5776,6 +5792,7 @@ dependencies = [
  "rho-protocol",
  "rho-providers",
  "rho-pull-requests",
+ "rho-script",
  "rho-sdk",
  "rho-tui-pty",
  "rho-workflow",

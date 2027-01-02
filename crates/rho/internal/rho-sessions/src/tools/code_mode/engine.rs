@@ -25,7 +25,7 @@ const CODEMODE_DIALECT: Dialect = Dialect {
     ..Dialect::Standard
 };
 
-pub(super) use crate::starlark_limits::EngineLimits;
+pub(super) use rho_script::EngineLimits;
 
 /// Structured result of one script. The model receives only the text from
 /// [`format_engine_output`]; `calls` feeds the interactive card's header. The

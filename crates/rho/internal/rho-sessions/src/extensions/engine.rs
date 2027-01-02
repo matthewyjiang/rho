@@ -1,11 +1,11 @@
 use super::{log, run, settings, Deadline, Definition, Invocation};
-use crate::{starlark_json::to_json_text, starlark_limits::EngineLimits};
 use anyhow::{ensure, Context, Result};
+use rho_script::{json::to_json_text, EngineLimits, Script};
 use rho_sdk::ProcessEnvironment;
 use rho_tools::CommandResult;
 use starlark::{
     any::ProvidesStaticType,
-    environment::{FrozenModule, Globals, GlobalsBuilder, Module},
+    environment::{Globals, GlobalsBuilder, Module},
     eval::Evaluator,
     starlark_module,
     syntax::AstModule,
@@ -30,7 +30,7 @@ static GLOBALS: LazyLock<Globals> = LazyLock::new(|| GlobalsBuilder::standard().
 
 pub(super) struct Loaded {
     pub definition: Definition,
-    module: FrozenModule,
+    script: Script,
 }
 
 #[derive(ProvidesStaticType)]
@@ -226,28 +226,10 @@ impl Log {
     }
 }
 
-fn bound(eval: &mut Evaluator<'_, '_, '_>) -> Result<()> {
-    let limits = EngineLimits::default();
-    eval.set_max_tick_count(limits.max_ticks)?;
-    eval.set_max_heap_size(limits.max_heap_bytes)?;
-    eval.set_max_callstack_size(limits.max_callstack)?;
-    Ok(())
-}
-
 impl Loaded {
     pub fn load(ast: AstModule, definition: Definition) -> Result<Self> {
-        let module = Module::with_temp_heap(|module| -> Result<_> {
-            let deadline = Instant::now() + DEADLINE;
-            {
-                let mut eval = Evaluator::new(&module);
-                bound(&mut eval)?;
-                eval.set_check_cancelled(Box::new(move || Instant::now() >= deadline));
-                eval.eval_module(ast, &GLOBALS)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-            }
-            module.freeze().map_err(|e| anyhow::anyhow!("{e:?}"))
-        })?;
-        Ok(Self { definition, module })
+        let script = Script::load_with(ast, &GLOBALS)?;
+        Ok(Self { definition, script })
     }
 
     pub fn configure(self: Arc<Self>, path: Option<&std::path::Path>) -> Result<Arc<Configured>> {
@@ -292,7 +274,7 @@ impl Configured {
             Stage::Before => ("before_command", "change", None),
             Stage::Guard => ("guard_command", "ask or stop", None),
         };
-        let Some(function) = self.script.module.get_option(name)? else {
+        let Some(function) = self.script.script.module().get_option(name)? else {
             return Ok(Reply::default());
         };
         let call = Call {
@@ -306,7 +288,7 @@ impl Configured {
         let mut guard = None;
         let reply = Module::with_temp_heap(|module| -> Result<_> {
             let mut eval = Evaluator::new(&module);
-            bound(&mut eval)?;
+            EngineLimits::default().apply(&mut eval)?;
             eval.extra = Some(&call);
             eval.set_check_cancelled(Box::new(|| {
                 call.input.command.cancellation.is_cancelled()

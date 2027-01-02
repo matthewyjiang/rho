@@ -7,7 +7,7 @@
 //! - `forge`: the provider interface for reads and machine operations.
 //! - `provider`: machine operations using the login captured by the host.
 //! - `gh`: `GhCli`, which runs `gh` for GitHub.
-//! - `adapter`: programs that connect other forges, run as another one.
+//! - `script`: what connects other forges: scripts, and adapter programs.
 //! - `registry`: `ForgeRegistry`, which forge serves a host.
 //! - `target`: which pull request a text names.
 //! - `watch`: the pure evaluator of one watch against one read.
@@ -31,9 +31,7 @@
 //! clients, which list and show a session's pull requests.
 
 // The daemon resolves each session's checkout as a client asks.
-pub mod adapter;
 pub mod checkout;
-mod cli_forge;
 mod due;
 mod forge;
 mod forges;
@@ -52,6 +50,7 @@ mod reader;
 mod reads;
 mod record;
 mod registry;
+pub mod script;
 mod service;
 mod shared_read;
 mod state;
@@ -83,7 +82,7 @@ pub use self::{
     patch::{Changes, Cut},
     poller::{LINKED_POLL, WATCH_POLL},
     record::{LinkOrigin, NEWS_PER_SESSION},
-    registry::{ForgeRegistry, ReadForges},
+    registry::{ForgeRegistry, ReadForges, ReadScripts},
     service::{PullRequests, ShowRead, ShowTarget, Standing},
     state::{Gate, News},
     target::adapter_url as url_on_adapter,

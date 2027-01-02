@@ -45,8 +45,8 @@ use rho_pull_requests::{
     ForgesConfig,
     {
         checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
-        ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ShowRead,
-        ShowTarget,
+        ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ReadScripts,
+        ShowRead, ShowTarget,
     },
 };
 use rho_sessions::session::Session as StoredSession;
@@ -77,6 +77,26 @@ pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
             let config = settings.agent_config().await;
             // None has loaded yet, so there are no entries to keep.
             config.map_or_else(|_| ForgesConfig::default(), |config| config.forges.clone())
+        })
+    })
+}
+
+/// Reads the Git host scripts that are on, so turning one on or off counts
+/// at once.
+pub(in crate::app::daemon_host) fn read_scripts(rho_home: &Path) -> ReadScripts {
+    let home = rho_home.to_owned();
+    Box::new(move || {
+        let home = home.clone();
+        Box::pin(async move {
+            let read = move || rho_sessions::extensions::host_scripts(&home);
+            let scripts = tokio::task::spawn_blocking(read).await;
+            scripts
+                .map_err(anyhow::Error::from)
+                .flatten()
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "could not read the Git host extensions");
+                    Vec::new()
+                })
         })
     })
 }

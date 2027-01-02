@@ -1008,6 +1008,15 @@ async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
         }
         fixture.comes_to(done, &case).await;
         if let Branch::Retasked = branch {
+            // It isn't done before the answer links the new one either, and
+            // a tick reads only what is linked.
+            let linked = async {
+                while !service.standing(&fixture.session.id).unmerged {
+                    tokio::task::yield_now().await;
+                }
+            };
+            let linked = timeout(TEST_BUDGET, linked).await;
+            linked.expect("the lookup links the new pull request");
             fixture.forge.set_merged(NEW_PULL_REQUEST);
             service.tick(unix_ms() + 10 * 60_000).await;
             assert!(fixture.is_done(), "{case}: the new one merged");

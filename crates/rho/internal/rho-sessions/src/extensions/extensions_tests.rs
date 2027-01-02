@@ -326,8 +326,12 @@ fn links_are_resolved_for_the_user_and_reported_for_the_project() {
         symlink(&package, extensions.join("folder")).unwrap();
     }
     let entries = inventory::inspect(&home, Some(&project)).unwrap();
-    assert_eq!(entries.len(), 4);
-    for entry in entries {
+    let linked: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| entry.location().is_some())
+        .collect();
+    assert_eq!(linked.len(), 4);
+    for entry in linked {
         if entry.id.starts_with("user/") {
             assert_eq!(&entry.path, &script);
             set_enabled(&entry, /*enabled*/ true).unwrap();
@@ -921,4 +925,128 @@ async fn an_old_grant_cannot_run_or_silently_skip_a_guard() {
             plan.restriction
         );
     }
+}
+
+/// A file that connects `host`.
+fn host_file(host: &str, more: &str) -> String {
+    format!(
+        "extension(name='demo', api='experimental-1', version='1', runs=['tool'], git_hosts={{'{host}': {{'name': 'Demo'}}}}{more})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\n"
+    )
+}
+
+// Covers: a built-in extension is on without approval, goes off and on
+// again, and steps back for the person's own file of its name, which still
+// needs approval. Removing that file brings the built-in one back.
+// Owner: native extension inventory.
+#[test]
+fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
+    let home = tempfile::tempdir().unwrap();
+    let entry = || {
+        let entries = inventory::inspect(home.path(), None).unwrap();
+        let mut named = entries.into_iter().filter(|entry| entry.name() == "gitea");
+        let entry = named.next().unwrap();
+        assert!(named.next().is_none());
+        entry
+    };
+    let on = || -> Vec<String> {
+        let scripts = host_scripts(home.path()).unwrap();
+        scripts.into_iter().map(|script| script.name).collect()
+    };
+    assert_eq!(entry().status, Status::Enabled);
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    let reviewed = entry();
+    set_enabled(&reviewed, /*enabled*/ false).unwrap();
+    assert_eq!(entry().status, Status::Disabled);
+    assert_eq!(on(), ["built-in/gitcafe"]);
+    assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    let own = home.path().join("extensions/gitea.star");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, host_file("git.example", "")).unwrap();
+    assert_eq!(entry().id, "user/gitea");
+    assert_eq!(on(), ["built-in/gitcafe"]);
+    set_enabled(&entry(), /*enabled*/ true).unwrap();
+    assert_eq!(on(), ["user/gitea", "built-in/gitcafe"]);
+    // An edit needs approval again.
+    fs::write(&own, host_file("other.example", "")).unwrap();
+    assert_eq!(on(), ["built-in/gitcafe"]);
+    fs::remove_file(&own).unwrap();
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    // Nor does a folder that can't be listed take them away.
+    fs::remove_dir(own.parent().unwrap()).unwrap();
+    fs::write(own.parent().unwrap(), "").unwrap();
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    // Nor do approvals that can't be read.
+    let approvals = home.path().join("state/extensions/user");
+    fs::remove_dir_all(&approvals).unwrap();
+    fs::write(&approvals, "").unwrap();
+    assert!(inventory::inspect(home.path(), None).is_err());
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+}
+
+// Covers: a repository sending the person's sign-in to a host it names, two
+// extensions answering for one host, and a host file that also handles
+// commands or has settings nothing reads.
+// Owner: native extension inventory.
+#[test]
+fn who_may_connect_a_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, project) = (dir.path().join("home"), dir.path().join("project"));
+    let (own, shared) = (home.join("extensions"), project.join(".rho/extensions"));
+    for folder in [&own, &shared] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let write = |path: PathBuf, text: String| fs::write(path, text).unwrap();
+    write(shared.join("theirs.star"), host_file("git.example", ""));
+    write(own.join("a.star"), host_file("git.example", ""));
+    write(own.join("b.star"), host_file("git.example", ""));
+    write(
+        own.join("both.star"),
+        host_file("x.example", "") + "def before_command(cmd):\n    return None\n",
+    );
+    write(
+        own.join("logs.star"),
+        host_file("x.example", ", writes=['~/logs']"),
+    );
+    write(own.join("github.star"), host_file("github.com", ""));
+    let entry = |id: &str| {
+        let entries = inventory::inspect(&home, Some(&project)).unwrap();
+        entries.into_iter().find(|entry| entry.id == id).unwrap()
+    };
+    for (id, why) in [
+        ("project/theirs", "project extensions can't"),
+        ("user/both", "can't also handle commands"),
+        ("user/logs", "can't use settings or writes"),
+        ("user/github", "handled by Rho itself"),
+    ] {
+        let entry = entry(id);
+        let Status::Invalid(error) = &entry.status else {
+            panic!("{id} is {:?}", entry.status)
+        };
+        assert!(error.contains(why), "{id}: {error}");
+        // `rho forge check` must not pass what can't be turned on.
+        assert!(id.starts_with("project/") || host_script(&entry.path).is_err());
+        assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{id}");
+    }
+
+    let reviewed = entry("user/b");
+    set_enabled(&entry("user/a"), /*enabled*/ true).unwrap();
+    let Status::Invalid(error) = entry("user/b").status else {
+        panic!("b can be turned on")
+    };
+    assert!(error.contains("already connected by a"), "{error}");
+    // Even reviewed before a was on, b doesn't take its host.
+    set_enabled(&reviewed, /*enabled*/ true).unwrap();
+    let scripts = host_scripts(&home).unwrap();
+    assert!(scripts.iter().all(|script| script.name != "user/b"));
+    set_enabled(&entry("user/a"), /*enabled*/ false).unwrap();
+    assert_eq!(entry("user/b").status, Status::Enabled);
+    // Nor does one that comes first in the list take it from b.
+    assert!(set_enabled(&entry("user/a"), /*enabled*/ true).is_err());
+    assert_eq!(entry("user/b").status, Status::Enabled);
 }

@@ -1,4 +1,4 @@
-//! [`ExternalForge`]: reads, acts and says how it is through an adapter.
+//! [`ScriptForge`]: reads, acts and says how it is through an adapter.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -22,11 +22,13 @@ use tokio::time::Instant;
 
 use super::{
     answer::{self, About, Offers},
+    call::{CallFailed, FailedAs, Ready, Source, Verb},
     custom,
-    run::{Adapter, AdapterFailed, FailedAs, Ready, Verb},
+    host::HostScript,
 };
 use crate::{
-    forge::Forge,
+    due::Reading,
+    forge::{Forge, ForgeListing},
     forges::{AdapterConfig, ForgeProgram},
     gh::ReadError,
     gh_query,
@@ -65,8 +67,8 @@ const FAILED_FOR: Duration = SHOWN_POLL;
 
 /// The forge of a host whose entry has a `command`: it runs that adapter
 /// once for each branch, summary and detail a read asks.
-pub(crate) struct ExternalForge {
-    adapter: Adapter,
+pub(crate) struct ScriptForge {
+    source: Source,
     described: Mutex<Described>,
     /// See [`Self::went_by_commit`].
     went_by_commit: Option<bool>,
@@ -78,7 +80,7 @@ struct Described {
     /// Its last answer.
     last: Option<(Instant, Arc<Offers>)>,
     /// Why a reference got no answer since then.
-    failed: Option<(Instant, AdapterFailed)>,
+    failed: Option<(Instant, CallFailed)>,
 }
 
 /// Whether an adapter claims a reference.
@@ -86,7 +88,7 @@ pub(crate) enum Claim {
     Yes,
     No,
     /// It has never said what it claims, and this is why it didn't now.
-    Unsaid(AdapterFailed),
+    Unsaid(CallFailed),
 }
 
 /// How an adapter is, for `rho/forge/list`.
@@ -95,7 +97,7 @@ pub(crate) struct Look {
     pub(crate) program: Option<PathBuf>,
     pub(crate) offers: Option<Arc<Offers>>,
     /// What `status` said; `None` from an adapter without one.
-    pub(crate) status: Result<Option<Status>, AdapterFailed>,
+    pub(crate) status: Result<Option<Status>, CallFailed>,
 }
 
 /// One call a read makes.
@@ -108,17 +110,31 @@ enum Ask<'a> {
 
 /// What one [`Ask`] found.
 enum Answered {
-    Branch(BranchId, Result<Found, AdapterFailed>),
-    Summary(PrId, Result<PrSummary, AdapterFailed>),
-    Detail(PrId, Result<Box<PrDetail>, AdapterFailed>),
+    Branch(BranchId, Result<Found, CallFailed>),
+    Summary(PrId, Result<PrSummary, CallFailed>),
+    Detail(PrId, Result<Box<PrDetail>, CallFailed>),
 }
 
-impl ExternalForge {
+impl ScriptForge {
     /// The adapter `config` names, for `host`, run with what `login` gives.
     pub(crate) fn new(host: String, config: AdapterConfig, login: Arc<UserLogin>) -> Self {
         Self {
-            adapter: Adapter::new(host, config, login),
+            source: Source::program(host, config, login),
             described: Mutex::default(),
+            went_by_commit: None,
+        }
+    }
+
+    /// The forge `script` connects. What it can do is in its file, so nothing
+    /// needs to run to know it.
+    pub(crate) fn scripted(script: Arc<HostScript>, login: Arc<UserLogin>) -> Self {
+        let offers = Arc::clone(&script.offers);
+        Self {
+            source: Source::script(script, login),
+            described: Mutex::new(Described {
+                last: Some((Instant::now(), offers)),
+                failed: None,
+            }),
             went_by_commit: None,
         }
     }
@@ -132,20 +148,37 @@ impl ExternalForge {
         }
     }
 
+    /// How a tick reads its pull requests.
+    pub(crate) fn reading(&self) -> Reading {
+        match self.source.as_script() {
+            Some(_) => Reading::Together,
+            None => Reading::OneByOne,
+        }
+    }
+
     /// The program as the entry names it.
     pub(crate) fn named(&self) -> &ForgeProgram {
-        self.adapter.named()
+        self.source.named()
     }
 
     /// How it is now: asks `describe`, whatever it said before, and
-    /// `status` when it has one.
-    pub(crate) async fn look(&self) -> Look {
-        let ready = match self.adapter.ready().await {
+    /// `status` when it has one. A script's program is looked for only where
+    /// `listing` says: most people have none of those the built-in ones run,
+    /// and each would ask the login shell anew.
+    pub(crate) async fn look(&self, listing: &ForgeListing<'_>) -> Look {
+        let ready = match self.source.as_script() {
+            Some(_) => self.source.ready_with(listing.environment, listing.origin),
+            None => self.source.ready().await,
+        };
+        let ready = match ready {
             Ok(ready) => ready,
             Err(failed) => {
                 return Look {
                     program: None,
-                    offers: None,
+                    offers: self
+                        .source
+                        .as_script()
+                        .map(|script| Arc::clone(&script.offers)),
                     status: Err(failed),
                 }
             }
@@ -162,7 +195,7 @@ impl ExternalForge {
             }
         };
         let status = if offers.status {
-            let request = HostRequest::new(self.adapter.host());
+            let request = HostRequest::new(self.source.host());
             let asked = ready.ask(Verb::Status, "", &request, read_status);
             asked.await.map(Some)
         } else {
@@ -189,9 +222,9 @@ impl ExternalForge {
         pr: &PrId,
         action: ForgePullRequestAction,
         seen: Option<String>,
-    ) -> Result<(), AdapterFailed> {
-        let refused = |why: String| Err(AdapterFailed::new(FailedAs::Failed, why));
-        let ready = self.adapter.ready().await?;
+    ) -> Result<(), CallFailed> {
+        let refused = |why: String| Err(CallFailed::new(FailedAs::Failed, why));
+        let ready = self.source.ready().await?;
         let offers = self.offers(&ready).await?;
         let (kind, action) = match action {
             ForgePullRequestAction::Comment { body } => {
@@ -207,7 +240,7 @@ impl ExternalForge {
                     _ => return refused("rho doesn't know that merge method.".to_owned()),
                 };
                 let head_oid = CommitId::try_from(head_oid)
-                    .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
+                    .map_err(|error| CallFailed::new(FailedAs::Failed, error.to_string()))?;
                 (
                     PullRequestActionKind::Merge,
                     Action::merge(method, head_oid),
@@ -217,7 +250,7 @@ impl ExternalForge {
                 let Some(offered) = offers.custom(&id) else {
                     return refused(format!(
                         "The forge adapter for {} doesn't offer that action.",
-                        self.adapter.host()
+                        self.source.host()
                     ));
                 };
                 let head_oid = match (offered.pinned, head_oid) {
@@ -229,7 +262,7 @@ impl ExternalForge {
                     }
                     (true, Some(head_oid)) => {
                         Some(CommitId::try_from(head_oid).map_err(|error| {
-                            AdapterFailed::new(FailedAs::Failed, error.to_string())
+                            CallFailed::new(FailedAs::Failed, error.to_string())
                         })?)
                     }
                 };
@@ -243,7 +276,7 @@ impl ExternalForge {
         if !offers.actions.contains(&kind) {
             return refused(format!(
                 "The forge adapter for {} doesn't do that to pull requests.",
-                self.adapter.host()
+                self.source.host()
             ));
         }
         // What the person saw, read again: a pull request that changes
@@ -281,7 +314,7 @@ impl ExternalForge {
             }) if !repos.is_empty() => action.at_heads(head_oid, repos),
             Some(_) | None => action,
         };
-        let request = ActRequest::new(self.adapter.host(), repo(&pr.repo), pr.number, action);
+        let request = ActRequest::new(self.source.host(), repo(&pr.repo), pr.number, action);
         let about = pr.to_string();
         ready
             .ask(Verb::Act, &about, &request, read_acted)
@@ -291,12 +324,8 @@ impl ExternalForge {
 
     /// What `pr` changes, its patch cut to `limit` bytes, or `None` when it
     /// has no `diff`.
-    pub(crate) async fn diff(
-        &self,
-        pr: &PrId,
-        limit: u64,
-    ) -> Result<Option<Changes>, AdapterFailed> {
-        let ready = self.adapter.ready().await?;
+    pub(crate) async fn diff(&self, pr: &PrId, limit: u64) -> Result<Option<Changes>, CallFailed> {
+        let ready = self.source.ready().await?;
         if !self.offers(&ready).await?.diff {
             return Ok(None);
         }
@@ -305,7 +334,7 @@ impl ExternalForge {
             .await?;
         answer::diff(answer, limit)
             .map(Some)
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Diff, why))
+            .map_err(|why| CallFailed::bad_answer(Verb::Diff, why))
     }
 
     /// Whether `reference` is one of its forge's links or ids, which only
@@ -344,21 +373,24 @@ impl ExternalForge {
 
     /// [`Self::goes_by_commit`] for a read, which waits for `describe` when
     /// it has said nothing yet, or not for [`DESCRIBED_FOR`].
-    pub(crate) async fn learn_goes_by_commit(&self) -> Result<bool, AdapterFailed> {
-        let offers = self.offers(&self.adapter.ready().await?).await?;
+    pub(crate) async fn learn_goes_by_commit(&self) -> Result<bool, CallFailed> {
+        let offers = self.offers(&self.source.ready().await?).await?;
         Ok(offers.by_commit)
     }
 
     /// [`Self::offers`], or why it failed when that is less than
     /// [`FAILED_FOR`] ago: an adapter that hangs doesn't hold up each
     /// reference anew.
-    async fn offers_or_recent_failure(&self) -> Result<Arc<Offers>, AdapterFailed> {
+    async fn offers_or_recent_failure(&self) -> Result<Arc<Offers>, CallFailed> {
+        if let Some(script) = self.source.as_script() {
+            return Ok(Arc::clone(&script.offers));
+        }
         if let Some((at, failed)) = &self.described().failed {
             if at.elapsed() < FAILED_FOR {
                 return Err(failed.clone());
             }
         }
-        let asked = async { self.offers(&self.adapter.ready().await?).await }.await;
+        let asked = async { self.offers(&self.source.ready().await?).await }.await;
         if let Err(failed) = &asked {
             self.described().failed = Some((Instant::now(), failed.clone()));
         }
@@ -368,9 +400,9 @@ impl ExternalForge {
     /// The pull request `reference`, which it claims, names as `resolve`
     /// reads it: `None` when it is none of the forge's. The reference is at
     /// most [`rho_protocol::forge_adapter::REFERENCE_MAX_CHARS`] characters.
-    pub(crate) async fn resolve(&self, reference: &str) -> Result<Option<PrId>, AdapterFailed> {
-        let ready = self.adapter.ready().await?;
-        let host = self.adapter.host();
+    pub(crate) async fn resolve(&self, reference: &str) -> Result<Option<PrId>, CallFailed> {
+        let ready = self.source.ready().await?;
+        let host = self.source.host();
         let request = ResolveRequest::new(host, reference);
         let answer = ready
             .ask(Verb::Resolve, "", &request, read_resolved)
@@ -378,24 +410,28 @@ impl ExternalForge {
         answer
             .map(|answer| answer::resolved(host, answer))
             .transpose()
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Resolve, why))
+            .map_err(|why| CallFailed::bad_answer(Verb::Resolve, why))
     }
 
     /// What it said it can do, asked again once that is
     /// [`DESCRIBED_FOR`] old.
-    async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
+    async fn offers(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, CallFailed> {
         let kept = self.described().last.clone();
         match kept {
-            Some((at, offers)) if at.elapsed() < DESCRIBED_FOR => Ok(offers),
+            Some((at, offers))
+                if at.elapsed() < DESCRIBED_FOR || self.source.as_script().is_some() =>
+            {
+                Ok(offers)
+            }
             Some(_) | None => self.describe(ready).await,
         }
     }
 
-    async fn describe(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, AdapterFailed> {
-        let request = HostRequest::new(self.adapter.host());
+    async fn describe(&self, ready: &Ready<'_>) -> Result<Arc<Offers>, CallFailed> {
+        let request = HostRequest::new(self.source.host());
         let asked = ready.ask(Verb::Describe, "", &request, read_description);
         let offers = Offers::try_from(asked.await?)
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Describe, why))?;
+            .map_err(|why| CallFailed::bad_answer(Verb::Describe, why))?;
         let offers = Arc::new(offers);
         *self.described() = Described {
             last: Some((Instant::now(), Arc::clone(&offers))),
@@ -415,7 +451,7 @@ impl ExternalForge {
         ready: &Ready<'_>,
         pr: &PrId,
         offers: &Offers,
-    ) -> Result<PrSummary, AdapterFailed> {
+    ) -> Result<PrSummary, CallFailed> {
         self.fresh(ready, pr, offers)
             .await
             .map(|(summary, _)| summary)
@@ -427,7 +463,7 @@ impl ExternalForge {
         ready: &Ready<'_>,
         pr: &PrId,
         offers: &Offers,
-    ) -> Result<(PrSummary, Summary), AdapterFailed> {
+    ) -> Result<(PrSummary, Summary), CallFailed> {
         let answer = ready
             .ask(
                 Verb::Summary,
@@ -437,7 +473,7 @@ impl ExternalForge {
             )
             .await?;
         let summary = answer::summary(About::This(pr), answer.clone(), offers)
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Summary, why))?;
+            .map_err(|why| CallFailed::bad_answer(Verb::Summary, why))?;
         Ok((summary, answer))
     }
 
@@ -446,7 +482,7 @@ impl ExternalForge {
         ready: &Ready<'_>,
         pr: &PrId,
         offers: &Offers,
-    ) -> Result<PrDetail, AdapterFailed> {
+    ) -> Result<PrDetail, CallFailed> {
         if !offers.detail {
             let summary = self.summary(ready, pr, offers).await?;
             return Ok(answer::detail_of(summary, offers));
@@ -459,8 +495,7 @@ impl ExternalForge {
                 read_detail,
             )
             .await?;
-        answer::detail(pr, answer, offers)
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Detail, why))
+        answer::detail(pr, answer, offers).map_err(|why| CallFailed::bad_answer(Verb::Detail, why))
     }
 
     async fn branch(
@@ -468,8 +503,8 @@ impl ExternalForge {
         ready: &Ready<'_>,
         branch: &BranchId,
         offers: &Offers,
-    ) -> Result<Found, AdapterFailed> {
-        let host = self.adapter.host();
+    ) -> Result<Found, CallFailed> {
+        let host = self.source.host();
         let BranchId {
             repo: in_repo,
             head,
@@ -482,7 +517,7 @@ impl ExternalForge {
             Head::Commit { .. } if !offers.by_commit => return Ok(Found::None),
             Head::Commit { oid, branch } => {
                 let oid = CommitId::try_from(oid.clone())
-                    .map_err(|error| AdapterFailed::new(FailedAs::Failed, error.to_string()))?;
+                    .map_err(|error| CallFailed::new(FailedAs::Failed, error.to_string()))?;
                 match branch {
                     Some(branch) => BranchRequest::new(host, repo(in_repo), branch).at(oid),
                     None => BranchRequest::detached(host, repo(in_repo), oid),
@@ -497,11 +532,11 @@ impl ExternalForge {
         };
         answer::summary(About::AnyOn(host), answer, offers)
             .map(|summary| Found::Pr(Box::new(summary)))
-            .map_err(|why| AdapterFailed::bad_answer(Verb::Branch, why))
+            .map_err(|why| CallFailed::bad_answer(Verb::Branch, why))
     }
 
     fn request(&self, pr: &PrId) -> PullRequestRequest {
-        PullRequestRequest::new(self.adapter.host(), repo(&pr.repo), pr.number)
+        PullRequestRequest::new(self.source.host(), repo(&pr.repo), pr.number)
     }
 
     async fn answer(&self, ready: &Ready<'_>, offers: &Offers, ask: Ask<'_>) -> Answered {
@@ -526,8 +561,8 @@ impl ExternalForge {
     /// broken, so one call each asks about others. When those say the same,
     /// or there are none, the rest fail without a call: they would hold up
     /// the host's reads for up to a minute per [`CALLS_AT_ONCE`] of them.
-    async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, AdapterFailed> {
-        let ready = &self.adapter.ready().await?;
+    async fn read_plan(&self, plan: &FetchPlan) -> Result<Batch, CallFailed> {
+        let ready = &self.source.ready().await?;
         let offers = &*self.offers(ready).await?;
         let branches = plan.branches.iter().map(Ask::Branch);
         let links = plan.links.iter().map(Ask::Summary);
@@ -669,7 +704,7 @@ impl<'a> Ask<'a> {
     fn given_up(self) -> Answered {
         let failed = || {
             let why = "The adapter's last calls all failed slowly, so rho didn't make this one.";
-            AdapterFailed::new(FailedAs::TimedOut, why)
+            CallFailed::new(FailedAs::TimedOut, why)
         };
         match self {
             Self::Branch(branch) => Answered::Branch(branch.clone(), Err(failed())),
@@ -694,32 +729,40 @@ impl Answered {
             Self::Branch(branch, Ok(found)) => batch.branches.push((branch, found)),
             Self::Branch(branch, Err(failed)) => batch
                 .failed_branches
-                .push((branch, ReadError::Adapter(failed))),
+                .push((branch, ReadError::Script(failed))),
             Self::Summary(pr, Ok(summary)) => {
                 batch.links.push((pr, Found::Pr(Box::new(summary))));
             }
             Self::Detail(pr, Ok(detail)) => batch.details.push((pr, Some(*detail))),
             Self::Summary(pr, Err(failed)) | Self::Detail(pr, Err(failed)) => {
-                batch.failed_prs.push((pr, ReadError::Adapter(failed)));
+                batch.failed_prs.push((pr, ReadError::Script(failed)));
             }
         }
     }
 }
 
-impl Forge for ExternalForge {
+impl Forge for ScriptForge {
     fn reference(
         &self,
         text: &str,
         origin: Option<&RepoId>,
     ) -> Result<super::super::target::Named, &'static str> {
-        super::super::target::adapter_reference(text, origin)
+        let mut named = super::super::target::adapter_reference(text, origin)?;
+        if let Some(page) = self
+            .source
+            .as_script()
+            .and_then(|script| script.page(&named.pr))
+        {
+            named.url = page;
+        }
+        Ok(named)
     }
 
     fn repository(&self, url: &str) -> Option<RepoId> {
         RepoId::from_url_nested(url)
     }
 
-    fn adapter(self: Arc<Self>) -> Option<Arc<Self>> {
+    fn script(self: Arc<Self>) -> Option<Arc<Self>> {
         Some(self)
     }
 
@@ -732,7 +775,7 @@ impl Forge for ExternalForge {
         _host: &'a str,
         plan: &'a FetchPlan,
     ) -> Pin<Box<dyn Future<Output = Result<Batch, ReadError>> + Send + 'a>> {
-        Box::pin(async move { self.read_plan(plan).await.map_err(ReadError::Adapter) })
+        Box::pin(async move { self.read_plan(plan).await.map_err(ReadError::Script) })
     }
 
     /// Never asked: only a host without an entry is served by who holds a

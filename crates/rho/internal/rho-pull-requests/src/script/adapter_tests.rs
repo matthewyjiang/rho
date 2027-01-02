@@ -19,9 +19,9 @@ use tempfile::TempDir;
 
 use super::{
     answer::{detail, detail_of, summary, About, Offers},
+    call::{CallFailed, FailedAs, ANSWER_MAX_BYTES, CALL_DEADLINE},
     custom::offered,
     links::Links,
-    run::{AdapterFailed, FailedAs, ANSWER_MAX_BYTES, CALL_DEADLINE},
     *,
 };
 use crate::{
@@ -80,15 +80,15 @@ impl Fake {
     }
 
     /// Served as an entry whose `command` is `~/adapter` would be.
-    fn forge(&self) -> ExternalForge {
+    fn forge(&self) -> ScriptForge {
         self.forge_of(json!({ "command": ["~/adapter"] }))
     }
 
-    fn forge_of(&self, entry: Value) -> ExternalForge {
+    fn forge_of(&self, entry: Value) -> ScriptForge {
         let ForgeConfig::Adapter(config) = serde_json::from_value(entry).unwrap() else {
             panic!("not an adapter's entry");
         };
-        ExternalForge::new(HOST.to_owned(), config, self.login())
+        ScriptForge::new(HOST.to_owned(), config, self.login())
     }
 
     /// What it wrote in its file `name`.
@@ -212,7 +212,7 @@ esac"#,
         .failed_prs
         .into_iter()
         .map(|(pr, error)| match error {
-            ReadError::Adapter(AdapterFailed { kind, message }) => (pr.number, kind, message),
+            ReadError::Script(CallFailed { kind, message }) => (pr.number, kind, message),
             error => panic!("{error:?}"),
         })
         .collect();
@@ -266,7 +266,7 @@ async fn hung_calls_are_killed_and_end_the_read() {
     };
 
     let started = tokio::task::spawn_blocking(move || {
-        let lines = BufReader::new(pids).lines().take(external::CALLS_AT_ONCE);
+        let lines = BufReader::new(pids).lines().take(forge::CALLS_AT_ONCE);
         lines
             .map(|pid| pid.unwrap().parse().unwrap())
             .collect::<Vec<i32>>()
@@ -282,7 +282,7 @@ async fn hung_calls_are_killed_and_end_the_read() {
 
     let failed = batch.unwrap().failed_prs;
     let late = failed.iter().filter(|(_, error)| {
-        matches!(error, ReadError::Adapter(failed) if failed.kind == FailedAs::TimedOut)
+        matches!(error, ReadError::Script(failed) if failed.kind == FailedAs::TimedOut)
     });
     assert_eq!((late.count(), failed.len()), (10, 10));
     // Killed already; the kernel may take a moment to say so.
@@ -297,7 +297,7 @@ async fn hung_calls_are_killed_and_end_the_read() {
 #[test]
 fn only_slow_failures_without_an_answer_put_the_forge_in_doubt() {
     use FailedAs::{BadAnswer, Failed, NotFound, SignedOut, TimedOut};
-    let slow = external::SLOW_FAILURE;
+    let slow = forge::SLOW_FAILURE;
     let quick = slow - Duration::from_millis(1);
     let cases = [
         (Some(Failed), slow, true),
@@ -309,7 +309,7 @@ fn only_slow_failures_without_an_answer_put_the_forge_in_doubt() {
         (None, slow, false),
     ];
     for (failed, took, expected) in cases {
-        let doubt = external::may_be_out_of_reach(failed, took);
+        let doubt = forge::may_be_out_of_reach(failed, took);
         assert_eq!(doubt, expected, "{failed:?} after {took:?}");
     }
 }
@@ -373,15 +373,14 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
             ..FetchPlan::default()
         };
 
-        let all_started = tokio::task::spawn_blocking(move || {
-            started.read_exact(&mut [0; external::CALLS_AT_ONCE])
-        });
+        let all_started =
+            tokio::task::spawn_blocking(move || started.read_exact(&mut [0; forge::CALLS_AT_ONCE]));
         let let_go = async {
             all_started.await.unwrap().unwrap();
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(30)).await;
             tokio::time::resume();
-            go.write_all(&[b'\n'; external::CALLS_AT_ONCE]).unwrap();
+            go.write_all(&[b'\n'; forge::CALLS_AT_ONCE]).unwrap();
         };
         let (batch, ()) = tokio::join!(forge.read(HOST, &plan), let_go);
 
@@ -390,7 +389,7 @@ if {first_answers} && [ $n = 1 ]; then says app; else fails; fi"#,
             let failed = batch.failed_prs.iter();
             failed
                 .filter(
-                    |(_, error)| matches!(error, ReadError::Adapter(failed) if failed.kind == kind),
+                    |(_, error)| matches!(error, ReadError::Script(failed) if failed.kind == kind),
                 )
                 .count()
         };
@@ -578,7 +577,7 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
         ),
     ] {
         match fake.forge_of(entry).read(HOST, &plan).await {
-            Err(ReadError::Adapter(failed)) => {
+            Err(ReadError::Script(failed)) => {
                 assert_eq!(failed.kind, kind);
                 assert!(failed.message.contains(names), "{}", failed.message);
             }
@@ -600,16 +599,16 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
         ("~/no-such-adapter", FailedAs::NoProgram),
     ] {
         let config = AdapterConfig::new(vec![program.to_owned()], BTreeMap::new()).unwrap();
-        let forge = ExternalForge::new(HOST.to_owned(), config, Arc::clone(&login));
+        let forge = ScriptForge::new(HOST.to_owned(), config, Arc::clone(&login));
         match forge.read(HOST, &plan).await {
-            Err(ReadError::Adapter(failed)) => assert_eq!(failed.kind, kind, "{program}"),
+            Err(ReadError::Script(failed)) => assert_eq!(failed.kind, kind, "{program}"),
             read => panic!("{read:?}"),
         }
     }
 
     let flood = fake.forge_of(command("flood", "SECRET"));
     let failed = flood.read(HOST, &plan).await.unwrap().failed_branches;
-    let [(_, ReadError::Adapter(failed))] = &failed[..] else {
+    let [(_, ReadError::Script(failed))] = &failed[..] else {
         panic!("{failed:?}");
     };
     assert_eq!(failed.kind, FailedAs::BadAnswer);
@@ -1075,7 +1074,7 @@ fn an_act_goes_ahead_only_at_the_heads_the_person_saw() {
             false,
         ),
     ] {
-        let decided = external::may_act_at(now, head, seen, "merge");
+        let decided = forge::may_act_at(now, head, seen, "merge");
         assert_eq!(decided.is_ok(), goes, "{name}: {decided:?}");
     }
 }
@@ -1345,7 +1344,7 @@ async fn a_failing_adapter_never_gives_its_references_away() {
         std::fs::read_to_string(fake.dir.path().join("asked")).map_or(0, |all| all.lines().count())
     };
     tokio::time::pause();
-    tokio::time::advance(external::DESCRIBED_FOR).await;
+    tokio::time::advance(forge::DESCRIBED_FOR).await;
     tokio::time::resume();
     // An edit of another entry forgets nothing.
     *config.lock().unwrap() = read(&format!("{text}\n\"new.example.com\".gh = \"gh\""));

@@ -162,10 +162,8 @@ impl Shared {
         if reader.paused(now).is_some() {
             return;
         }
-        let reading = match self.forges.adapter(host).await {
-            Some(_) => Reading::OneByOne,
-            None => Reading::Together,
-        };
+        let adapter = self.forges.script(host).await;
+        let reading = adapter.map_or(Reading::Together, |adapter| adapter.reading());
         // Asked only now: a read this one waited on may have answered it.
         let Some(mut due) = due::due(&self.state(), reading, now).remove(host) else {
             return;
