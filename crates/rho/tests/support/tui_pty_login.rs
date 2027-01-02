@@ -96,7 +96,7 @@ auth = "api-key"
             WaitTimeout::secs(10, "openai methods"),
         )
         .unwrap();
-    // API Key is the first method.
+    harness.type_text("API key").unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
         .wait_for_text(
@@ -116,7 +116,7 @@ auth = "api-key"
         .unwrap();
 
     // Direct provider args still prompt for the store before secrets.
-    harness.submit_text("/login openai").unwrap();
+    harness.submit_text("/login openai-api-key").unwrap();
     harness
         .wait_for_text(
             "Where should Rho store provider credentials?",
@@ -131,7 +131,7 @@ auth = "api-key"
         )
         .unwrap();
     harness
-        .wait_for_text("enter", WaitTimeout::secs(10, "api key prompt"))
+        .wait_for_text("API key", WaitTimeout::secs(10, "api key prompt"))
         .unwrap();
     harness.inject_key(&Key::Esc).unwrap();
     assert_eq!(harness.quit_with_exit_command().unwrap(), 0);
@@ -619,7 +619,7 @@ fn expect_no_ollama_model_listed(harness: &mut PtyHarness, what: &'static str) {
 fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
     harness.submit_text("/login ollama").unwrap();
     harness
-        .wait_for_text("edit base URL", WaitTimeout::secs(10, "endpoint prompt"))
+        .wait_for_text("Address", WaitTimeout::secs(10, "endpoint prompt"))
         .unwrap();
     for _ in 0..rho_providers::provider::OLLAMA_API_BASE.len() {
         harness.inject_key(&Key::Backspace).unwrap();
@@ -627,10 +627,7 @@ fn keyless_ollama_login_lists_its_model(harness: &mut PtyHarness, base: &str) {
     harness.type_text(base).unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_text(
-            "enter API key (optional)",
-            WaitTimeout::secs(10, "key prompt"),
-        )
+        .wait_for_text("Optional", WaitTimeout::secs(10, "key prompt"))
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness

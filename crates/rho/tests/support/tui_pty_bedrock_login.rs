@@ -46,19 +46,20 @@ fn quitting_during_an_aws_login_puts_back_the_profile() {
 
     harness.submit_text("/login aws-login").unwrap();
     harness
-        .wait_for_text("enter the AWS profile", WaitTimeout::secs(10, "profile"))
+        .wait_for_text("Profile (optional)", WaitTimeout::secs(10, "profile"))
         .unwrap();
     // The field holds `work`.
     harness.type_into_field("-other").unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_text("enter the AWS region", WaitTimeout::secs(10, "region"))
+        .wait_for_text("→ Region", WaitTimeout::secs(10, "region"))
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
+    harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_text("starting AWS login", WaitTimeout::secs(10, "the login"))
+        .wait_for_text("Esc cancel", WaitTimeout::secs(10, "the login"))
         .unwrap();
-    assert_eq!(table()["profile"].as_str(), Some("work-other"));
+    assert_eq!(table(), before);
 
     harness.quit_with_ctrl_c().unwrap();
     assert_eq!(table(), before);
