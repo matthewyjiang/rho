@@ -663,6 +663,8 @@ fn provider_context_length_overrides_generic_effective_context() {
             },
         );
         assert_eq!(fallback.effective_context_window, Some(262_144));
+        let nothing_read = apply_overrides("kimi-code", "k3", ModelMetadata::default());
+        assert_eq!(nothing_read.effective_context_window, Some(262_144));
 
         replace_cached_provider_models_for_tests(
             "kimi-code",

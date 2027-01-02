@@ -547,9 +547,11 @@ fn apply_provider_capabilities(
     } else if crate::provider::provider_descriptor(provider)
         .is_some_and(|descriptor| descriptor.list_depends_on_plan())
     {
-        metadata.effective_context_window = metadata
-            .effective_context_window
-            .map(|window| window.min(UNREAD_PLAN_CONTEXT_WINDOW));
+        let known = metadata.effective_context_window;
+        metadata.effective_context_window =
+            Some(known.map_or(UNREAD_PLAN_CONTEXT_WINDOW, |window| {
+                window.min(UNREAD_PLAN_CONTEXT_WINDOW)
+            }));
     }
     if let Some(provider_model) = provider_model
         .filter(|_| !provider_models::provider_model_capabilities_need_refresh(provider, model))
