@@ -658,7 +658,7 @@ impl Conversation {
 
 fn terminal_area<B: Backend>(terminal: &Terminal<B>) -> Result<Rect, B::Error> {
     let size = terminal.size()?;
-    Ok(Rect::new(0, 0, size.width, size.height))
+    Ok(Rect::from(size))
 }
 
 /// The cards of the live batch, whose rows end the document.

@@ -69,7 +69,7 @@ impl App {
             return Ok(());
         }
         let size = terminal.size()?;
-        let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+        let area = ratatui::layout::Rect::from(size);
         let ctx = self.frame_context(area);
         self.chat
             .viewport
@@ -155,7 +155,7 @@ impl App {
         // Before paging, which takes PgUp and PgDn with any modifier.
         if let Some(jump) = self.history_jump(key) {
             let size = terminal.size()?;
-            let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+            let area = ratatui::layout::Rect::from(size);
             self.jump_history(area, jump);
             self.input_ui.clear_paste_burst();
             self.ctrl_c_streak = 0;
@@ -173,7 +173,7 @@ impl App {
                 | ReservedComposerKey::HistoryPageDown),
             ) => {
                 let size = terminal.size()?;
-                let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
+                let area = ratatui::layout::Rect::from(size);
                 let ctx = self.frame_context(area);
                 self.chat.reveal_scrollbar(Instant::now());
                 self.chat.viewport.set_drag(None);

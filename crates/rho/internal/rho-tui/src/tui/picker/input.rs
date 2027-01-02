@@ -87,13 +87,7 @@ pub(in crate::tui) fn overlay_scroll_targets(
         return None;
     }
     let size = terminal.size().ok()?;
-    Some(
-        picker_overlay_layout(
-            Rect::new(0, 0, size.width, size.height),
-            picker.overlay_sizing(),
-        )
-        .scroll_targets(),
-    )
+    Some(picker_overlay_layout(Rect::from(size), picker.overlay_sizing()).scroll_targets())
 }
 
 /// Detail viewport when keyboard scrolling targets the detail pane.

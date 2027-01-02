@@ -389,7 +389,7 @@ impl App {
             return Ok(());
         }
         let size = terminal.size()?;
-        let ctx = self.frame_context(Rect::new(0, 0, size.width, size.height));
+        let ctx = self.frame_context(Rect::from(size));
         let height = ctx.layout.history_content.height as usize;
         let anchor_line = self
             .visible_history_start(ctx.history_len, height)
