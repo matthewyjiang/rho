@@ -18,7 +18,8 @@ anyhow = "1"
 futures-util = "0.3"
 percent-encoding = "2"
 rho-sdk = { version = "6.17.0", path = "../rho-sdk" }
-schemars = "1.2"
+indexmap = { version = "2", features = ["serde"] }
+schemars = { version = "1.2", features = ["indexmap2"] }
 serde = { version = "1", features = ["derive"] }
 # Scripts build requests, whose fields keep the order they are written in.
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -16,11 +16,15 @@ use crate::{
 
 /// Everything a file says about itself. An error says its line.
 pub fn read(name: &str, source: String) -> Result<Extension> {
-    let ast = crate::parse(name, source)?;
-    let start = first(&ast)?;
-    let Call(extension) = serde_json::from_value(value(&ast, start)?).map_err(|why| {
+    declared(&crate::parse(name, source)?)
+}
+
+/// [`read`], of a file that is parsed.
+pub fn declared(ast: &AstModule) -> Result<Extension> {
+    let start = first(ast)?;
+    let Call(extension) = serde_json::from_value(value(ast, start)?).map_err(|why| {
         at(
-            &ast,
+            ast,
             start,
             format!("start the file with extension(): {why}"),
         )

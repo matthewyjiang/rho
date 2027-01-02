@@ -1,4 +1,4 @@
-//! Everything a provider's file can say. These types are the description: Rho
+//! Everything an extension's file can say. These types are the description: Rho
 //! reads files into them, and the reference on the docs site is made of their
 //! comments, which are for people who write extensions.
 //!
@@ -7,6 +7,7 @@
 #![deny(missing_docs)]
 use std::sync::LazyLock;
 
+use indexmap::IndexMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -26,6 +27,10 @@ pub(crate) static THINGS: LazyLock<Vec<Thing>> = LazyLock::new(|| {
         Thing::of::<Effort>(),
         Thing::of::<ListedThinking>(),
         Thing::of::<Limits>(),
+        Thing::of::<Boolean>().first("description"),
+        Thing::of::<Number>().first("description"),
+        Thing::of::<Text>().first("description"),
+        Thing::of::<OneOf>().first("values"),
     ]
 });
 
@@ -37,6 +42,7 @@ pub(crate) static CHOICES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
         Choice::of::<ReasoningLevel>(),
         Choice::of::<EffortField>(),
         Choice::of::<PastThinking>(),
+        Choice::of::<Shell>(),
     ]
 });
 
@@ -51,9 +57,125 @@ pub struct Extension {
     /// The extension API version this file is written for: `experimental-1`.
     pub api: String,
     /// Short one-sentence summary of what the extension does.
+    #[serde(default)]
     pub description: String,
     /// The model providers it adds.
+    #[serde(default)]
     pub providers: Vec<Call<Provider>>,
+    /// Programs this extension's functions may start with `run()`, by name; they run with your permissions, without asking first.
+    #[serde(default)]
+    pub runs: Vec<String>,
+    /// Fallback folders `append_log()` may write to, such as `"~/.logs/projects"` or `"$LOG_HOME/projects"`; Rho uses the first whose base is set.
+    #[serde(default)]
+    pub writes: Vec<String>,
+    /// Dictionary of user-configurable settings keyed by name, read in callbacks as `cmd.settings.show_note`.
+    #[serde(default)]
+    pub settings: IndexMap<String, Kind>,
+    /// Git hosts this extension connects to; see [Git host scripts](/integrations/forge-adapters#git-host-scripts).
+    #[serde(default)]
+    pub git_hosts: Map<String, Json>,
+    /// Environment variable names passed from your login environment to declared programs; requires `git_hosts`.
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
+/// What a value can be.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// `True` or `False`.
+    Boolean(Boolean),
+    /// A whole number.
+    Number(Number),
+    /// Any text.
+    Text(Text),
+    /// One of several texts.
+    Choice(OneOf),
+}
+
+/// Boolean setting (`True` or `False`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "boolean", deny_unknown_fields)]
+pub struct Boolean {
+    /// Short description explaining what the setting does.
+    pub description: String,
+    /// Default value used until the user overrides it; required.
+    pub default: bool,
+}
+
+/// Whole number setting (signed 64-bit integer).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "number", deny_unknown_fields)]
+pub struct Number {
+    /// Short description explaining what the setting does.
+    pub description: String,
+    /// Default value used until the user overrides it; required.
+    pub default: i64,
+}
+
+/// Text setting.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "text", deny_unknown_fields)]
+pub struct Text {
+    /// Short description explaining what the setting does.
+    pub description: String,
+    /// Default value used until the user overrides it; required.
+    pub default: String,
+}
+
+/// String setting limited to a fixed list of values.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "choice", deny_unknown_fields)]
+pub struct OneOf {
+    /// Non-empty list of distinct string options to choose from, such as `["short", "full"]`.
+    pub values: Vec<String>,
+    /// Short description explaining what the setting does.
+    pub description: String,
+    /// Default value used until the user overrides it; required.
+    pub default: String,
+}
+
+/// Shell running the command, available as `cmd.shell`.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub enum Shell {
+    /// Bash (Linux and macOS).
+    #[serde(rename = "Shell.BASH")]
+    Bash,
+    /// PowerShell (Windows).
+    #[serde(rename = "Shell.POWERSHELL")]
+    Powershell,
+}
+
+/// Returned by `before_command` to replace the command.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "change", deny_unknown_fields)]
+pub struct Change {
+    /// Replacement command text to run.
+    pub text: String,
+}
+
+/// Returned by `guard_command` to require human approval.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "ask", deny_unknown_fields)]
+pub struct Ask {
+    /// Explanation shown to the user alongside the command.
+    pub reason: String,
+}
+
+/// Returned by `guard_command` to block the command.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "stop", deny_unknown_fields)]
+pub struct Stop {
+    /// Explanation shown to both the model and the user.
+    pub reason: String,
+}
+
+/// Returned by `after_command` to add a note for the model.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "note", deny_unknown_fields)]
+pub struct Note {
+    /// Note text placed above the command result the model reads.
+    pub text: String,
 }
 
 /// A model provider with one base URL, model list, and pricing source.

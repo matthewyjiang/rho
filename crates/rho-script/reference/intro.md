@@ -4,13 +4,35 @@ title: Extension reference
 
 <!-- Made by `cargo run -p rho-script --example extension_reference page`. Change `crates/rho-script/src/language.rs` or `crates/rho-script/reference/intro.md` instead. -->
 
-This page lists every declaration and option available in a model provider extension file. Command extensions, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
+This page lists every declaration and option available in an extension file. See [Experimental extensions](/integrations/extensions) for how command extensions work, and [Git host scripts](/integrations/forge-adapters#git-host-scripts) for `git_hosts`.
 
 Rho's built-in providers use this format; loading custom user provider files is not supported yet.
 
 Extension files are written in [Starlark](https://github.com/bazelbuild/starlark), a Python-like language. Every file starts with `extension()`. Rho reads that declaration without executing the file, so its arguments must be literal values (no expressions or calls to your own functions). Where a field takes a function, write its name, as in `read = read_limits` below.
 
-Write every field with its name. Only the first field of `level()` can go without it: `level(ReasoningLevel.OFF)`.
+Pass every argument by keyword; only the first argument of `level()`, `boolean()`, `number()`, `text()`, and `choice()` may be passed positionally (for example, `level(ReasoningLevel.OFF)`).
+
+A command extension with a setting:
+
+```python
+extension(
+    name = "Demo",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Show the branch in short Git status",
+    settings = {
+        "show_note": boolean("Explain changes to Git status", default = True),
+    },
+)
+
+def before_command(cmd):
+    if cmd.text == "git status --short":
+        return change("git status --short --branch")
+
+def after_command(cmd, result):
+    if cmd.changed and cmd.settings.show_note:
+        return note("Git status includes the branch")
+```
 
 A provider with an API key:
 

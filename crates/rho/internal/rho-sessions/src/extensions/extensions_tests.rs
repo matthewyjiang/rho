@@ -560,17 +560,21 @@ async fn a_command_pins_validated_settings_for_both_callbacks() {
     let home = dir.path().canonicalize().unwrap();
     fs::create_dir(home.join("extensions")).unwrap();
     let script = home.join("extensions/demo.star");
-    fs::write(&script,r#"extension(api="experimental-1", name="Demo",version="0.1.0",settings=[
-    setting(name="note",type="bool",default=True,description="Show a note"),
-    setting(name="format",type="string",default="short",description="Output format",choices=["short","full"]),
-    setting(name="offset",type="int",default=-1,description="Line offset"),
-])
+    fs::write(
+        &script,
+        r#"extension(api="experimental-1", name="Demo",version="0.1.0",settings={
+    "note": boolean("Show a note", default=True),
+    "format": choice(["short","full"], description="Output format", default="short"),
+    "offset": number("Line offset", default=-1),
+})
 def before_command(cmd):
-    if cmd.settings["note"]:
-        return change(cmd.text + "; printf " + cmd.settings["format"])
+    if cmd.settings.note:
+        return change(cmd.text + "; printf " + cmd.settings.format)
 def after_command(cmd, result):
-    return note(cmd.settings["format"] + str(cmd.settings["offset"]))
-"#).unwrap();
+    return note(cmd.settings.format + str(cmd.settings.offset))
+"#,
+    )
+    .unwrap();
     let entry = inventory::inspect(&home).unwrap().remove(0);
     set_enabled(&entry, /*enabled*/ true).unwrap();
     let path = home.join("state/extensions/user/demo/settings.toml");
@@ -653,23 +657,28 @@ fn unusable_settings_cannot_be_approved() {
     let home = dir.path().canonicalize().unwrap();
     let folder = home.join("extensions");
     fs::create_dir(&folder).unwrap();
-    let field = "setting(name='format', type='string', default='short', description='Style')";
+    let field = "'format': text('Style', default='short')";
     for (case, values) in [
         ("computed default", field.replace("'short'", "str(1)")),
         ("wrong type", field.replace("'short'", "1")),
+        ("no default", field.replace(", default='short'", "")),
         ("duplicate name", format!("{field},{field}")),
         (
+            "name that is no field",
+            field.replace("format", "log-format"),
+        ),
+        (
             "default outside choices",
-            field.replace(')', ",choices=['full'])"),
+            "'format': choice(['full'], description='Style', default='short')".into(),
         ),
         (
             "duplicate choice",
-            field.replace(')', ",choices=['short','short'])"),
+            "'format': choice(['short','short'], description='Style', default='short')".into(),
         ),
     ] {
         fs::write(
             folder.join("demo.star"),
-            HEADER.replace(')', &format!(",settings=[{values}])")),
+            HEADER.replace(')', &format!(",settings={{{values}}})")),
         )
         .unwrap();
         let entry = inventory::inspect(&home).unwrap().remove(0);

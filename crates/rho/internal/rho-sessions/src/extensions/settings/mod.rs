@@ -1,7 +1,7 @@
 //! Only overrides live in the user's home. The script and grant are never
 //! edited here; the same validation drives review, edits and command snapshots.
 mod declaration;
-pub(super) use declaration::declarations;
+pub(super) use declaration::declared;
 
 use crate::toml_text::document;
 use anyhow::{bail, ensure, Context, Result};

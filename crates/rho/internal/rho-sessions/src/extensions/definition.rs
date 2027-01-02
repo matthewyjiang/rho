@@ -4,15 +4,13 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_pull_requests::script::host::declared_hosts;
-use rho_script::declaration::{fields, functions, literal};
+use rho_script::{declaration::functions, AstModule};
 use rho_sdk::ProcessEnvironment;
-use starlark::syntax::{ast::Expr, AstModule};
 
 /// Names stand in lists, titles and questions. Rho's own have up to 18.
 const MAX_NAME_CHARS: usize = 64;
 const COMMAND_CALLBACKS: [&str; 3] = ["before_command", "after_command", "guard_command"];
 
-#[derive(Default)]
 pub struct Definition {
     pub guard: bool,
     pub api: String,
@@ -30,60 +28,34 @@ pub struct Definition {
 
 impl Definition {
     pub(super) fn read(ast: &AstModule) -> Result<Self> {
-        let mut definition = Self {
-            guard: functions(ast).any(|name| name == "guard_command"),
-            ..Self::default()
+        let said = rho_script::declared(ast)?;
+        ensure!(
+            said.providers.is_empty(),
+            "providers cannot be loaded from user extension files yet"
+        );
+        said.runs.iter().try_for_each(|name| program(name))?;
+        said.writes
+            .iter()
+            .try_for_each(|folder| log_folder(folder))?;
+        let settings = super::settings::declared(&said)?;
+        let names_variables = !said.env.is_empty();
+        let (git_hosts, env) = if said.git_hosts.is_empty() {
+            Default::default()
+        } else {
+            declared_hosts(ast)?
         };
-        let mut names_variables = false;
-        for (key, value) in fields(ast)? {
-            match key {
-                "api" => definition.api = literal(value)?.into(),
-                "name" => definition.name = literal(value)?.into(),
-                "version" => definition.version = literal(value)?.into(),
-                "description" => definition.description = literal(value)?.into(),
-                "settings" => definition.settings = super::settings::declarations(value)?,
-                "git_hosts" => (definition.git_hosts, definition.env) = declared_hosts(ast)?,
-                "env" => names_variables = true,
-                "runs" | "writes" => {
-                    let Expr::List(items) = &value.node else {
-                        bail!("{key} must be a list of strings")
-                    };
-                    for item in items {
-                        let text = literal(item)?;
-                        if key == "runs" {
-                            ensure!(
-                                !text.is_empty()
-                                    && text != "."
-                                    && text != ".."
-                                    && !text.contains(['/', '\\', ':', '\0']),
-                                "expected a program name, not a path"
-                            );
-                            definition.runs.push(text.to_owned());
-                        } else {
-                            let (base, relative) = text
-                                .split_once('/')
-                                .context("expected ~/folder or $VARIABLE/folder")?;
-                            ensure!(
-                                base == "~"
-                                    || base.strip_prefix('$').is_some_and(|v| !v.is_empty()
-                                        && v.chars()
-                                            .all(|c| c.is_ascii_alphanumeric() || c == '_')),
-                                "invalid log root"
-                            );
-                            ensure!(
-                                !relative.is_empty()
-                                    && Path::new(relative)
-                                        .components()
-                                        .all(|c| matches!(c, Component::Normal(_))),
-                                "expected a relative log folder"
-                            );
-                            definition.writes.push(text.to_owned());
-                        }
-                    }
-                }
-                _ => bail!("unknown extension field {key}"),
-            }
-        }
+        let definition = Self {
+            guard: functions(ast).any(|name| name == "guard_command"),
+            api: said.api,
+            name: said.name,
+            version: said.version,
+            description: said.description,
+            runs: said.runs,
+            writes: said.writes,
+            settings,
+            git_hosts,
+            env,
+        };
         ensure!(
             definition.api == "experimental-1",
             "expected api = \"experimental-1\""
@@ -135,4 +107,31 @@ impl Definition {
         }
         bail!("no declared log directory is available")
     }
+}
+
+fn program(name: &str) -> Result<()> {
+    ensure!(
+        !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0']),
+        "runs: {name:?} must be a program name, not a path"
+    );
+    Ok(())
+}
+
+fn log_folder(folder: &str) -> Result<()> {
+    let (base, relative) = folder
+        .split_once('/')
+        .with_context(|| format!("writes: {folder:?} must be ~/folder or $VARIABLE/folder"))?;
+    let is_variable = |name: &str| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    ensure!(
+        base == "~" || base.strip_prefix('$').is_some_and(is_variable),
+        "writes: {folder:?} must start with ~ or an environment variable"
+    );
+    let mut parts = Path::new(relative).components();
+    ensure!(
+        !relative.is_empty() && parts.all(|part| matches!(part, Component::Normal(_))),
+        "writes: {folder:?} must stay inside its base folder"
+    );
+    Ok(())
 }

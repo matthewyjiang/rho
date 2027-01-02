@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
 use crate::{
-    language::{Bar, Extension, CHOICES, THINGS},
+    language::{Ask, Bar, Change, Extension, Note, Shell, Stop, CHOICES, THINGS},
     things::one_of,
 };
 
@@ -66,7 +66,12 @@ pub struct ValueEntry {
 pub fn reference() -> Reference {
     let mut generator = SchemaSettings::draft2020_12().into_generator();
     generator.subschema_for::<Extension>();
+    generator.subschema_for::<Change>();
+    generator.subschema_for::<Ask>();
+    generator.subschema_for::<Stop>();
+    generator.subschema_for::<Note>();
     generator.subschema_for::<Bar>();
+    generator.subschema_for::<Shell>();
     let schemas = generator.definitions();
     let choice = |name: &str| {
         let values = schemas[name]["oneOf"].as_array().into_iter().flatten();
@@ -82,7 +87,9 @@ pub fn reference() -> Reference {
     };
     Reference {
         extension: THINGS.iter().map(|it| call(&it.name, schemas)).collect(),
-        functions: vec![call("bar", schemas)],
+        functions: ["change", "ask", "stop", "note", "bar"]
+            .map(|name| call(name, schemas))
+            .into(),
         choices: CHOICES.iter().map(|it| choice(it.name)).collect(),
     }
 }
@@ -143,6 +150,12 @@ fn kind(schema: &Json, schemas: &Map<String, Json>) -> String {
         Some("integer") => "whole number".into(),
         Some("number") => "number".into(),
         Some("boolean") => "True or False".into(),
+        Some("object") if schema["additionalProperties"].is_object() => {
+            format!(
+                "names, each with {}",
+                kind(&schema["additionalProperties"], schemas)
+            )
+        }
         Some("object") => "fields as JSON".into(),
         Some("array") => format!("list of {}", kind(&schema["items"], schemas)),
         _ => unreachable!("no words for {schema}"),

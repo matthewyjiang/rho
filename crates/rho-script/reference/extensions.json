@@ -26,13 +26,48 @@
           "name": "description",
           "kind": "text",
           "doc": "Short one-sentence summary of what the extension does.",
-          "required": true
+          "required": false,
+          "default": ""
         },
         {
           "name": "providers",
           "kind": "list of provider()",
           "doc": "The model providers it adds.",
-          "required": true
+          "required": false
+        },
+        {
+          "name": "runs",
+          "kind": "list of text",
+          "doc": "Programs this extension's functions may start with `run()`, by name; they run with your permissions, without asking first.",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "writes",
+          "kind": "list of text",
+          "doc": "Fallback folders `append_log()` may write to, such as `\"~/.logs/projects\"` or `\"$LOG_HOME/projects\"`; Rho uses the first whose base is set.",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "settings",
+          "kind": "names, each with boolean(), number(), text() or choice()",
+          "doc": "Dictionary of user-configurable settings keyed by name, read in callbacks as `cmd.settings.show_note`.",
+          "required": false
+        },
+        {
+          "name": "git_hosts",
+          "kind": "fields as JSON",
+          "doc": "Git hosts this extension connects to; see [Git host scripts](/integrations/forge-adapters#git-host-scripts).",
+          "required": false,
+          "default": {}
+        },
+        {
+          "name": "env",
+          "kind": "list of text",
+          "doc": "Environment variable names passed from your login environment to declared programs; requires `git_hosts`.",
+          "required": false,
+          "default": []
         }
       ]
     },
@@ -389,9 +424,135 @@
           "required": true
         }
       ]
+    },
+    {
+      "name": "boolean",
+      "doc": "Boolean setting (`True` or `False`).",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Short description explaining what the setting does.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "True or False",
+          "doc": "Default value used until the user overrides it; required.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "number",
+      "doc": "Whole number setting (signed 64-bit integer).",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Short description explaining what the setting does.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "whole number",
+          "doc": "Default value used until the user overrides it; required.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "text",
+      "doc": "Text setting.",
+      "fields": [
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Short description explaining what the setting does.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "text",
+          "doc": "Default value used until the user overrides it; required.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "choice",
+      "doc": "String setting limited to a fixed list of values.",
+      "fields": [
+        {
+          "name": "values",
+          "kind": "list of text",
+          "doc": "Non-empty list of distinct string options to choose from, such as `[\"short\", \"full\"]`.",
+          "required": true
+        },
+        {
+          "name": "description",
+          "kind": "text",
+          "doc": "Short description explaining what the setting does.",
+          "required": true
+        },
+        {
+          "name": "default",
+          "kind": "text",
+          "doc": "Default value used until the user overrides it; required.",
+          "required": true
+        }
+      ]
     }
   ],
   "functions": [
+    {
+      "name": "change",
+      "doc": "Returned by `before_command` to replace the command.",
+      "fields": [
+        {
+          "name": "text",
+          "kind": "text",
+          "doc": "Replacement command text to run.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "ask",
+      "doc": "Returned by `guard_command` to require human approval.",
+      "fields": [
+        {
+          "name": "reason",
+          "kind": "text",
+          "doc": "Explanation shown to the user alongside the command.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "stop",
+      "doc": "Returned by `guard_command` to block the command.",
+      "fields": [
+        {
+          "name": "reason",
+          "kind": "text",
+          "doc": "Explanation shown to both the model and the user.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "note",
+      "doc": "Returned by `after_command` to add a note for the model.",
+      "fields": [
+        {
+          "name": "text",
+          "kind": "text",
+          "doc": "Note text placed above the command result the model reads.",
+          "required": true
+        }
+      ]
+    },
     {
       "name": "bar",
       "doc": "One usage bar shown in `/limits`.",
@@ -515,6 +676,20 @@
         {
           "name": "PastThinking.CONTENT",
           "doc": "In a `thinking` part at the start of the message's `content`, as on Mistral."
+        }
+      ]
+    },
+    {
+      "name": "Shell",
+      "doc": "Shell running the command, available as `cmd.shell`.",
+      "values": [
+        {
+          "name": "Shell.BASH",
+          "doc": "Bash (Linux and macOS)."
+        },
+        {
+          "name": "Shell.POWERSHELL",
+          "doc": "PowerShell (Windows)."
         }
       ]
     }

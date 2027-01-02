@@ -1,27 +1,22 @@
-//! What a command extension's functions are asked, and the functions only
-//! they have.
+//! What a command extension's functions are asked.
 use super::{log, run, settings, Definition, Invocation};
-use crate::session_secrets::SecretFilter;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use futures_util::FutureExt as _;
-use rho_script::{json::to_json_text, Argument, AstModule, Question, Run, Script, Unanswered};
+use rho_script::{
+    language::{Ask, Change, Note, Shell, Stop},
+    Argument, AstModule, Call, Globals, Log, Question, Run, Script, Unanswered,
+};
 use rho_sdk::{CancellationToken, ProcessEnvironment};
 use rho_tools::CommandResult;
 use serde_json::{json, Map, Value as Json};
-use starlark::{
-    environment::{Globals, GlobalsBuilder},
-    eval::Evaluator,
-    starlark_module,
-    values::{list::ListRef, none::NoneType, Value},
-};
 use std::{
-    sync::{Arc, LazyLock, OnceLock},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
 // Same tripwire as the rewrite hook: RTK 1.1 took 29–42 ms per invocation.
 pub(super) const DEADLINE: Duration = Duration::from_secs(2);
-static GLOBALS: LazyLock<Globals> = LazyLock::new(|| rho_script::globals(api));
+static GLOBALS: LazyLock<Globals> = LazyLock::new(|| rho_script::globals(rho_script::command));
 
 pub(super) struct Loaded {
     pub definition: Definition,
@@ -33,51 +28,6 @@ pub(super) struct Reply {
     pub text: Option<String>,
     pub guard: Option<Guard>,
     pub log_error: Option<anyhow::Error>,
-}
-
-/// What `after_command` asked to log. Nothing is written before it returned.
-struct Log {
-    secrets: SecretFilter,
-    asked: OnceLock<(String, String)>,
-}
-
-#[starlark_module]
-fn api(builder: &mut GlobalsBuilder) {
-    fn change<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        Ok(eval.heap().alloc(("change", text)))
-    }
-    fn ask<'v>(reason: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        Ok(eval.heap().alloc(("ask", reason)))
-    }
-    fn stop<'v>(reason: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        Ok(eval.heap().alloc(("stop", reason)))
-    }
-    fn note<'v>(text: &str, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
-        Ok(eval.heap().alloc(("note", text)))
-    }
-    fn append_log<'v>(
-        directory: &str,
-        records: Value<'v>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
-        let log: &Log = rho_script::state(eval).context("append_log needs after_command")?;
-        let mut text = String::new();
-        let limit = rho_script::EngineLimits::default().max_heap_bytes;
-        for value in ListRef::from_value(records)
-            .context("expected a list of log records")?
-            .iter()
-        {
-            text.push_str(&to_json_text(
-                value,
-                limit.saturating_sub(text.len()),
-                Some(&log.secrets),
-            )?);
-            text.push('\n');
-        }
-        let first = log.asked.set((directory.to_owned(), text)).is_ok();
-        ensure!(first, "append_log takes all records in one call");
-        Ok(NoneType)
-    }
 }
 
 impl Loaded {
@@ -147,6 +97,21 @@ pub(super) enum Guard {
     Stop(String),
 }
 
+impl Guard {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Ask(reason) | Self::Stop(reason) => reason,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GuardAnswer {
+    Ask(Ask),
+    Stop(Stop),
+}
+
 pub(super) enum Stage {
     Before,
     Guard,
@@ -163,26 +128,24 @@ impl Configured {
         cancelled: &CancellationToken,
     ) -> Result<Reply> {
         let (name, expected) = match stage {
-            Stage::After(_) => ("after_command", "note"),
-            Stage::Before => ("before_command", "change"),
-            Stage::Guard => ("guard_command", "ask or stop"),
+            Stage::After(_) => ("after_command", "note(text)"),
+            Stage::Before => ("before_command", "change(text)"),
+            Stage::Guard => ("guard_command", "ask(reason), stop(reason)"),
         };
         if !self.script.script.has(name) {
             return Ok(Reply::default());
         }
-        let mut arguments = vec![Argument::Fields(self.command(&input, text, changed)?)];
+        let mut arguments = vec![self.command(&input, text, changed)?];
         let mut log = None;
         if let Stage::After(result) = stage {
-            arguments.push(Argument::Fields(Map::from_iter([
-                ("output_bytes".to_owned(), json!(result.output_bytes)),
-                ("failed".to_owned(), json!(result.failed)),
-                ("finished".to_owned(), json!(result.finished)),
-                ("id".to_owned(), json!(uuid::Uuid::new_v4().to_string())),
-            ])));
-            log = Some(Arc::new(Log {
-                secrets: input.secrets.clone(),
-                asked: OnceLock::new(),
-            }));
+            let id = uuid::Uuid::new_v4().to_string();
+            arguments.push(Argument::Fields(vec![
+                ("output_bytes", Argument::Data(json!(result.output_bytes))),
+                ("failed", Argument::Data(json!(result.failed))),
+                ("finished", Argument::Data(json!(result.finished))),
+                ("id", Argument::Data(json!(id))),
+            ]));
+            log = Some(Arc::new(Log::new(input.secrets.clone())));
         }
         let (script, asked) = (self.script.clone(), input.clone());
         let runner = move |run| {
@@ -197,24 +160,35 @@ impl Configured {
             Unanswered::Broken(error) => error,
             Unanswered::Said(..) | Unanswered::TimedOut => anyhow!("{unanswered:?}"),
         })?;
-        let answer: Option<(String, String)> = serde_json::from_str(&answer)
-            .map_err(|_| anyhow!("{name} must return {expected}(text) or None"))?;
+        let wrong = |_| anyhow!("{name} must return {expected} or None");
         let mut reply = Reply::default();
-        if let Some((tag, text)) = answer {
-            ensure!(
-                !text.trim().is_empty() && !text.contains('\0'),
-                "invalid {expected} text"
-            );
-            match (name, tag.as_str()) {
-                ("guard_command", "ask") => reply.guard = Some(Guard::Ask(text)),
-                ("guard_command", "stop") => reply.guard = Some(Guard::Stop(text)),
-                (_, tag) if tag == expected => reply.text = Some(text),
-                _ => bail!("{name} must return {expected}(text) or None"),
+        let text = match name {
+            "guard_command" => {
+                let answer: Option<GuardAnswer> = serde_json::from_str(&answer).map_err(wrong)?;
+                reply.guard = answer.map(|answer| match answer {
+                    GuardAnswer::Ask(Ask { reason }) => Guard::Ask(reason),
+                    GuardAnswer::Stop(Stop { reason }) => Guard::Stop(reason),
+                });
+                reply.guard.as_ref().map(Guard::reason)
             }
-        }
+            "after_command" => {
+                let answer: Option<Call<Note>> = serde_json::from_str(&answer).map_err(wrong)?;
+                reply.text = answer.map(|Call(note)| note.text);
+                reply.text.as_deref()
+            }
+            _ => {
+                let answer: Option<Call<Change>> = serde_json::from_str(&answer).map_err(wrong)?;
+                reply.text = answer.map(|Call(change)| change.text);
+                reply.text.as_deref()
+            }
+        };
+        ensure!(
+            text.is_none_or(|text| !text.trim().is_empty() && !text.contains('\0')),
+            "{name} returned empty text or text containing a NUL character"
+        );
         // A valid note describes a command that already ran. A failed log
         // write must not suppress it or turn it into an invocation failure.
-        if let Some((directory, records)) = log.as_ref().and_then(|log| log.asked.get()) {
+        if let Some((directory, records)) = log.as_ref().and_then(|log| log.asked()) {
             if let Some(preview) = &input.preview {
                 ensure!(
                     !self.script.definition.writes.is_empty(),
@@ -230,7 +204,7 @@ impl Configured {
     }
 
     /// `cmd`, as every callback gets it.
-    fn command(&self, input: &Invocation, text: &str, changed: bool) -> Result<Map<String, Json>> {
+    fn command(&self, input: &Invocation, text: &str, changed: bool) -> Result<Argument> {
         let environment = &input.command.environment;
         let env: Map<String, Json> = match environment {
             ProcessEnvironment::Explicit { variables } => variables
@@ -250,14 +224,19 @@ impl Configured {
             .iter()
             .map(|(name, value)| Ok((name.clone(), serde_json::to_value(value)?)))
             .collect::<Result<Map<_, _>>>()?;
-        let shell = if cfg!(windows) { "powershell" } else { "bash" };
-        Ok(Map::from_iter([
-            ("settings".to_owned(), Json::Object(settings)),
-            ("text".to_owned(), json!(text)),
-            ("shell".to_owned(), json!(shell)),
-            ("cwd".to_owned(), json!(input.command.cwd.to_string_lossy())),
-            ("env".to_owned(), Json::Object(env)),
-            ("changed".to_owned(), json!(changed)),
+        let shell = if cfg!(windows) {
+            Shell::Powershell
+        } else {
+            Shell::Bash
+        };
+        let cwd = input.command.cwd.to_string_lossy();
+        Ok(Argument::Fields(vec![
+            ("settings", Argument::Named(settings)),
+            ("text", Argument::Data(json!(text))),
+            ("shell", Argument::Data(json!(shell))),
+            ("cwd", Argument::Data(json!(cwd))),
+            ("env", Argument::Data(Json::Object(env))),
+            ("changed", Argument::Data(json!(changed))),
         ]))
     }
 }
