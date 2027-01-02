@@ -12,7 +12,7 @@ use rho_daemon_link::daemon_client::{Daemon, DaemonError, Link};
 
 /// Why nothing works in this window any more: the daemon is newer than this
 /// rho, most often because rho was updated while the window was open.
-const OLDER_WINDOW: &str = "this window is running an older Rho; close it and run `rho --continue` to resume, or update this copy if it wasn't updated";
+const OLDER_WINDOW: &str = "this window is running an older Rho; exit and run the resume command it prints, or update this copy if it wasn't updated";
 
 /// The line for `what` having failed with `error`. A newer daemon refuses
 /// whatever this rho asks, so its reason stands alone.

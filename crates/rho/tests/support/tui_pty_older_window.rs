@@ -38,7 +38,8 @@ async fn refuse_all(daemon: UnixListener) {
 }
 
 // Covers: a window left open across an update to a newer protocol says what to
-// do once, not again for the message sent after it, which stays typed.
+// do once, not again for a command or a message after it, and the message stays
+// typed.
 // Owner: interactive TUI as a daemon client
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_window_older_than_its_daemon_says_so_once_and_keeps_the_message() {
@@ -63,6 +64,7 @@ async fn a_window_older_than_its_daemon_says_so_once_and_keeps_the_message() {
     tokio::spawn(refuse_all(UnixListener::bind(socket).unwrap()));
     tui.wait_for_text(REFUSED, WAIT).unwrap();
 
+    tui.submit_text("/new").unwrap();
     tui.type_text("after").unwrap();
     tui.wait_for_text("> after", WAIT).unwrap();
     tui.settle_plain_text_input();

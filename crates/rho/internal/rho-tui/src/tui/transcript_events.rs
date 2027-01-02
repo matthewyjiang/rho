@@ -9,6 +9,7 @@ use rho_sessions::presentation::view_model_event::ViewModelEvent;
 
 use super::{
     activity::{ActivityPhase, ProviderRetryHint},
+    daemon_failure::failed,
     App, Entry, StreamKind, ToolEntry,
 };
 
@@ -263,8 +264,9 @@ impl App {
         }
     }
 
-    /// Inserts `error`, unless it is the last thing shown.
-    pub(super) fn insert_error_once(&mut self, error: String) {
+    /// Says that `what` failed with `error`, unless the last line does.
+    pub(super) fn insert_failure(&mut self, what: &str, error: &anyhow::Error) {
+        let error = failed(what, error);
         if !matches!(self.chat.last(), Some(Entry::Error(last)) if *last == error) {
             self.insert_entry(&Entry::Error(error));
         }

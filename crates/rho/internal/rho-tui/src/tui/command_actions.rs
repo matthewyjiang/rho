@@ -3,7 +3,7 @@ use crate::tui::DefaultTerminal;
 use super::{
     command_palette::slash_command_args,
     daemon_gate::{command_route, CommandRoute},
-    App, ChatMedia, CommandId, CommandInvocation, Entry, PasteSegment, TurnPrompt,
+    App, ChatMedia, CommandId, CommandInvocation, PasteSegment, TurnPrompt,
 };
 
 /// Fully-owned composer state transferred to a slash command.
@@ -184,9 +184,7 @@ impl App {
             )
             .await
         {
-            self.insert_entry(&Entry::Error(format!(
-                "could not start new session: {error:#}"
-            )));
+            self.insert_failure("could not start new session", &error);
         }
         Ok(())
     }
