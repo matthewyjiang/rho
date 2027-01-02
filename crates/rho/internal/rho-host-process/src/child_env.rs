@@ -66,23 +66,12 @@ pub fn real_home(rho_home: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(rho_home)
 }
 
-/// This process's rho home, as the daemon's spawner pins it: canonical, so
-/// it names the same directory from a child's working directory, and created
-/// first when it is missing. `None` when it does not resolve; only a nested
-/// `rho` reads it, so that keeps no child from starting.
-pub fn rho_home() -> Option<PathBuf> {
-    rho_other_agents::paths::rho_dir()
-        .ok()
-        .and_then(|home| real_home(&home).ok())
-}
-
 /// Clears the child environment and installs only the base names that `read`
-/// finds, such as a session's (see [`rho_other_agents::ambient::Ambient`]).
-/// A base name `read` does not find is absent from the child, never invented.
+/// finds, such as a session's. A base name `read` does not find is absent
+/// from the child, never invented.
 ///
-/// Then sets `RHO_HOME` to `rho_home` (callers pass [`rho_home`]; `None`
-/// leaves it unset) and passes on the `XDG_RUNTIME_DIR` `read` finds, which
-/// together locate the daemon serving the session, so a nested `rho` reaches
+/// Then sets `RHO_HOME` to `rho_home` (`None` leaves it unset) and passes on
+/// the `XDG_RUNTIME_DIR` `read` finds, which together locate the daemon serving the session, so a nested `rho` reaches
 /// it rather than the daemon of the default home or runtime directory. A
 /// client whose `XDG_RUNTIME_DIR` differs from the daemon's could not have
 /// reached it, so the session's is the daemon's.
@@ -101,15 +90,22 @@ where
     }
 }
 
+/// Whether a variable set as `set` is the one named `name`: on Windows,
+/// which ignores case in names, `Path` is `PATH`; elsewhere names must be
+/// equal. Only ASCII case is folded, enough for every name rho reads.
+pub fn same_name(set: &str, name: &str) -> bool {
+    if cfg!(windows) {
+        set.eq_ignore_ascii_case(name)
+    } else {
+        set == name
+    }
+}
+
 /// Drop named variables using the same comparison as the client environment.
 pub fn without_names(environment: ClientEnvironment, excluded: &[&str]) -> ClientEnvironment {
     environment
         .into_iter()
-        .filter(|(name, _)| {
-            !excluded
-                .iter()
-                .any(|key| rho_other_agents::client_variables::same_name(name, key))
-        })
+        .filter(|(name, _)| !excluded.iter().any(|key| same_name(name, key)))
         .collect()
 }
 

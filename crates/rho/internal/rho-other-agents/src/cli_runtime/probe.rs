@@ -3,16 +3,17 @@
 //! Short timeout, capped stdout/stderr, and kill-on-timeout. Callers own
 //! program-specific exit interpretation and output parsing.
 
-use std::{io, process::Stdio, time::Duration};
+use std::{io, time::Duration};
 
+use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-use super::{CliExecutable, CliExecutableError, OwnedChild};
+use super::{CliExecutable, CliExecutableError};
 use crate::ambient::Ambient;
 
-/// Hard cap for each of stdout and stderr on a probe.
+/// Most a probe may print to stdout, and how much of the end of its stderr is
+/// kept.
 pub const PROBE_OUTPUT_CAP_BYTES: usize = 64 * 1024;
 
 /// Captured stdout/stderr from a bounded probe, including non-zero exits.
@@ -43,12 +44,8 @@ pub enum ProbeError {
     },
     #[error("`{program}` timed out after {timeout:?}")]
     Timeout { program: String, timeout: Duration },
-    #[error("`{program}` produced more than {cap} bytes of {stream}")]
-    OutputTooLarge {
-        program: String,
-        stream: &'static str,
-        cap: usize,
-    },
+    #[error("`{program}` produced more than {cap} bytes of stdout")]
+    OutputTooLarge { program: String, cap: usize },
     #[error("`{program}` cannot be invoked safely: {source}")]
     Invocation {
         program: String,
@@ -101,113 +98,30 @@ pub async fn run_bounded_command_with_timeout(
     program: String,
     timeout: Duration,
 ) -> Result<BoundedOutput, ProbeError> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    // Owns the whole process tree: an npm shim or an adapter starts the real
-    // CLI as a child, which outlives a kill of the shim alone.
-    let mut child =
-        OwnedChild::spawn(command).map_err(|source| map_spawn_error(&program, source))?;
-
-    let stdout = child.stdout();
-    let stderr = child.stderr();
-
-    let collect = async {
-        let stdout_task = async {
-            match stdout {
-                Some(pipe) => read_capped(pipe, PROBE_OUTPUT_CAP_BYTES).await,
-                None => Ok(Vec::new()),
-            }
-        };
-        let stderr_task = async {
-            match stderr {
-                Some(pipe) => read_capped(pipe, PROBE_OUTPUT_CAP_BYTES).await,
-                None => Ok(Vec::new()),
-            }
-        };
-        let (stdout, stderr) = tokio::join!(stdout_task, stderr_task);
-        let stdout = map_capped_read(stdout, &program, "stdout")?;
-        let stderr = map_capped_read(stderr, &program, "stderr")?;
-        let status = child.wait().await.map_err(|source| ProbeError::Spawn {
-            program: program.clone(),
-            source,
-        })?;
-        Ok::<BoundedOutput, ProbeError>(BoundedOutput {
-            status,
-            stdout,
-            stderr,
-        })
+    command.kill_on_drop(true);
+    let caps = OutputCaps {
+        stdout: PROBE_OUTPUT_CAP_BYTES,
+        stderr_tail: PROBE_OUTPUT_CAP_BYTES,
     };
-
-    match tokio::time::timeout(timeout, collect).await {
-        Ok(result) => result,
-        Err(_) => {
-            child
-                .terminate_and_wait()
-                .await
-                .map_err(|source| ProbeError::Spawn {
-                    program: program.clone(),
-                    source,
-                })?;
-            Err(ProbeError::Timeout { program, timeout })
-        }
-    }
-}
-
-/// Bounded-read failure: I/O errors stay distinct from the hard size cap.
-enum CappedReadError {
-    Io(io::Error),
-    TooLarge,
-}
-
-async fn read_capped<R>(mut reader: R, cap: usize) -> Result<Vec<u8>, CappedReadError>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut buffer = Vec::new();
-    let mut chunk = [0_u8; 2048];
-    loop {
-        let read = reader.read(&mut chunk).await.map_err(CappedReadError::Io)?;
-        if read == 0 {
-            return Ok(buffer);
-        }
-        if buffer.len().saturating_add(read) > cap {
-            return Err(CappedReadError::TooLarge);
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
-}
-
-fn map_capped_read(
-    result: Result<Vec<u8>, CappedReadError>,
-    program: &str,
-    stream: &'static str,
-) -> Result<Vec<u8>, ProbeError> {
-    match result {
-        Ok(bytes) => Ok(bytes),
-        Err(CappedReadError::TooLarge) => Err(ProbeError::OutputTooLarge {
-            program: program.into(),
-            stream,
+    // Kills the whole process tree at the timeout too: an npm shim or an
+    // adapter starts the real CLI as a child, which outlives a kill of the
+    // shim alone.
+    let run = supervised_output_capped(&mut command, Vec::new(), caps);
+    match tokio::time::timeout(timeout, run).await {
+        Ok(Ok(output)) => Ok(BoundedOutput {
+            status: output.status,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        }),
+        Ok(Err(CappedError::TooLong)) => Err(ProbeError::OutputTooLarge {
+            program,
             cap: PROBE_OUTPUT_CAP_BYTES,
         }),
-        Err(CappedReadError::Io(source)) => Err(ProbeError::Spawn {
-            program: program.into(),
-            source,
-        }),
-    }
-}
-
-fn map_spawn_error(program: &str, source: io::Error) -> ProbeError {
-    if source.kind() == io::ErrorKind::NotFound {
-        ProbeError::BinaryMissing
-    } else {
-        ProbeError::Spawn {
-            program: program.into(),
-            source,
+        Ok(Err(CappedError::Io(source))) if source.kind() == io::ErrorKind::NotFound => {
+            Err(ProbeError::BinaryMissing)
         }
+        Ok(Err(CappedError::Io(source))) => Err(ProbeError::Spawn { program, source }),
+        Err(_) => Err(ProbeError::Timeout { program, timeout }),
     }
 }
 

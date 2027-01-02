@@ -515,7 +515,7 @@ async fn establish_session(
                 env_from_env,
                 secrets,
                 environment,
-                rho_host_process::child_env::rho_home().as_deref(),
+                rho_other_agents::paths::rho_home().as_deref(),
             )?;
             // Servers and anything they launch must not take over the TUI's terminal.
             #[cfg(unix)]

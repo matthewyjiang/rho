@@ -71,7 +71,6 @@ use tokio_tungstenite::{
 };
 
 use rho_daemon_link::daemon::Opener;
-use rho_other_agents::client_variables;
 use rho_sessions::{caller_context::SESSION_ID_ENV, workspace::TRUST_PROJECT_HOOKS_ENV};
 
 /// Frames queued toward one WebSocket client before the bridge stops reading
@@ -897,7 +896,7 @@ pub(crate) fn host_environment(process: ClientEnvironment) -> Map<String, Value>
         .filter(|(name, _)| {
             [TRUST_PROJECT_HOOKS_ENV, SESSION_ID_ENV]
                 .iter()
-                .all(|dropped| !client_variables::same_name(name, dropped))
+                .all(|dropped| !rho_host_process::child_env::same_name(name, dropped))
         })
         .map(|(name, value)| (name, Value::String(value)))
         .collect()

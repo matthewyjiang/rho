@@ -13,6 +13,7 @@ test-support = ["dep:rho-tui-pty"]
 rho-tui-pty = { path = "../../../rho-tui-pty", optional = true }
 rho-atomic-file = { path = "../rho-atomic-file" }
 rho-git = { path = "../rho-git" }
+rho-host-process = { path = "../rho-host-process" }
 rho-local-ipc = { path = "../rho-local-ipc" }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
 rho-providers = { path = "../../../rho-providers", default-features = false }

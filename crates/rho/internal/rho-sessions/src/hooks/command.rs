@@ -72,7 +72,7 @@ pub async fn run_hook(
     let mut command = build_command(
         hook,
         environment,
-        rho_host_process::child_env::rho_home().as_deref(),
+        rho_other_agents::paths::rho_home().as_deref(),
     );
     // Of the decision, the first bytes matter: one that is too long is
     // rejected. Of the error output the closing lines do, and with more than
