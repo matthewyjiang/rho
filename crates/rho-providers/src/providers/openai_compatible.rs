@@ -6,7 +6,7 @@ use std::{future::Future, sync::Arc};
 pub(crate) use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use crate::{
-    auth::account_token::AccountAuthManager,
+    auth::account_token::{AccessToken, AccountAuthManager},
     auth::credential_command::{CommandAuth, IssuedCredential},
     auth::ollama_device::OllamaDeviceKey,
     auth::renewal,
@@ -251,9 +251,14 @@ impl OpenAiCompatibleProvider {
         body: &ChatRequest<'_>,
         auth: RequestAuth<'_>,
     ) -> Result<reqwest::Response, ModelError> {
-        let endpoint = format!("{}/chat/completions", self.api_base.trim_end_matches('/'));
+        let token_base = match &auth {
+            RequestAuth::Account(token) => token.api_base.as_deref(),
+            RequestAuth::None | RequestAuth::Bearer(_) | RequestAuth::OllamaDevice(_) => None,
+        };
+        let base = crate::provider::request_base(self.provider, &self.api_base, token_base);
+        let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
         let (url, authorization) = match &auth {
-            RequestAuth::None | RequestAuth::Bearer(_) => (endpoint, None),
+            RequestAuth::None | RequestAuth::Bearer(_) | RequestAuth::Account(_) => (endpoint, None),
             RequestAuth::OllamaDevice(key) => {
                 let url = url::Url::parse(&endpoint).map_err(|error| {
                     ModelError::InvalidResponse(format!("invalid chat completions URL: {error}"))
@@ -270,7 +275,7 @@ impl OpenAiCompatibleProvider {
         );
         match auth {
             RequestAuth::None => {}
-            RequestAuth::Bearer(token) => {
+            RequestAuth::Bearer(token) | RequestAuth::Account(AccessToken { token, .. }) => {
                 request = request.bearer_auth(token);
             }
             RequestAuth::OllamaDevice(_) => {
@@ -287,6 +292,7 @@ impl OpenAiCompatibleProvider {
 enum RequestAuth<'a> {
     None,
     Bearer(&'a str),
+    Account(&'a AccessToken),
     OllamaDevice(&'a OllamaDeviceKey),
 }
 
@@ -295,9 +301,9 @@ trait RefreshableCredential: Send + Sync {
     fn request_auth(&self) -> RequestAuth<'_>;
 }
 
-impl RefreshableCredential for String {
+impl RefreshableCredential for AccessToken {
     fn request_auth(&self) -> RequestAuth<'_> {
-        RequestAuth::Bearer(self)
+        RequestAuth::Account(self)
     }
 }
 

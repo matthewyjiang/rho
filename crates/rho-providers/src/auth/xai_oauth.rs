@@ -7,8 +7,8 @@ use url::Url;
 use crate::{credentials::XaiTokens, model::TransportError};
 
 use super::device_code::{
-    poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollHttp,
-    DevicePollOutcome, DevicePollRequest, DevicePollStep, FirstPoll,
+    poll_device_token, standard_device_poll_step, DeviceCodeResponse,
+    DevicePollOutcome, DevicePollRequest, DevicePollStep,
 };
 use super::loopback::{
     accept_on, bind_loopback, pkce_challenge, random_token, wait_for_sign_in, CallbackWaitError,
@@ -342,8 +342,6 @@ async fn complete_xai_device_login_with_endpoint(
             extra_headers: &[],
             expires_in: login.expires_in,
             interval: login.interval,
-            first_poll: FirstPoll::Immediate,
-            http: DevicePollHttp::Json,
         },
         |status, body: TokenResponse| {
             if status.is_success() {

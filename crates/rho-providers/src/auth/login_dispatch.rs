@@ -4,10 +4,10 @@ use crate::{
     auth::{
         account_login::{self, AccountError},
         account_token::AccountSignIn,
-        browser, browser_key, codex_oauth, github_copilot_device, ollama_device, xai_oauth,
+        browser, browser_key, codex_oauth, ollama_device, xai_oauth,
     },
     credentials::{
-        self, AccountTokens, CodexTokens, CredentialResult, CredentialStore, GitHubCopilotTokens,
+        self, AccountTokens, CodexTokens, CredentialResult, CredentialStore,
         XaiTokens,
     },
     provider::{self, AuthMode, BrowserKeyLogin, ProviderAuthKind, ResolvedProviderProfile},
@@ -126,9 +126,6 @@ impl CompletedAuthentication {
     pub fn save(self, store: &dyn CredentialStore) -> CredentialResult<()> {
         match self.credentials {
             LoginCredentials::Codex(tokens) => credentials::save_codex_tokens(store, &tokens),
-            LoginCredentials::GithubCopilot(tokens) => {
-                credentials::save_github_copilot_tokens(store, &tokens)
-            }
             LoginCredentials::Account(sign_in, tokens) => sign_in.save(store, &tokens),
             LoginCredentials::BrowserKey { account, key } => store.set_secret(account, &key),
             LoginCredentials::Xai(tokens) => credentials::save_xai_tokens(store, &tokens),
@@ -144,7 +141,6 @@ impl std::fmt::Debug for CompletedAuthentication {
 
 enum LoginCredentials {
     Codex(CodexTokens),
-    GithubCopilot(GitHubCopilotTokens),
     Account(&'static AccountSignIn, AccountTokens),
     BrowserKey { account: &'static str, key: String },
     Xai(XaiTokens),
@@ -164,9 +160,6 @@ impl ProviderAuthentication {
             }
             ProviderAuthKind::CodexOAuth { .. } => AuthenticationMethod::Interactive {
                 provider_label: "Codex",
-            },
-            ProviderAuthKind::GithubCopilotDevice { .. } => AuthenticationMethod::Interactive {
-                provider_label: "GitHub Copilot",
             },
             ProviderAuthKind::Account(sign_in) => AuthenticationMethod::Interactive {
                 provider_label: sign_in.name,
@@ -191,7 +184,6 @@ impl ProviderAuthentication {
             matches!(
                 profile.auth_kind(),
                 ProviderAuthKind::CodexOAuth { .. }
-                    | ProviderAuthKind::GithubCopilotDevice { .. }
                     | ProviderAuthKind::Account(_)
                     | ProviderAuthKind::XaiOAuth { .. }
                     | ProviderAuthKind::OllamaDeviceKey { .. }
@@ -200,7 +192,7 @@ impl ProviderAuthentication {
     }
 
     /// Headless sessions prefer device-code when the provider actually has both
-    /// grants. GitHub, Ollama and [`ProviderAuthKind::Account`] are always their
+    /// grants. Ollama and [`ProviderAuthKind::Account`] are always their
     /// device/URL flow;
     /// a [`ProviderAuthKind::BrowserKey`] is always the browser grant.
     pub fn preferred_mode(
@@ -241,7 +233,6 @@ impl ProviderAuthentication {
                 return Err(AuthenticationError::NotInteractive(provider_or_auth.into()));
             }
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,
-            ProviderAuthKind::GithubCopilotDevice { .. } => start_github_copilot().await?,
             ProviderAuthKind::Account(sign_in) => start_account(sign_in).await?,
             ProviderAuthKind::XaiOAuth { .. } => start_xai(mode).await?,
             ProviderAuthKind::OllamaDeviceKey { .. } => start_ollama_device(store).await?,
@@ -458,28 +449,6 @@ async fn start_codex(mode: InteractiveLoginMode) -> Result<StartedLogin, Authent
                 .await
                 .map(|tokens| CompletedAuthentication {
                     credentials: LoginCredentials::Codex(tokens),
-                })
-                .map_err(flow_error)
-        })),
-    })
-}
-
-async fn start_github_copilot() -> Result<StartedLogin, AuthenticationError> {
-    let login = github_copilot_device::start_github_copilot_device_login()
-        .await
-        .map_err(flow_error)?;
-    Ok(StartedLogin {
-        provider_label: "GitHub Copilot",
-        prompt: device_prompt(
-            login.verification_uri.clone(),
-            login.user_code.clone(),
-            login.verification_uri_complete.clone(),
-        ),
-        completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
-            github_copilot_device::complete_github_copilot_device_login(login)
-                .await
-                .map(|tokens| CompletedAuthentication {
-                    credentials: LoginCredentials::GithubCopilot(tokens),
                 })
                 .map_err(flow_error)
         })),

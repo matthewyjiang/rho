@@ -7,8 +7,6 @@ mod browser_key;
 pub mod codex_oauth;
 pub mod credential_command;
 mod device_code;
-pub mod github_copilot_device;
-pub mod github_copilot_token;
 pub mod key_entry;
 pub mod login_dispatch;
 pub mod login_prompt;

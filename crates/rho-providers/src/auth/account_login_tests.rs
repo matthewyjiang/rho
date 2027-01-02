@@ -9,6 +9,7 @@ fn sign_in(url: &str) -> AccountSignIn {
         account: "provider:example:tokens",
         missing_message: "missing example",
         client_id: "example-client",
+        scope: None,
         device_url: url,
         token_url: url,
         key: None,
@@ -142,11 +143,8 @@ fn debug_redacts_device_codes_and_complete_uri() {
 #[tokio::test]
 async fn an_answer_without_a_key_says_where_to_set_up_the_plan() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let key = AccountKey {
-        url: format!("http://{}/key", listener.local_addr().unwrap()),
-        headers: Default::default(),
-        lasts: 60,
-    };
+    let muse = AccountSignIn::find("meta-muse").unwrap().key.unwrap();
+    let key = muse.at(format!("http://{}/key", listener.local_addr().unwrap()));
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let _ = stream.read(&mut [0; 4096]).await.unwrap();
@@ -157,7 +155,7 @@ async fn an_answer_without_a_key_says_where_to_set_up_the_plan() {
         );
         stream.write_all(reply.as_bytes()).await.unwrap();
     });
-    let error = exchange_key(&crate::reqwest_client(), &key, "identity")
+    let error = exchange_key(&crate::reqwest_client(), key, "identity")
         .await
         .unwrap_err();
     assert!(

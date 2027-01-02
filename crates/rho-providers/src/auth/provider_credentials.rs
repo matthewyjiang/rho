@@ -5,7 +5,6 @@ use rho_sdk::SecretString;
 use crate::{
     auth::{
         account_token::AccountAuthManager,
-        github_copilot_token::GitHubCopilotAuthManager,
         ollama_device::OllamaDeviceKey,
         xai_token::{XaiAuthManager, XaiAuthSource},
     },
@@ -91,9 +90,6 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
             ProviderRuntime::Google => Ok(ProviderCredential::GoogleApiKey(SecretString::new(
                 load_api_key_for_mode(selected.auth_kind, self.store.as_ref())?,
             ))),
-            ProviderRuntime::GithubCopilot => Ok(ProviderCredential::GitHubCopilot(
-                GitHubCopilotAuthManager::new(self.store.clone())?,
-            )),
             ProviderRuntime::OpenAiCompatible { .. } => {
                 let auth = match selected.auth_kind {
                     ProviderAuthKind::None => CompatibleAuth::None,
@@ -136,7 +132,6 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                             .ok_or(ModelError::MissingCredentials(missing_message))?,
                     ),
                     ProviderAuthKind::CodexOAuth { .. }
-                    | ProviderAuthKind::GithubCopilotDevice { .. }
                     | ProviderAuthKind::XaiOAuth { .. }
                     | ProviderAuthKind::AwsCli { .. } => {
                         return Err(ModelError::UnsupportedProvider(provider.into()));

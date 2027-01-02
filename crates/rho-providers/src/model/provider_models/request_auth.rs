@@ -4,6 +4,7 @@ use reqwest::{RequestBuilder, Url};
 
 use crate::{
     auth::{
+        account_token::AccessToken,
         credential_command::{credential_command, CommandAuth, IssuedCredential},
         ollama_device::OllamaDeviceKey,
     },
@@ -16,6 +17,7 @@ use crate::{
 pub(super) enum ModelRequestAuth {
     None,
     Bearer(String),
+    Account(AccessToken),
     OllamaDevice(OllamaDeviceKey),
     /// A credential command's token, and the command to run again on `401`.
     Command(CommandAuth, Arc<IssuedCredential>),
@@ -49,7 +51,7 @@ pub(super) async fn load(
                 .tokens(store)?
                 .ok_or(ModelError::MissingCredentials(sign_in.missing_message))?;
             crate::auth::account_token::ensure_fresh(client, store, sign_in, &mut tokens).await?;
-            Ok(ModelRequestAuth::Bearer(tokens.access_token))
+            Ok(ModelRequestAuth::Account(AccessToken::from(&tokens)))
         }
         ProviderAuthKind::OllamaDeviceKey { missing_message } => {
             Ok(ModelRequestAuth::OllamaDevice(
@@ -66,7 +68,6 @@ pub(super) async fn load(
             Ok(ModelRequestAuth::Command(command, issued))
         }
         ProviderAuthKind::CodexOAuth { .. }
-        | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::AwsCli { .. } => Err(ModelError::UnsupportedProvider(format!(
             "auth mode '{}'",
@@ -82,7 +83,8 @@ pub(super) fn authorize_get(
 ) -> Result<RequestBuilder, ModelError> {
     Ok(match auth {
         ModelRequestAuth::None => client.get(url),
-        ModelRequestAuth::Bearer(token) => client.get(url).bearer_auth(token),
+        ModelRequestAuth::Bearer(token)
+        | ModelRequestAuth::Account(AccessToken { token, .. }) => client.get(url).bearer_auth(token),
         ModelRequestAuth::Command(_, issued) => client.get(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key
@@ -102,7 +104,8 @@ pub(super) fn authorize_post(
 ) -> Result<RequestBuilder, ModelError> {
     Ok(match auth {
         ModelRequestAuth::None => client.post(url),
-        ModelRequestAuth::Bearer(token) => client.post(url).bearer_auth(token),
+        ModelRequestAuth::Bearer(token)
+        | ModelRequestAuth::Account(AccessToken { token, .. }) => client.post(url).bearer_auth(token),
         ModelRequestAuth::Command(_, issued) => client.post(url).bearer_auth(issued.token()),
         ModelRequestAuth::OllamaDevice(key) => {
             let (url, authorization) = key

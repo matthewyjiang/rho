@@ -10,7 +10,6 @@ pub(crate) const OPENAI_API_KEY_ACCOUNT: &str = "provider:openai:api-key";
 pub(crate) const ANTHROPIC_API_KEY_ACCOUNT: &str = "provider:anthropic:api-key";
 pub(crate) const GOOGLE_API_KEY_ACCOUNT: &str = "provider:google:api-key";
 pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
-pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
 pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
@@ -74,7 +73,6 @@ pub(crate) enum ProviderRuntime {
     /// SigV4 from AWS CLI credentials.
     Bedrock,
     Google,
-    GithubCopilot,
     Xai,
     /// A decision-model host: it serves the System One API
     /// ([`crate::system_one`]) at `{default_api_base}/systemone`, and no chat
@@ -98,7 +96,6 @@ impl ProviderRuntime {
             | Self::Anthropic
             | Self::Bedrock
             | Self::Google
-            | Self::GithubCopilot
             | Self::Xai
             | Self::SystemOne { .. } => CatalogConstruction::Runtime,
         }
@@ -117,7 +114,6 @@ impl ProviderRuntime {
             | Self::Anthropic
             | Self::Bedrock
             | Self::Google
-            | Self::GithubCopilot
             | Self::Xai => None,
         }
     }
@@ -199,7 +195,6 @@ pub(crate) enum ProviderModelRefreshKind {
     OpenAi,
     Anthropic,
     Google,
-    GithubCopilot,
     OpenAiCompatible,
     /// [`Self::OpenAiCompatible`] minus models models.dev prices at $0 for
     /// input and output.
@@ -615,10 +610,22 @@ pub use custom_openai_compatible::{
 pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
 pub(crate) use provider_files::{
-    accepts_gzip, extension_name, login_method_name, session_header, shared_api_key_auths,
+    accepts_gzip, extension_name, fixed_headers, login_method_name, request_headers, session_header, shared_api_key_auths,
     DeclaredThinking, ThinkingLevels,
 };
 pub use provider_files::{key_page, KeyPage};
+
+/// Where a request to `provider` goes: to `token_base`, which came with its
+/// sign-in, unless someone chose another address than the provider's own.
+pub(crate) fn request_base<'a>(
+    provider: &str,
+    api_base: &'a str,
+    token_base: Option<&'a str>,
+) -> &'a str {
+    let own = provider_descriptor(provider).and_then(|it| it.runtime.default_api_base());
+    let chosen = own.is_none_or(|own| own.trim_end_matches('/') != api_base.trim_end_matches('/'));
+    token_base.filter(|_| !chosen).unwrap_or(api_base)
+}
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {

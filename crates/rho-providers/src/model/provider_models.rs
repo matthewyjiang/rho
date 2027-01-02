@@ -13,10 +13,6 @@ use serde_json::Value;
 use std::fs;
 
 use crate::{
-    auth::github_copilot_token::{
-        auth_material_with_store, force_refresh_auth_material_with_store,
-        GitHubCopilotAuthMaterial, GitHubCopilotAuthSource,
-    },
     credentials::{load_provider_api_key, CredentialError, CredentialResult, CredentialStore},
     model::{registry::missing_credential_error, ModelError, ReasoningCapabilities},
     provider::{self, ProviderAuthKind, ProviderModelRefreshKind},
@@ -476,9 +472,6 @@ async fn fetch_model_records(
         Some(ProviderModelRefreshKind::Google) => {
             records_from_models(google::fetch(provider, load_api_key_auth(provider, store)?).await?)
         }
-        Some(ProviderModelRefreshKind::GithubCopilot) => {
-            records_from_models(fetch_github_copilot_models(provider, store).await?)
-        }
         Some(ProviderModelRefreshKind::Ollama) => {
             let api_base = discovery_api_base(descriptor, endpoint)?;
             ollama::fetch(descriptor, auth_mode, api_base, store).await?
@@ -638,97 +631,6 @@ async fn fetch_openai_models(
             context_window: model.context_window(),
             display_name: model.display_name.unwrap_or_else(|| model.id.clone()),
             model: model.id,
-            max_output_tokens: None,
-            reasoning_capabilities: ReasoningCapabilities::Unknown,
-        })
-        .collect::<Vec<_>>();
-    models.sort_by(|left, right| left.model.cmp(&right.model));
-    models.dedup_by(|left, right| left.model == right.model);
-    Ok(models)
-}
-
-async fn fetch_github_copilot_models(
-    provider: &str,
-    store: &dyn CredentialStore,
-) -> Result<Vec<ProviderModel>, ModelError> {
-    let client = provider_models_client()?;
-    let auth = auth_material_with_store(&client, store).await?;
-    let response = send_github_copilot_models_request(&client, &auth).await?;
-    let response = if response.status() == StatusCode::UNAUTHORIZED
-        && auth.source == GitHubCopilotAuthSource::Store
-    {
-        if let Some(refreshed) = force_refresh_auth_material_with_store(&client, store).await? {
-            send_github_copilot_models_request(&client, &refreshed).await?
-        } else {
-            response
-        }
-    } else {
-        response
-    };
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return if status == StatusCode::UNAUTHORIZED {
-            Err(crate::model::registry::missing_credentials_error(
-                "github-copilot",
-            ))
-        } else {
-            Err(ModelError::HttpStatus {
-                status,
-                body,
-                retry_after: None,
-            })
-        };
-    }
-    let value = response.json::<Value>().await?;
-    parse_github_copilot_models(provider, &value)
-}
-
-async fn send_github_copilot_models_request(
-    client: &reqwest::Client,
-    auth: &GitHubCopilotAuthMaterial,
-) -> Result<reqwest::Response, ModelError> {
-    Ok(client
-        .get(&auth.models_endpoint)
-        .bearer_auth(&auth.token)
-        .header("Accept", "application/json")
-        .header("User-Agent", crate::rho_user_agent())
-        .header("Editor-Version", crate::rho_user_agent())
-        .header("Editor-Plugin-Version", crate::rho_user_agent())
-        .header("Copilot-Integration-Id", "vscode-chat")
-        .send()
-        .await?)
-}
-
-fn parse_github_copilot_models(
-    provider: &str,
-    value: &Value,
-) -> Result<Vec<ProviderModel>, ModelError> {
-    let raw_models = value
-        .get("data")
-        .or_else(|| value.get("models"))
-        .unwrap_or(value)
-        .as_array()
-        .ok_or_else(|| {
-            ModelError::InvalidResponse("GitHub Copilot models response was not an array".into())
-        })?;
-    let mut models = raw_models
-        .iter()
-        .filter_map(|value| {
-            value.as_str().map(ToOwned::to_owned).or_else(|| {
-                value
-                    .get("id")
-                    .or_else(|| value.get("name"))
-                    .and_then(|id| id.as_str())
-                    .map(ToOwned::to_owned)
-            })
-        })
-        .filter(|model| !model.trim().is_empty())
-        .map(|model| ProviderModel {
-            provider: provider.to_string(),
-            display_name: model.clone(),
-            model,
-            context_window: None,
             max_output_tokens: None,
             reasoning_capabilities: ReasoningCapabilities::Unknown,
         })

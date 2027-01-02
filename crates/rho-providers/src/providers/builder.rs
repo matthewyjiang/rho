@@ -4,7 +4,7 @@ use rho_sdk::SecretString;
 use url::Url;
 
 use crate::{
-    auth::{github_copilot_token::GitHubCopilotAuthManager, xai_token::XaiAuthManager},
+    auth::xai_token::XaiAuthManager,
     model::{models_dev::CatalogSdkAdapter, ModelError},
     openai_compatible_dialect::OpenAiCompatibleDialect,
     provider::{
@@ -14,7 +14,6 @@ use crate::{
     providers::{
         anthropic::AnthropicProvider,
         bedrock::{BedrockAuth, BedrockTransport},
-        github_copilot::GitHubCopilotProvider,
         google::{GoogleProvider, API_BASE as GOOGLE_API_BASE},
         openai::{auth::Auth, OpenAiProvider},
         openai_compatible::{CompatibleAuth, OpenAiCompatibleProvider},
@@ -222,7 +221,6 @@ pub enum ProviderCredential {
     },
     AnthropicApiKey(SecretString),
     GoogleApiKey(SecretString),
-    GitHubCopilot(GitHubCopilotAuthManager),
     Xai(XaiAuthManager),
     OpenAiCompatible(CompatibleAuth),
     /// Bedrock signs with credentials the AWS CLI exports for these settings.
@@ -262,7 +260,6 @@ impl fmt::Debug for ProviderCredential {
             Self::OpenAi { .. } => "openai",
             Self::AnthropicApiKey(_) => "anthropic-api-key",
             Self::GoogleApiKey(_) => "google-api-key",
-            Self::GitHubCopilot(_) => "github-copilot",
             Self::Xai(_) => "xai",
             Self::OpenAiCompatible(_) => "openai-compatible",
             Self::Aws(_) => "aws",
@@ -370,14 +367,6 @@ impl ProviderBuilder {
                     client,
                     endpoint.unwrap_or_else(|| GOOGLE_API_BASE.into()),
                 )))
-            }
-            (ProviderRuntime::GithubCopilot, ProviderCredential::GitHubCopilot(auth)) => {
-                Ok(Arc::new(GitHubCopilotProvider::new_with_transport(
-                    self.options.model,
-                    auth,
-                    client,
-                    endpoint,
-                )?))
             }
             (
                 ProviderRuntime::OpenAiCompatible {

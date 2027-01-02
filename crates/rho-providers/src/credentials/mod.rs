@@ -59,7 +59,6 @@ pub use memory::MemoryCredentialStore;
 pub use os::OsCredentialStore;
 
 const CODEX_TOKENS_ACCOUNT: &str = provider::CODEX_TOKENS_ACCOUNT;
-const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = provider::GITHUB_COPILOT_TOKENS_ACCOUNT;
 const XAI_TOKENS_ACCOUNT: &str = provider::XAI_TOKENS_ACCOUNT;
 const WEB_SEARCH_OPENAI_API_KEY_ACCOUNT: &str = "web-search:openai:api-key";
 const WEB_SEARCH_EXA_API_KEY_ACCOUNT: &str = "web-search:exa:api-key";
@@ -81,36 +80,78 @@ pub struct CodexTokens {
     pub account_id: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct GitHubCopilotTokens {
-    pub github_access_token: String,
-    pub github_refresh_token: Option<String>,
-    pub github_expires_at_unix: Option<i64>,
-    pub copilot_token: Option<String>,
-    pub copilot_expires_at_unix: Option<i64>,
-    pub copilot_refresh_after_unix: Option<i64>,
-    pub copilot_token_endpoint: Option<String>,
-    pub copilot_chat_endpoint: Option<String>,
-    pub copilot_models_endpoint: Option<String>,
-}
-
 /// The tokens of a [`ProviderAuthKind::Account`].
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(try_from = "SavedTokens")]
 pub struct AccountTokens {
-    /// Goes with requests. The other names are those of an account whose token
-    /// is exchanged for an API key.
-    #[serde(alias = "api_key")]
+    /// Goes with requests. Empty until the first trade of an account whose
+    /// token is traded for a key.
     pub access_token: String,
-    #[serde(alias = "identity_token")]
+    /// What renews `access_token`: the account's own token if that is traded.
     pub refresh_token: Option<String>,
-    #[serde(alias = "api_key_expires_at_unix")]
     pub expires_at_unix: Option<i64>,
-    #[serde(default)]
     pub scope: String,
-    #[serde(default = "default_bearer_token_type")]
     pub token_type: String,
-    #[serde(default)]
     pub expires_in: Option<u64>,
+    /// Where `access_token` works, if not at the provider's address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_base: Option<String>,
+}
+
+/// A traded key as it is saved: under the names that Rho 3 gave its Meta and
+/// Copilot sign-ins, so a home works with both. Rho 3 reads the account's token
+/// of a Copilot sign-in and trades it itself.
+#[derive(Serialize)]
+pub(crate) struct SavedKey<'a> {
+    pub(crate) identity_token: &'a str,
+    pub(crate) github_access_token: &'a str,
+    pub(crate) api_key: &'a str,
+    pub(crate) api_key_expires_at_unix: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) api_base: Option<&'a str>,
+}
+
+/// [`AccountTokens`] or a [`SavedKey`].
+#[derive(Deserialize)]
+struct SavedTokens {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_at_unix: Option<i64>,
+    scope: Option<String>,
+    token_type: Option<String>,
+    expires_in: Option<u64>,
+    identity_token: Option<String>,
+    github_access_token: Option<String>,
+    api_key: Option<String>,
+    api_key_expires_at_unix: Option<i64>,
+    api_base: Option<String>,
+}
+
+impl TryFrom<SavedTokens> for AccountTokens {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedTokens) -> Result<Self, Self::Error> {
+        let account_token = saved.identity_token.or(saved.github_access_token);
+        let (access_token, refresh_token, expires_at_unix) = match (saved.access_token, account_token) {
+            (Some(access_token), _) => (access_token, saved.refresh_token, saved.expires_at_unix),
+            (None, Some(account_token)) => (
+                saved.api_key.unwrap_or_default(),
+                Some(account_token),
+                // Without a key, one is due.
+                Some(saved.api_key_expires_at_unix.unwrap_or_default()),
+            ),
+            (None, None) => return Err("no token"),
+        };
+        Ok(Self {
+            access_token,
+            refresh_token,
+            expires_at_unix,
+            scope: saved.scope.unwrap_or_default(),
+            token_type: saved.token_type.unwrap_or_else(default_bearer_token_type),
+            expires_in: saved.expires_in,
+            api_base: saved.api_base,
+        })
+    }
 }
 
 fn default_bearer_token_type() -> String {
@@ -139,15 +180,6 @@ macro_rules! redacted_token_debug {
 }
 
 redacted_token_debug!(CodexTokens, account_id);
-redacted_token_debug!(
-    GitHubCopilotTokens,
-    github_expires_at_unix,
-    copilot_expires_at_unix,
-    copilot_refresh_after_unix,
-    copilot_token_endpoint,
-    copilot_chat_endpoint,
-    copilot_models_endpoint,
-);
 redacted_token_debug!(AccountTokens, expires_at_unix);
 redacted_token_debug!(XaiTokens, expires_at_unix);
 
@@ -412,14 +444,6 @@ impl RefreshableTokens for CodexTokens {
     }
 }
 
-impl RefreshableTokens for GitHubCopilotTokens {
-    fn sign_in(&self) -> &str {
-        self.github_refresh_token
-            .as_deref()
-            .unwrap_or(&self.github_access_token)
-    }
-}
-
 impl RefreshableTokens for AccountTokens {
     fn sign_in(&self) -> &str {
         self.refresh_token.as_deref().unwrap_or(&self.access_token)
@@ -527,27 +551,6 @@ pub fn save_xai_tokens(store: &dyn CredentialStore, tokens: &XaiTokens) -> Crede
         .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
     let _fence = refresh_fence();
     store.set_secret(XAI_TOKENS_ACCOUNT, &secret)
-}
-
-pub fn load_github_copilot_tokens(
-    store: &dyn CredentialStore,
-) -> CredentialResult<Option<GitHubCopilotTokens>> {
-    load_sign_in(
-        store,
-        GITHUB_COPILOT_TOKENS_ACCOUNT,
-        "GitHub Copilot",
-        "github-copilot",
-    )
-}
-
-pub fn save_github_copilot_tokens(
-    store: &dyn CredentialStore,
-    tokens: &GitHubCopilotTokens,
-) -> CredentialResult<()> {
-    let secret = serde_json::to_string(tokens)
-        .map_err(|err| CredentialError::InvalidData(format!("could not encode tokens: {err}")))?;
-    let _fence = refresh_fence();
-    store.set_secret(GITHUB_COPILOT_TOKENS_ACCOUNT, &secret)
 }
 
 pub fn provider_has_env_override(provider: &str) -> bool {
@@ -679,18 +682,6 @@ fn auth_mode_has_credentials(
                         .is_some_and(credential_value_is_usable)
             }))
         }
-        ProviderAuthKind::GithubCopilotDevice { .. } => Ok(load_github_copilot_tokens(store)?
-            .is_some_and(|tokens| {
-                credential_value_is_usable(&tokens.github_access_token)
-                    || tokens
-                        .github_refresh_token
-                        .as_deref()
-                        .is_some_and(credential_value_is_usable)
-                    || tokens
-                        .copilot_token
-                        .as_deref()
-                        .is_some_and(credential_value_is_usable)
-            })),
         ProviderAuthKind::XaiOAuth { .. } => Ok(load_xai_tokens(store)?.is_some_and(|tokens| {
             credential_value_is_usable(&tokens.access_token)
                 || tokens

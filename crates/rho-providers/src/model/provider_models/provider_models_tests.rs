@@ -1,7 +1,5 @@
 use super::*;
-use crate::credentials::{
-    save_github_copilot_tokens, save_provider_api_key, GitHubCopilotTokens, MemoryCredentialStore,
-};
+use crate::credentials::{save_provider_api_key, MemoryCredentialStore};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -13,39 +11,6 @@ fn openai_model_filter_keeps_chat_families() {
     assert!(is_supported_openai_model("o3"));
     assert!(!is_supported_openai_model("text-embedding-3-large"));
     assert!(!is_supported_openai_model("whisper-1"));
-}
-
-#[test]
-fn parses_github_copilot_models_from_data_objects_and_deduplicates() {
-    let value = serde_json::json!({
-        "data": [
-            {"id": "gpt-4.1"},
-            {"name": "claude-sonnet-4"},
-            {"id": "gpt-4.1"}
-        ]
-    });
-
-    assert_eq!(
-        parse_github_copilot_models("github-copilot", &value).unwrap(),
-        vec![
-            ProviderModel {
-                provider: "github-copilot".into(),
-                model: "claude-sonnet-4".into(),
-                display_name: "claude-sonnet-4".into(),
-                context_window: None,
-                max_output_tokens: None,
-                reasoning_capabilities: ReasoningCapabilities::Unknown,
-            },
-            ProviderModel {
-                provider: "github-copilot".into(),
-                model: "gpt-4.1".into(),
-                display_name: "gpt-4.1".into(),
-                context_window: None,
-                max_output_tokens: None,
-                reasoning_capabilities: ReasoningCapabilities::Unknown,
-            },
-        ]
-    );
 }
 
 struct CacheDirReset;
@@ -504,72 +469,6 @@ async fn openai_compatible_models_preserve_account_context_length() {
         }]
     );
     server.await.unwrap();
-}
-
-#[tokio::test]
-async fn github_copilot_models_retry_once_after_unauthorized() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let base_url_for_server = base_url.clone();
-    tokio::spawn(async move {
-        for index in 0..3 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut buffer = [0; 1024];
-            let bytes = stream.read(&mut buffer).await.unwrap();
-            let request = String::from_utf8_lossy(&buffer[..bytes]);
-            let is_model_request = request.contains("GET /models");
-            let (status, body) = match (index, is_model_request) {
-                    (0, true) => ("401 Unauthorized", String::new()),
-                    (1, false) => (
-                        "200 OK",
-                        format!(
-                            "{{\"token\":\"second\",\"endpoints\":{{\"api\":\"{base_url_for_server}\"}}}}"
-                        ),
-                    ),
-                    (2, true) => (
-                        "200 OK",
-                        r#"{"data":[{"id":"gpt-4.1"}]}"#.to_string(),
-                    ),
-                    _ => ("500 Internal Server Error", String::new()),
-                };
-            let reply = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-                    body.len(), body
-                );
-            stream.write_all(reply.as_bytes()).await.unwrap();
-            stream.shutdown().await.unwrap();
-        }
-    });
-    let store = MemoryCredentialStore::default();
-    save_github_copilot_tokens(
-        &store,
-        &GitHubCopilotTokens {
-            github_access_token: "github".into(),
-            github_refresh_token: None,
-            github_expires_at_unix: None,
-            copilot_token: Some("first".into()),
-            copilot_expires_at_unix: Some(i64::MAX),
-            copilot_refresh_after_unix: None,
-            copilot_token_endpoint: Some(base_url.clone()),
-            copilot_chat_endpoint: None,
-            copilot_models_endpoint: Some(format!("{base_url}/models")),
-        },
-    )
-    .unwrap();
-
-    assert_eq!(
-        fetch_github_copilot_models("github-copilot", &store)
-            .await
-            .unwrap(),
-        vec![ProviderModel {
-            provider: "github-copilot".into(),
-            model: "gpt-4.1".into(),
-            display_name: "gpt-4.1".into(),
-            context_window: None,
-            max_output_tokens: None,
-            reasoning_capabilities: ReasoningCapabilities::Unknown,
-        }]
-    );
 }
 
 #[test]

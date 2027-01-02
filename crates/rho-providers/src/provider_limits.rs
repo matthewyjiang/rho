@@ -1,12 +1,8 @@
 //! What `/limits` shows for a provider whose file reads it: the file says what
 //! to ask the provider and turns its answer into bars. The request is signed
 //! in as a model request is, so the file never sees the key.
-use std::{
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::sync::Arc;
 
-use anyhow::bail;
 use reqwest::{header::ACCEPT, StatusCode};
 use rho_script::Call;
 use serde_json::Value as Json;
@@ -15,20 +11,16 @@ pub use rho_script::language::{Bar, BarWindow};
 
 use crate::{
     auth::{
+        account_token::AccessToken,
         provider_credentials::{ApplicationCredentialSource, ProviderCredentialSource as _},
         renewal::wait_for_turn,
     },
     credentials::CredentialStore,
     model::ModelError,
     provider::{ProviderDescriptor, ResolvedProviderProfile},
+    provider_script::ProviderFunction,
     providers::{builder::ProviderCredential, openai_compatible::CompatibleAuth},
 };
-
-static GLOBALS: LazyLock<rho_script::Globals> =
-    LazyLock::new(|| rho_script::globals(rho_script::provider));
-
-/// A tripwire, as for the functions of command extensions.
-const DEADLINE: Duration = Duration::from_secs(2);
 
 /// A file's `limits(...)`.
 #[derive(Debug)]
@@ -36,9 +28,7 @@ pub struct ProviderLimits {
     pub provider: &'static ProviderDescriptor,
     pub(crate) url: &'static str,
     /// The function that reads the answer.
-    pub(crate) read: &'static str,
-    /// The file's name and text.
-    pub(crate) file: (&'static str, &'static str),
+    pub(crate) read: ProviderFunction,
 }
 
 /// A provider's sign-in, for its limits.
@@ -65,7 +55,6 @@ impl ProviderLimits {
                 ProviderCredential::OpenAi { .. }
                 | ProviderCredential::AnthropicApiKey(_)
                 | ProviderCredential::GoogleApiKey(_)
-                | ProviderCredential::GitHubCopilot(_)
                 | ProviderCredential::Xai(_)
                 | ProviderCredential::Aws(_),
             ) => Err(ModelError::UnsupportedProvider(self.provider.name.into())),
@@ -81,12 +70,12 @@ impl ProviderLimits {
         client: &reqwest::Client,
         login: &LimitsLogin,
     ) -> Result<reqwest::Response, ModelError> {
-        let send = |token: String| async move {
-            let request = client.get(self.url).bearer_auth(token);
+        let send = |token: AccessToken| async move {
+            let request = client.get(self.url).bearer_auth(token.token);
             request.header(ACCEPT, "application/json").send().await
         };
         match &login.0 {
-            CompatibleAuth::ApiKey(key) => Ok(send(key.clone()).await?),
+            CompatibleAuth::ApiKey(key) => Ok(send(key.clone().into()).await?),
             CompatibleAuth::Account(auth) => {
                 let token = wait_for_turn(auth.access_token()).await?;
                 let response = send(token.clone()).await?;
@@ -107,22 +96,8 @@ impl ProviderLimits {
     /// What the file's function makes of the provider's answer. `None` is a bar
     /// it couldn't read.
     pub async fn bars(&self, answer: Json) -> anyhow::Result<Vec<Option<Bar>>> {
-        let (name, source) = self.file;
-        let ast = rho_script::parse(name, source.to_owned())?;
-        let script = Arc::new(rho_script::Script::load_with(ast, &GLOBALS)?);
-        let question = rho_script::Question::new(
-            self.read,
-            [rho_script::Argument::Data(answer)],
-            Arc::new(|_| Box::pin(async { bail!("a provider's file can't run programs") })),
-        );
-        match script.ask(question, DEADLINE).await {
-            Ok(bars) => {
-                let bars: Vec<Option<Call<Bar>>> = serde_json::from_str(&bars)?;
-                Ok(bars.into_iter().map(|bar| Some(bar?.0)).collect())
-            }
-            Err(rho_script::Unanswered::Broken(error)) => Err(error),
-            Err(other) => bail!("{}: {other:?}", self.read),
-        }
+        let bars: Vec<Option<Call<Bar>>> = self.read.read(answer).await?;
+        Ok(bars.into_iter().map(|bar| Some(bar?.0)).collect())
     }
 }
 

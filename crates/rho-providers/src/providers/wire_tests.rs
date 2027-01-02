@@ -162,13 +162,19 @@ fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
         Kind::CodexOAuth { .. } => {
             Some(json!({"access_token": token, "account_id": "account"}).to_string())
         }
-        Kind::GithubCopilotDevice { .. } => Some(
-            json!({
-                "github_access_token": "<github>", "copilot_token": token,
-                "copilot_expires_at_unix": i64::MAX
-            })
-            .to_string(),
-        ),
+        Kind::Account(sign_in) if sign_in.key.is_some() => {
+            let account_token = match auth.id {
+                "github-copilot" => "<github>",
+                _ => "<identity>",
+            };
+            Some(
+                json!({
+                    "identity_token": account_token, "api_key": token,
+                    "api_key_expires_at_unix": i64::MAX
+                })
+                .to_string(),
+            )
+        }
         Kind::Account(_) | Kind::XaiOAuth { .. } => {
             Some(json!({"access_token": token}).to_string())
         }

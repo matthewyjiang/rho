@@ -13,6 +13,7 @@ fn tokens(expires_in: Option<u64>, expires_at_unix: Option<i64>) -> AccountToken
         scope: String::new(),
         token_type: "Bearer".into(),
         expires_in,
+        api_base: None,
     }
 }
 
@@ -76,6 +77,7 @@ async fn only_a_passing_failure_of_an_early_renewal_keeps_the_token() {
             account: "provider:example:tokens",
             missing_message: "missing example",
             client_id: "example-client",
+            scope: None,
             device_url: "",
             token_url: url.leak(),
             key: None,
@@ -143,13 +145,9 @@ async fn a_key_that_ran_out_is_exchanged_again_and_saved_as_rho_3_reads_it() {
         ("429 Too Many Requests", "", None),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let key = AccountKey {
-            url: format!("http://{}/key", listener.local_addr().unwrap()),
-            headers: muse.key.unwrap().headers.clone(),
-            lasts: 86_400,
-        };
+        let url = format!("http://{}/key", listener.local_addr().unwrap());
         let sign_in: &AccountSignIn = Box::leak(Box::new(AccountSignIn {
-            key: Some(Box::leak(Box::new(key))),
+            key: muse.key.map(|key| key.at(url)),
             ..*muse
         }));
         let server = tokio::spawn(async move {
@@ -191,6 +189,7 @@ async fn a_key_that_ran_out_is_exchanged_again_and_saved_as_rho_3_reads_it() {
             serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
             serde_json::json!({
                 "identity_token": "identity",
+                "github_access_token": "identity",
                 "api_key": renewed,
                 "api_key_expires_at_unix": tokens.expires_at_unix.unwrap(),
             })

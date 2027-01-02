@@ -58,7 +58,7 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
         ProviderAuthKind::ApiKey { .. } => ("API key", false),
         // How most people pay for OpenAI, so it comes before the API key.
         ProviderAuthKind::CodexOAuth { .. } => ("ChatGPT account", true),
-        ProviderAuthKind::GithubCopilotDevice { .. } | ProviderAuthKind::OllamaDeviceKey { .. } => {
+        ProviderAuthKind::OllamaDeviceKey { .. } => {
             ("Device login", false)
         }
         // Picks a profile of the AWS CLI, signing in to it when needed.

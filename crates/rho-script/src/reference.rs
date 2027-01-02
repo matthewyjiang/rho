@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
 use crate::{
-    language::{Bar, Extension, CHOICES, THINGS},
+    language::{Bar, Extension, Key, CHOICES, THINGS},
     things::one_of,
 };
 
@@ -67,6 +67,7 @@ pub fn reference() -> Reference {
     let mut generator = SchemaSettings::draft2020_12().into_generator();
     generator.subschema_for::<Extension>();
     generator.subschema_for::<Bar>();
+    generator.subschema_for::<Key>();
     let schemas = generator.definitions();
     let choice = |name: &str| {
         let values = schemas[name]["oneOf"].as_array().into_iter().flatten();
@@ -82,7 +83,7 @@ pub fn reference() -> Reference {
     };
     Reference {
         extension: THINGS.iter().map(|it| call(&it.name, schemas)).collect(),
-        functions: vec![call("bar", schemas)],
+        functions: vec![call("bar", schemas), call("key", schemas)],
         choices: CHOICES.iter().map(|it| choice(it.name)).collect(),
     }
 }

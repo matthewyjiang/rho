@@ -19,11 +19,6 @@ pub enum ProviderAuthKind {
         account: &'static str,
         missing_message: &'static str,
     },
-    GithubCopilotDevice {
-        env_var: &'static str,
-        account: &'static str,
-        missing_message: &'static str,
-    },
     XaiOAuth {
         env_var: &'static str,
         account: &'static str,
@@ -74,7 +69,6 @@ impl ProviderAuthKind {
     pub(crate) fn standing(self) -> AuthStanding {
         match self {
             Self::CodexOAuth { .. }
-            | Self::GithubCopilotDevice { .. }
             | Self::XaiOAuth { .. }
             | Self::BrowserKey { .. }
             | Self::Account(_)
@@ -92,7 +86,6 @@ impl ProviderAuthKind {
             | Self::Command { .. } => None,
             Self::ApiKey { env_var, .. }
             | Self::CodexOAuth { env_var, .. }
-            | Self::GithubCopilotDevice { env_var, .. }
             | Self::XaiOAuth { env_var, .. }
             | Self::BrowserKey { env_var, .. } => Some(env_var),
             Self::Account(sign_in) => Some(sign_in.env_var),
@@ -107,7 +100,6 @@ impl ProviderAuthKind {
             | Self::Command { .. } => None,
             Self::ApiKey { account, .. }
             | Self::CodexOAuth { account, .. }
-            | Self::GithubCopilotDevice { account, .. }
             | Self::XaiOAuth { account, .. }
             | Self::BrowserKey { account, .. } => Some(account),
             Self::Account(sign_in) => Some(sign_in.account),
@@ -126,9 +118,6 @@ impl ProviderAuthKind {
                 missing_message, ..
             }
             | Self::CodexOAuth {
-                missing_message, ..
-            }
-            | Self::GithubCopilotDevice {
                 missing_message, ..
             }
             | Self::XaiOAuth {

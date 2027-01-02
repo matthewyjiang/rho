@@ -22,11 +22,17 @@ extension(
                 # The account's token can't call a model: it buys a key that can.
                 key = account_key(
                     url = "https://api.meta.ai/muse-code/key",
+                    body = {},
                     headers = {"x-api-version": "1.0.0"},
-                    # Meta doesn't say how long a key lasts. This is what was seen.
-                    lasts = 86400,
+                    read = read_key,
                 ),
             ),
         ],
     )],
 )
+
+def read_key(answer):
+    if not answer.get("api_key"):
+        return None
+    # Meta doesn't say how long a key lasts. This is what was seen.
+    return key(token = answer["api_key"], expires_in = 86400)

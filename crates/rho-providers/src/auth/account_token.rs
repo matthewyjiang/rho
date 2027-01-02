@@ -12,9 +12,10 @@ use crate::{
     auth::account_login::{self, AccountError},
     credentials::{
         load_sign_in, save_refreshed_tokens, save_sign_in, AccountTokens, CredentialResult,
-        CredentialStore,
+        CredentialStore, SavedKey,
     },
     model::{ModelError, ProviderReportedErrorKind},
+    provider_script::ProviderFunction,
 };
 
 /// An account that a provider's file describes: where to sign in with a
@@ -29,19 +30,62 @@ pub struct AccountSignIn {
     pub(crate) account: &'static str,
     pub(crate) missing_message: &'static str,
     pub(crate) client_id: &'static str,
+    pub(crate) scope: Option<&'static str>,
     pub(crate) device_url: &'static str,
     pub(crate) token_url: &'static str,
     /// Trades the account's token for the API key that requests carry.
-    pub(crate) key: Option<&'static AccountKey>,
+    pub(crate) key: Option<KeyTrade>,
 }
 
-/// How the tokens of an [`AccountSignIn`] with a `key` are saved: under the
-/// names that Rho 3 gave its Muse sign-in, so both read each other's.
-#[derive(Serialize)]
-struct SavedKey<'a> {
-    identity_token: &'a str,
-    api_key: &'a str,
-    api_key_expires_at_unix: i64,
+/// A file's `account_key(...)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyTrade {
+    pub(crate) key: &'static AccountKey,
+    /// The function that finds the key in the answer.
+    pub(crate) read: ProviderFunction,
+}
+
+#[cfg(test)]
+impl KeyTrade {
+    /// The same trade at another address.
+    pub(crate) fn at(self, url: String) -> Self {
+        let key = AccountKey {
+            url,
+            body: self.key.body.clone(),
+            headers: self.key.headers.clone(),
+            read: self.key.read.clone(),
+        };
+        Self {
+            key: Box::leak(Box::new(key)),
+            ..self
+        }
+    }
+}
+
+/// What a request to an account's provider carries, and where it goes.
+#[derive(Clone)]
+pub(crate) struct AccessToken {
+    pub(crate) token: String,
+    /// Replaces the provider's address.
+    pub(crate) api_base: Option<String>,
+}
+
+impl From<String> for AccessToken {
+    fn from(token: String) -> Self {
+        Self {
+            token,
+            api_base: None,
+        }
+    }
+}
+
+impl From<&AccountTokens> for AccessToken {
+    fn from(tokens: &AccountTokens) -> Self {
+        Self {
+            token: tokens.access_token.clone(),
+            api_base: tokens.api_base.clone(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -74,6 +118,7 @@ impl AccountSignIn {
                 scope: String::new(),
                 token_type: "Bearer".into(),
                 expires_in: None,
+                api_base: None,
             };
             return Ok(Some((AccountTokenSource::Env, tokens)));
         }
@@ -101,10 +146,13 @@ impl AccountSignIn {
         if self.key.is_none() {
             return Saved::Tokens(tokens);
         }
+        let account_token = tokens.refresh_token.as_deref().unwrap_or_default();
         Saved::Key(SavedKey {
-            identity_token: tokens.refresh_token.as_deref().unwrap_or_default(),
+            identity_token: account_token,
+            github_access_token: account_token,
             api_key: &tokens.access_token,
             api_key_expires_at_unix: tokens.expires_at_unix.unwrap_or_default(),
+            api_base: tokens.api_base.as_deref(),
         })
     }
 
@@ -165,12 +213,12 @@ impl AccountAuthManager {
         }
     }
 
-    pub(crate) async fn access_token(&self) -> Result<String, ModelError> {
+    pub(crate) async fn access_token(&self) -> Result<AccessToken, ModelError> {
         let mut tokens = self.tokens.lock().await;
         if self.source == AccountTokenSource::Store && token_is_expiring(&tokens) {
             *tokens = self.renew(tokens.clone(), Renew::WhenDue).await?;
         }
-        Ok(tokens.access_token.clone())
+        Ok(AccessToken::from(&*tokens))
     }
 
     async fn renew(
@@ -200,17 +248,16 @@ impl AccountAuthManager {
 
     pub(crate) async fn force_refresh(
         &self,
-        rejected_token: &str,
-    ) -> Result<Option<String>, ModelError> {
+        rejected: &AccessToken,
+    ) -> Result<Option<AccessToken>, ModelError> {
         if self.source == AccountTokenSource::Env {
             return Ok(None);
         }
         let mut tokens = self.tokens.lock().await;
-        if tokens.access_token != rejected_token {
-            return Ok(Some(tokens.access_token.clone()));
+        if tokens.access_token == rejected.token {
+            *tokens = self.renew(tokens.clone(), Renew::Now).await?;
         }
-        *tokens = self.renew(tokens.clone(), Renew::Now).await?;
-        Ok(Some(tokens.access_token.clone()))
+        Ok(Some(AccessToken::from(&*tokens)))
     }
 }
 
@@ -300,15 +347,15 @@ pub(crate) async fn renew_refused(
     client: &reqwest::Client,
     store: &dyn CredentialStore,
     sign_in: &'static AccountSignIn,
-    refused: &str,
-) -> Result<Option<String>, ModelError> {
+    refused: &AccessToken,
+) -> Result<Option<AccessToken>, ModelError> {
     let Some((AccountTokenSource::Store, mut tokens)) = sign_in.tokens(store)? else {
         return Ok(None);
     };
-    if tokens.access_token == refused {
+    if tokens.access_token == refused.token {
         refresh_locked(client, store, sign_in, &mut tokens).await?;
     }
-    Ok(Some(tokens.access_token))
+    Ok(Some(AccessToken::from(&tokens)))
 }
 
 fn token_is_expiring(tokens: &AccountTokens) -> bool {

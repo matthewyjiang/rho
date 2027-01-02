@@ -1,10 +1,13 @@
-//! The conversation's id in a header, for providers whose file names one
-//! (`session_header`). Shared by the four wire adapters their models construct.
+//! The headers that a provider's file asks for: fixed ones (`headers`) and the
+//! conversation's id (`session_header`). Shared by the four wire adapters their models construct.
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use sha2::{Digest, Sha256};
 
-pub(crate) struct SessionHeaders(Option<SessionHeader>);
+pub(crate) struct SessionHeaders {
+    fixed: HeaderMap,
+    session: Option<SessionHeader>,
+}
 
 struct SessionHeader {
     name: HeaderName,
@@ -15,17 +18,18 @@ struct SessionHeader {
 
 impl SessionHeaders {
     pub(crate) fn new(provider: &str) -> Self {
-        Self(
-            crate::provider::session_header(provider).map(|name| SessionHeader {
+        Self {
+            fixed: crate::provider::request_headers(provider),
+            session: crate::provider::session_header(provider).map(|name| SessionHeader {
                 name: HeaderName::from_bytes(name.as_bytes()).expect("read() checked it"),
                 fallback: format!("rho:{:032x}", rand::random::<u128>()),
             }),
-        )
+        }
     }
 
     pub(crate) fn headers(&self, cache_key: Option<&str>) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        let Some(SessionHeader { name, fallback }) = &self.0 else {
+        let mut headers = self.fixed.clone();
+        let Some(SessionHeader { name, fallback }) = &self.session else {
             return headers;
         };
         let session = cache_key

@@ -6,7 +6,7 @@ use tokio::time::{sleep, Instant};
 
 const SLOW_DOWN_INCREMENT: Duration = Duration::from_secs(5);
 
-/// RFC 8628 device-authorization start payload shared by xAI, GitHub and accounts in files.
+/// RFC 8628 device-authorization start payload shared by xAI and accounts in files.
 #[derive(Deserialize)]
 pub(super) struct DeviceCodeResponse {
     pub device_code: Option<String>,
@@ -19,20 +19,6 @@ pub(super) struct DeviceCodeResponse {
     pub error_description: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum FirstPoll {
-    Immediate,
-    AfterInterval,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum DevicePollHttp {
-    /// Deserialize JSON for success and error statuses.
-    Json,
-    /// Fail HTTP errors before JSON.
-    ErrorForStatus,
-}
-
 pub(super) struct DevicePollRequest<'a> {
     pub client: &'a reqwest::Client,
     pub endpoint: &'a str,
@@ -40,8 +26,6 @@ pub(super) struct DevicePollRequest<'a> {
     pub extra_headers: &'a [(&'a str, &'a str)],
     pub expires_in: Duration,
     pub interval: Duration,
-    pub first_poll: FirstPoll,
-    pub http: DevicePollHttp,
 }
 
 pub(super) enum DevicePollStep<T> {
@@ -85,31 +69,14 @@ where
         if Instant::now() >= deadline {
             return Ok(DevicePollOutcome::Timeout);
         }
-        if matches!(request.first_poll, FirstPoll::AfterInterval) {
-            sleep(interval).await;
-            if Instant::now() >= deadline {
-                return Ok(DevicePollOutcome::Timeout);
-            }
-        }
 
         let mut builder = request.client.post(request.endpoint).form(request.form);
         for &(name, value) in request.extra_headers {
             builder = builder.header(name, value);
         }
         let response = builder.send().await?;
-        let (status, body) = match request.http {
-            DevicePollHttp::Json => {
-                let status = response.status();
-                let body = response.json::<T>().await?;
-                (status, body)
-            }
-            DevicePollHttp::ErrorForStatus => {
-                let response = response.error_for_status()?;
-                let status = response.status();
-                let body = response.json::<T>().await?;
-                (status, body)
-            }
-        };
+        let status = response.status();
+        let body = response.json::<T>().await?;
 
         match interpret(status, body) {
             DevicePollStep::Tokens(tokens) => return Ok(DevicePollOutcome::Tokens(tokens)),
@@ -122,8 +89,6 @@ where
             DevicePollStep::Fatal { error } => return Ok(DevicePollOutcome::Fatal { error }),
         }
 
-        if matches!(request.first_poll, FirstPoll::Immediate) {
-            sleep(interval).await;
-        }
+        sleep(interval).await;
     }
 }

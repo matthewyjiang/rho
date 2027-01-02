@@ -89,7 +89,7 @@ pub struct Provider {
     pub logins: Vec<Login>,
     /// Another provider's ID whose `/login` entry also includes these sign-in methods.
     pub login_entry: Option<String>,
-    /// Supported reasoning levels and the extra request fields each sends; omit to use levels from models.dev.
+    /// Supported reasoning levels and the extra request fields each sends; omit to use levels from models.dev, or leave the list empty if the models have no levels to choose.
     pub thinking: Option<Vec<Call<Level>>>,
     /// Where to place the reasoning level in requests when levels come from models.dev.
     pub effort: Option<Call<Effort>>,
@@ -334,7 +334,9 @@ pub struct Key {
     /// The API key that goes with requests.
     pub token: String,
     /// When the key expires, as a Unix timestamp in seconds.
-    pub expires_at: i64,
+    pub expires_at: Option<i64>,
+    /// Seconds until the key expires, if the response doesn't say when.
+    pub expires_in: Option<i64>,
     /// Base URL to use with this key instead of the provider's `url`.
     pub url: Option<String>,
 }

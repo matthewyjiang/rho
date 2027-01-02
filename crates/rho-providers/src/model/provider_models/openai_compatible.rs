@@ -64,30 +64,38 @@ pub(super) async fn fetch(
     let client = descriptor
         .endpoint_client(super::provider_models_client_builder(), Some(api_base))?
         .build()?;
-    let models_url = Url::parse(&format!(
-        "{}/models",
-        api_base.as_str().trim_end_matches('/')
-    ))
-    .map_err(|error| ModelError::InvalidResponse(format!("invalid models URL: {error}")))?;
+    let ask = |auth: ModelRequestAuth| {
+        let client = &client;
+        async move {
+            let token_base = match &auth {
+                ModelRequestAuth::Account(token) => token.api_base.as_deref(),
+                _ => None,
+            };
+            let base = provider::request_base(descriptor.name, api_base.as_str(), token_base);
+            let url = Url::parse(&format!("{}/models", base.trim_end_matches('/')))
+                .map_err(|error| ModelError::InvalidResponse(format!("invalid models URL: {error}")))?;
+            let request = super::request_auth::authorize_get(client, url, &auth)?;
+            let headers = provider::request_headers(descriptor.name);
+            Ok::<_, ModelError>(request.headers(headers).send().await?)
+        }
+    };
     let request_auth = super::request_auth::load(auth, store, &client).await?;
-    let request = super::request_auth::authorize_get(&client, models_url.clone(), &request_auth)?;
-    let mut response = request.send().await?;
+    let mut response = ask(request_auth.clone()).await?;
     if response.status() == StatusCode::UNAUTHORIZED {
         let renewed = match (&request_auth, auth.auth_kind) {
             (ModelRequestAuth::Command(command, issued), _) => Some(ModelRequestAuth::Command(
                 command.clone(),
                 command.refresh(issued).await?,
             )),
-            (ModelRequestAuth::Bearer(token), ProviderAuthKind::Account(sign_in)) => {
+            (ModelRequestAuth::Account(token), ProviderAuthKind::Account(sign_in)) => {
                 renew_refused(&client, store, sign_in, token)
                     .await?
-                    .map(ModelRequestAuth::Bearer)
+                    .map(ModelRequestAuth::Account)
             }
             _ => None,
         };
         if let Some(renewed) = renewed {
-            let request = super::request_auth::authorize_get(&client, models_url, &renewed)?;
-            response = request.send().await?;
+            response = ask(renewed).await?;
         }
     }
     let response = http_error::error_for_status(response).await?;

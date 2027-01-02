@@ -140,8 +140,10 @@ async fn a_function_gives_bars_or_an_error() {
     ] {
         let source = format!("extension(name = \"x\")\ndef read(answer):\n    {body}\n").leak();
         let limits = ProviderLimits {
-            read: "read",
-            file: ("x.star", source),
+            read: ProviderFunction {
+                name: "read",
+                file: ("x.star", source),
+            },
             ..*kimi_code()
         };
         let bars = limits.bars(json!({})).await;

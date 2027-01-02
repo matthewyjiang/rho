@@ -196,6 +196,9 @@ pub fn provider(builder: &mut GlobalsBuilder) {
     fn bar<'v>(#[starlark(kwargs)] fields: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
         made::<crate::language::Bar>(fields, heap)
     }
+    fn key<'v>(#[starlark(kwargs)] fields: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        made::<crate::language::Key>(fields, heap)
+    }
 }
 
 /// A thing that a script makes, once its fields are right.

@@ -200,7 +200,6 @@ fn login_method_prompt(auth_kind: ProviderAuthKind) -> &'static str {
         ProviderAuthKind::AwsCli { .. } => "AWS login",
         ProviderAuthKind::Command { .. } => "Command",
         ProviderAuthKind::CodexOAuth { .. }
-        | ProviderAuthKind::GithubCopilotDevice { .. }
         | ProviderAuthKind::XaiOAuth { .. }
         | ProviderAuthKind::BrowserKey { .. }
         | ProviderAuthKind::Account(_) => "OAuth",

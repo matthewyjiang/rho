@@ -8,7 +8,7 @@ use super::{
     AuthMode, CatalogConstruction, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec,
     OpenAiCompatibleApi, OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor,
     ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT,
-    AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
+    AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT,
     GOOGLE_API_KEY_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE,
     OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
@@ -257,33 +257,6 @@ pub(super) const IN_RUST: &[ProviderDescriptor] = &[
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: Some("gemini-3.1-flash-lite"),
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::GithubCopilot,
-        name: "github-copilot",
-        display_name: "GitHub Copilot",
-        auth_modes: &[
-        AuthMode {
-            id: "github-copilot",
-            login_label: "GitHub Copilot device login",
-            auth_kind: ProviderAuthKind::GithubCopilotDevice {
-            env_var: "GITHUB_COPILOT_TOKEN",
-            account: GITHUB_COPILOT_TOKENS_ACCOUNT,
-            missing_message: "missing GitHub Copilot credentials; run /login github-copilot in the TUI or set GITHUB_COPILOT_TOKEN as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::GithubCopilot),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "github-copilot",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::NotConfigurable,
-        default_model: None,
     },
     ProviderDescriptor {
         runtime: ProviderRuntime::Xai,

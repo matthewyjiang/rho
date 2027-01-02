@@ -1,6 +1,6 @@
 use super::*;
 use crate::auth::account_token::AccountSignIn;
-use crate::provider::{CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, XAI_TOKENS_ACCOUNT};
+use crate::provider::{CODEX_TOKENS_ACCOUNT, XAI_TOKENS_ACCOUNT};
 
 #[test]
 fn token_debug_redacts_every_secret_field() {
@@ -78,7 +78,7 @@ fn malformed_oauth_tokens_are_not_available_auth() {
     let store = MemoryCredentialStore::default();
     store.set_secret(CODEX_TOKENS_ACCOUNT, "not-json").unwrap();
     store
-        .set_secret(GITHUB_COPILOT_TOKENS_ACCOUNT, "not-json")
+        .set_secret("provider:github-copilot:tokens", "not-json")
         .unwrap();
     store.set_secret(XAI_TOKENS_ACCOUNT, "not-json").unwrap();
 
@@ -137,10 +137,13 @@ fn a_damaged_sign_in_is_said_without_quoting_it() {
         ),
         (
             "github-copilot",
-            GITHUB_COPILOT_TOKENS_ACCOUNT,
-            |store| load_github_copilot_tokens(store).err(),
+            "provider:github-copilot:tokens",
+            |store| {
+                let copilot = AccountSignIn::find("github-copilot").unwrap();
+                copilot.saved_tokens(store).err()
+            },
             "github_access_token",
-            "{\n\"github_expires_at_unix\": \"sEcret\"}",
+            "{\n\"api_key_expires_at_unix\": \"sEcret\"}",
         ),
     ];
     for (login, account, load, text, text_for_other) in sign_ins {
@@ -212,30 +215,6 @@ fn codex_tokens_allow_missing_optional_fields() {
 }
 
 #[test]
-fn github_copilot_tokens_round_trip_with_cached_token_fields() {
-    let store = MemoryCredentialStore::default();
-    let tokens = GitHubCopilotTokens {
-        github_access_token: "github-access".into(),
-        github_refresh_token: Some("github-refresh".into()),
-        github_expires_at_unix: Some(2_500),
-        copilot_token: Some("copilot".into()),
-        copilot_expires_at_unix: Some(2_000),
-        copilot_refresh_after_unix: Some(1_500),
-        copilot_token_endpoint: Some("https://api.github.com/copilot_internal/v2/token".into()),
-        copilot_chat_endpoint: Some("https://api.githubcopilot.com/chat/completions".into()),
-        copilot_models_endpoint: Some("https://api.githubcopilot.com/models".into()),
-    };
-
-    save_github_copilot_tokens(&store, &tokens).unwrap();
-
-    assert_eq!(load_github_copilot_tokens(&store).unwrap(), Some(tokens));
-    assert!(provider_has_credentials(&store, "github-copilot").unwrap());
-    assert!(available_auth_modes(&store).contains(&"github-copilot".into()));
-    assert!(delete_provider_credentials(&store, "github-copilot").unwrap());
-    assert_eq!(load_github_copilot_tokens(&store).unwrap(), None);
-}
-
-#[test]
 fn auth_env_override_requires_a_nonblank_value_for_that_mode() {
     for (auth, expected_env) in [
         ("xai-api-key", "XAI_API_KEY"),
@@ -301,51 +280,6 @@ fn refreshed_tokens_replace_only_the_sign_in_they_refreshed() {
     }
 }
 
-// Covers: two sessions share one Copilot sign-in. One saves a fresh Copilot
-// API token; the other then rotates the GitHub OAuth pair, which GitHub
-// invalidates on use, so that rotation must still be saved or every later
-// session needs a new sign-in.
-// Owner: credential store refresh write-back.
-#[test]
-fn a_refresh_saves_over_another_sessions_cache_of_the_same_sign_in() {
-    let signed_in = GitHubCopilotTokens {
-        github_access_token: "github-access".into(),
-        github_refresh_token: Some("github-refresh".into()),
-        github_expires_at_unix: Some(100),
-        copilot_token: None,
-        copilot_expires_at_unix: None,
-        copilot_refresh_after_unix: None,
-        copilot_token_endpoint: None,
-        copilot_chat_endpoint: None,
-        copilot_models_endpoint: None,
-    };
-    let store = MemoryCredentialStore::default();
-    save_github_copilot_tokens(&store, &signed_in).unwrap();
-    let first_session = GitHubCopilotTokens {
-        copilot_token: Some("copilot".into()),
-        ..signed_in.clone()
-    };
-    save_refreshed_tokens(
-        &store,
-        GITHUB_COPILOT_TOKENS_ACCOUNT,
-        &signed_in,
-        &first_session,
-    )
-    .unwrap();
-    let rotated = GitHubCopilotTokens {
-        github_access_token: "github-access-2".into(),
-        github_refresh_token: Some("github-refresh-2".into()),
-        ..signed_in.clone()
-    };
-    save_refreshed_tokens(&store, GITHUB_COPILOT_TOKENS_ACCOUNT, &signed_in, &rotated).unwrap();
-    assert_eq!(
-        load_github_copilot_tokens(&store)
-            .unwrap()
-            .and_then(|stored| stored.github_refresh_token),
-        Some("github-refresh-2".into())
-    );
-}
-
 // Covers: late quota refreshes cannot restore a signed-out account or
 // replace a new login. Both wrappers must address their own stored tokens.
 // Owner: OAuth credential persistence.
@@ -359,6 +293,7 @@ fn late_quota_rotations_only_replace_the_original_login() {
         token_type: "Bearer".into(),
         scope: String::new(),
         expires_in: None,
+        api_base: None,
     };
     let xai = |name: &str| XaiTokens {
         access_token: name.into(),

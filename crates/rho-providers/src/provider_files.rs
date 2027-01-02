@@ -1,6 +1,7 @@
 //! Built-in providers, read from `providers/*.star`.
 use std::{collections::BTreeMap, sync::LazyLock};
 
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use rho_script::{
     language::{
         Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, Login, PastThinking, Provider,
@@ -16,12 +17,16 @@ use super::{
     ProviderDescriptor, ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime,
 };
 use crate::{
-    auth::account_token::AccountSignIn, openai_compatible_dialect::OpenAiCompatibleDialect,
-    protocol::openai_chat::ChatReasoningReplay, provider_limits::ProviderLimits,
+    auth::account_token::{AccountSignIn, KeyTrade}, openai_compatible_dialect::OpenAiCompatibleDialect,
+    protocol::openai_chat::ChatReasoningReplay, provider_limits::ProviderLimits, provider_script::ProviderFunction,
     reasoning::ReasoningLevel, system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
+    (
+        "github-copilot.star",
+        include_str!("../providers/github-copilot.star"),
+    ),
     (
         "kimi-code.star",
         include_str!("../providers/kimi-code.star"),
@@ -125,6 +130,28 @@ pub(crate) fn extension_name(provider: &str) -> Option<&'static str> {
     Some(&declared(provider)?.extension)
 }
 
+/// The headers that `provider` wants with every request.
+pub(crate) fn request_headers(provider: &str) -> HeaderMap {
+    let headers = declared(provider).map(|provider| fixed_headers(&provider.headers, None));
+    headers.map_or_else(HeaderMap::new, |it| it.expect("read() checked them"))
+}
+
+/// A file's `headers`, with `{version}` and `{token}` filled in.
+pub(crate) fn fixed_headers(
+    headers: &BTreeMap<String, String>,
+    token: Option<&str>,
+) -> anyhow::Result<HeaderMap> {
+    let filled = |(name, value): (&String, &String)| {
+        let value = value.replace("{version}", crate::rho_version());
+        let value = value.replace("{token}", token.unwrap_or("{token}"));
+        Ok((
+            HeaderName::from_bytes(name.as_bytes())?,
+            HeaderValue::from_str(&value)?,
+        ))
+    };
+    headers.iter().map(filled).collect()
+}
+
 /// The header in which `provider` wants the conversation's id.
 pub(crate) fn session_header(provider: &str) -> Option<&'static str> {
     declared(provider)?.session_header.as_deref()
@@ -136,8 +163,7 @@ pub(crate) static LIMITS: LazyLock<Vec<ProviderLimits>> = LazyLock::new(|| {
         Some(ProviderLimits {
             provider: PROVIDERS.iter().find(|known| known.name == provider.id)?,
             url,
-            read: &read.function,
-            file: provider.file,
+            read: ProviderFunction::new(read, provider.file),
         })
     };
     DECLARED.iter().filter_map(read).collect()
@@ -151,7 +177,14 @@ fn read(name: &'static str, source: &'static str) -> anyhow::Result<Vec<Declared
             anyhow::ensure!(url.starts_with("https://"), "limits need an https address");
         }
         if let Some(header) = &provider.session_header {
-            reqwest::header::HeaderName::from_bytes(header.as_bytes())?;
+            HeaderName::from_bytes(header.as_bytes())?;
+        }
+        fixed_headers(&provider.headers, None)?;
+        for login in &provider.logins {
+            if let Login::Account(Account { key: Some(Call(key)), .. }) = login {
+                anyhow::ensure!(key.url.starts_with("https://"), "keys need an https address");
+                fixed_headers(&key.headers, None)?;
+            }
         }
         Ok(Declared {
             extension: extension.name.clone(),
@@ -254,6 +287,7 @@ impl Declared {
                 label,
                 method: _,
                 client_id,
+                scope,
                 device,
                 token,
                 key,
@@ -275,9 +309,13 @@ impl Declared {
                         account: format!("provider:{id}:{}", own.unwrap_or("tokens")).leak(),
                         missing_message: missing(&format!("{label} credentials"), login_id, env),
                         client_id,
+                        scope: scope.as_deref(),
                         device_url: device,
                         token_url: token,
-                        key: key.as_ref().map(|Call(key)| key),
+                        key: key.as_ref().map(|Call(key)| KeyTrade {
+                            key,
+                            read: ProviderFunction::new(&key.read, self.file),
+                        }),
                     }))),
                 }
             }
@@ -353,6 +391,9 @@ impl Declared {
             bound_endpoint: None,
             openai_compatible_api,
             catalog_reasoning: match thinking {
+                Some(DeclaredThinking::Levels(levels)) if levels.is_empty() => {
+                    CatalogReasoningPolicy::NotConfigurable
+                }
                 Some(DeclaredThinking::Levels(levels)) => CatalogReasoningPolicy::Levels(levels),
                 Some(DeclaredThinking::Effort(effort)) if effort.off_as_none => {
                     CatalogReasoningPolicy::OffAsNone

@@ -2,20 +2,21 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::{
-    header::{ACCEPT, CONTENT_TYPE},
+    header::{HeaderValue, ACCEPT, AUTHORIZATION},
     StatusCode,
 };
-use rho_script::language::AccountKey;
+use rho_script::{language::Key, Call};
 use serde::Deserialize;
+use serde_json::Value;
 use tokio::time::sleep;
 
 use crate::{credentials::AccountTokens, model::TransportError};
 
 use super::{
-    account_token::AccountSignIn,
+    account_token::{AccountSignIn, KeyTrade},
     device_code::{
-        poll_device_token, standard_device_poll_step, DeviceCodeResponse, DevicePollHttp,
-        DevicePollOutcome, DevicePollRequest, DevicePollStep, FirstPoll,
+        poll_device_token, standard_device_poll_step, DeviceCodeResponse,
+        DevicePollOutcome, DevicePollRequest, DevicePollStep,
     },
 };
 
@@ -142,38 +143,33 @@ async fn request_renewal(
     unreachable!("refresh loop always returns on its final attempt")
 }
 
-#[derive(Default, Deserialize)]
-struct KeyResponse {
-    api_key: Option<String>,
-    /// Where Meta sends someone who has to set up or pay for the plan first.
-    action_url: Option<String>,
-    require_payment_action_url: Option<String>,
-    error: Option<String>,
-}
-
 /// Trades the account's token for an API key, and keeps the token to do it
 /// again.
 async fn exchange_key(
     client: &reqwest::Client,
-    key: &AccountKey,
+    KeyTrade { key, read }: KeyTrade,
     account_token: &str,
 ) -> Result<AccountTokens, AccountError> {
-    let mut request = client
-        .post(&key.url)
-        .header(ACCEPT, "application/json")
-        .header(CONTENT_TYPE, "application/json")
-        .bearer_auth(account_token);
-    for (name, value) in &key.headers {
-        request = request.header(name, value);
-    }
-    let response = request.body("{}").send().await?;
+    let mut headers = crate::provider::fixed_headers(&key.headers, Some(account_token))
+        .map_err(|_| AccountError::Unauthorized("the saved token is damaged".into()))?;
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    let request = match &key.body {
+        Some(body) => client.post(&key.url).json(body),
+        None => client.get(&key.url),
+    };
+    let request = if headers.contains_key(AUTHORIZATION) {
+        request
+    } else {
+        request.bearer_auth(account_token)
+    };
+    let response = request.headers(headers).send().await?;
     let status = response.status();
-    let body: KeyResponse = serde_json::from_slice(&response.bytes().await?).unwrap_or_default();
+    let body: Value = serde_json::from_slice(&response.bytes().await?).unwrap_or_default();
     // The code only: the answer's other words could hold the key.
-    let code = body
-        .error
+    let code = body["error"]
+        .as_str()
         .filter(|code| code.len() <= 64 && !code.contains(char::is_whitespace))
-        .unwrap_or_else(|| format!("HTTP {status}"));
+        .map_or_else(|| format!("HTTP {status}"), str::to_owned);
     match status {
         StatusCode::TOO_MANY_REQUESTS => return Err(AccountError::RateLimited),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -182,20 +178,29 @@ async fn exchange_key(
         _ if !status.is_success() => return Err(AccountError::NoKey(format!(": {code}"))),
         _ => {}
     }
-    let filled = |text: &String| !text.is_empty();
-    let setup = body.action_url.filter(filled);
-    let setup = setup.or(body.require_payment_action_url.filter(filled));
-    let api_key = body.api_key.filter(filled).ok_or_else(|| {
-        let setup = setup.map(|url| format!(". Complete setup at {url}."));
-        AccountError::NoKey(setup.unwrap_or_default())
-    })?;
+    // Where Meta sends someone who has to set up or pay for the plan first.
+    let setup = ["action_url", "require_payment_action_url"]
+        .iter()
+        .find_map(|field| body[*field].as_str().filter(|url| !url.is_empty()))
+        .map(|url| format!(". Complete setup at {url}."));
+    let found: Option<Call<Key>> = read
+        .read(body)
+        .await
+        // The error can quote the answer, and so the key.
+        .map_err(|_| AccountError::NoKey(" that Rho can read".into()))?;
+    let Call(found) = found.ok_or_else(|| AccountError::NoKey(setup.unwrap_or_default()))?;
+    let expires_at = found
+        .expires_at
+        .or_else(|| Some(now_unix() + found.expires_in?))
+        .ok_or(AccountError::InvalidToken("expires_at or expires_in"))?;
     Ok(AccountTokens {
-        access_token: api_key,
+        access_token: required(Some(found.token), "token")?,
         refresh_token: Some(account_token.into()),
-        expires_at_unix: Some(now_unix() + i64::from(key.lasts)),
+        expires_at_unix: Some(expires_at),
         scope: String::new(),
         token_type: "Bearer".into(),
         expires_in: None,
+        api_base: found.url,
     })
 }
 
@@ -221,7 +226,10 @@ async fn start_with(
     let response = client
         .post(sign_in.device_url)
         .header(ACCEPT, "application/json")
-        .form(&[("client_id", sign_in.client_id)])
+        .form(&[
+            ("client_id", Some(sign_in.client_id)),
+            ("scope", sign_in.scope),
+        ])
         .send()
         .await?;
     let status = response.status();
@@ -232,16 +240,17 @@ async fn start_with(
             body.error_description,
         )));
     }
-    let verification_uri_complete =
-        required(body.verification_uri_complete, "verification_uri_complete")?;
+    let filled = |uri: &String| !uri.is_empty();
+    let verification_uri_complete = body.verification_uri_complete.filter(filled);
+    let verification_uri = body.verification_uri.filter(filled);
     Ok(DeviceLogin {
         device_code: required(body.device_code, "device_code")?,
         user_code: required(body.user_code, "user_code")?,
-        verification_uri: body
-            .verification_uri
-            .filter(|uri| !uri.is_empty())
-            .unwrap_or_else(|| verification_uri_complete.clone()),
-        verification_uri_complete: Some(verification_uri_complete),
+        verification_uri: required(
+            verification_uri.or_else(|| verification_uri_complete.clone()),
+            "verification_uri",
+        )?,
+        verification_uri_complete,
         expires_in: Duration::from_secs(body.expires_in.unwrap_or(15 * 60)),
         interval: Duration::from_secs(body.interval.unwrap_or(5).max(1)),
     })
@@ -266,15 +275,14 @@ async fn complete_with(
             extra_headers: &extra_headers,
             expires_in: login.expires_in,
             interval: login.interval,
-            first_poll: FirstPoll::Immediate,
-            http: DevicePollHttp::Json,
         },
         |status, body: TokenResponse| {
-            if status.is_success() {
-                return DevicePollStep::Tokens(body);
-            }
+            // GitHub says "authorization_pending" with a 200.
             if let Some(step) = standard_device_poll_step(body.error.as_deref()) {
                 return step;
+            }
+            if status.is_success() && body.error.is_none() {
+                return DevicePollStep::Tokens(body);
             }
             DevicePollStep::Fatal {
                 error: oauth_error(body.error, body.error_description),
@@ -332,6 +340,7 @@ fn tokens_from_body(
         scope: body.scope.unwrap_or_default(),
         token_type: body.token_type.unwrap_or_else(|| "Bearer".into()),
         expires_in: Some(expires_in),
+        api_base: None,
     })
 }
 

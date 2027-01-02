@@ -67,13 +67,10 @@ async fn meta_model_discovery_remints_once_after_unauthorized() {
     let saved = r#"{"identity_token":"identity-token","api_key":"LLM|old","api_key_expires_at_unix":99999999999}"#;
     store.set_secret("provider:meta:muse", saved).unwrap();
     let muse = AccountSignIn::find("meta-muse").unwrap();
-    let key = rho_script::language::AccountKey {
-        url: format!("http://{mint_addr}/muse-code/key"),
-        headers: Default::default(),
-        lasts: 86_400,
-    };
     let sign_in = AccountSignIn {
-        key: Some(Box::leak(Box::new(key))),
+        key: muse
+            .key
+            .map(|key| key.at(format!("http://{mint_addr}/muse-code/key"))),
         ..*muse
     };
     let descriptor = provider::provider_descriptor("meta").unwrap();
@@ -111,4 +108,59 @@ async fn meta_model_discovery_remints_once_after_unauthorized() {
     );
     models_server.await.unwrap();
     mint_server.await.unwrap();
+}
+
+// Covers: a Copilot sign-in that Rho 3 saved doesn't work any more, its models
+// are asked for at another address than the one its plan has, or Rho 3 can't
+// use the sign-in afterwards
+// Owner: trade of an account's token for a key
+#[tokio::test]
+async fn a_copilot_sign_in_of_rho_3_lists_the_models_of_its_plan() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let plan = format!("{base}/plan");
+    let server = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for body in [
+            format!(r#"{{"token":"traded","expires_at":99999999999,"endpoints":{{"api":"{plan}"}}}}"#),
+            r#"{"data":[{"id":"gpt-4.1"}]}"#.to_owned(),
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            requests.push(String::from_utf8_lossy(&request[..read]).to_ascii_lowercase());
+        }
+        requests
+    });
+    let store = MemoryCredentialStore::default();
+    let account = "provider:github-copilot:tokens";
+    let saved = r#"{"github_access_token":"github","copilot_token":"old","copilot_expires_at_unix":99999999999}"#;
+    store.set_secret(account, saved).unwrap();
+    let copilot = AccountSignIn::find("github-copilot").unwrap();
+    let sign_in = AccountSignIn {
+        key: copilot.key.map(|key| key.at(format!("{base}/token"))),
+        ..*copilot
+    };
+    let descriptor = provider::provider_descriptor("github-copilot").unwrap();
+    let auth = AuthMode {
+        auth_kind: ProviderAuthKind::Account(Box::leak(Box::new(sign_in))),
+        ..descriptor.auth_mode("github-copilot").unwrap()
+    };
+    let own = Url::parse(descriptor.runtime.default_api_base().unwrap()).unwrap();
+    let models = fetch(descriptor, auth, &own, &store).await.unwrap();
+    assert_eq!(models[0].model.model, "gpt-4.1");
+    let requests = server.await.unwrap();
+    assert!(requests[0].starts_with("get /token "), "{}", requests[0]);
+    assert!(requests[0].contains("authorization: token github\r\n"));
+    assert!(requests[1].starts_with("get /plan/models "), "{}", requests[1]);
+    assert!(requests[1].contains("authorization: bearer traded\r\n"));
+    assert!(requests[1].contains("copilot-integration-id: vscode-chat\r\n"));
+    let saved: serde_json::Value =
+        serde_json::from_str(&store.get_secret(account).unwrap().unwrap()).unwrap();
+    assert_eq!(saved["github_access_token"], "github");
 }
