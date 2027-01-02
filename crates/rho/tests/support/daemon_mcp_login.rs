@@ -105,7 +105,11 @@ fn signed_in() -> McpProbeOutcome {
     McpProbeOutcome::Connected {
         server_name: None,
         server_version: None,
-        tools: vec!["remember".to_owned()],
+        tools: vec![McpToolInfo::new(
+            "remember",
+            /*read_only*/ Some(false),
+            /*read_only_hint*/ None,
+        )],
         elapsed_ms: 0,
     }
 }

@@ -118,7 +118,7 @@ pub async fn probe(
                     )
                 })
                 .unwrap_or_default();
-            let tools: Vec<_> = connected
+            let tools = connected
                 .discovered
                 .definitions
                 .iter()
@@ -132,13 +132,12 @@ pub async fn probe(
                 .collect();
             session::close_session(connected.session).await;
             watch.finish().await;
-            return McpProbeResponse::new(McpProbeOutcome::Connected {
+            McpProbeOutcome::Connected {
                 server_name,
                 server_version,
-                tools: tools.iter().map(|tool| tool.name.clone()).collect(),
+                tools,
                 elapsed_ms,
-            })
-            .with_tools(tools);
+            }
         }
         ConnectResult::NeedsSecrets { missing } => McpProbeOutcome::NeedsSecret { missing },
         ConnectResult::NeedsLogin { error } => McpProbeOutcome::NeedsLogin {

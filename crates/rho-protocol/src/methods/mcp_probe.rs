@@ -133,34 +133,12 @@ impl McpProbeSecret {
 #[non_exhaustive]
 pub struct McpProbeResponse {
     pub outcome: McpProbeOutcome,
-    /// The tools [`McpProbeOutcome::Connected`] names, in the same order, each
-    /// with the mark the started server's `tools` table gives it. Absent for
-    /// any other outcome, and from a daemon that predates it.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.
-    ///
-    /// A variant's field cannot change its type or gain a sibling in a minor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tools: Option<Vec<McpToolInfo>>,
 }
 
 impl McpProbeResponse {
     /// Builds it from each of its fields.
     pub fn new(outcome: McpProbeOutcome) -> Self {
-        Self {
-            outcome,
-            tools: None,
-        }
-    }
-
-    /// This answer, with the connected server's `tools`.
-    pub fn with_tools(self, tools: Vec<McpToolInfo>) -> Self {
-        Self {
-            tools: Some(tools),
-            ..self
-        }
+        Self { outcome }
     }
 }
 
@@ -171,15 +149,16 @@ impl McpProbeResponse {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum McpProbeOutcome {
-    /// It connected and listed its tools: `tools` are the names a session
-    /// would take, after its `tools` filter, in the order it listed them.
+    /// It connected and listed its tools: `tools` are those a session
+    /// would take, after its `tools` filter, in the order it listed them,
+    /// each with the mark the started server's `tools` table gives it.
     Connected {
         /// The name and version it gave at `initialize`, when it gave them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_version: Option<String>,
-        tools: Vec<String>,
+        tools: Vec<McpToolInfo>,
         /// From the start until it listed its tools, in milliseconds.
         elapsed_ms: u64,
     },
