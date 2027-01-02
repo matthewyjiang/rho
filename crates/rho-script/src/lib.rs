@@ -137,8 +137,8 @@ pub fn parse(name: &str, source: String) -> Result<AstModule> {
 }
 
 /// A file whose own statements ran, all but its `extension(...)`, which is only
-/// read ([`declaration`]). So that can name functions the file defines after
-/// it, and what it's made of needs no functions to call. Calls share nothing they could change.
+/// read ([`declaration`]): it can name functions that the file defines after
+/// it. Calls share nothing they could change.
 pub struct Script(FrozenModule);
 
 impl Script {
