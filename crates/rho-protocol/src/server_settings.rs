@@ -29,7 +29,7 @@ use crate::{
     ErrorCode, RpcError,
 };
 
-/// The daemon's answers to `rho/config/*`, `rho/model/*`, `rho/mcp/list`,
+/// The daemon's answers to `rho/config/*`, `rho/provider/setup`, `rho/model/*`, `rho/mcp/list`,
 /// `rho/mcp/config/*`, `rho/mcp/secret/*`, `rho/mcp/probe`, `rho/mcp/login*`, `rho/hooks/list`, `rho/hooks/file/*`,
 /// `rho/hooks/config/*`, `rho/instructions/file/*`, `rho/prompt_templates/*`,
 /// `rho/model_prompts/*`, `rho/skills/*`, `rho/agents/*`, `rho/extensions/*`,
@@ -40,6 +40,17 @@ use crate::{
 /// unless overridden, so a daemon without settings implements none of
 /// them.
 pub trait SettingsService: Send + Sync {
+    /// Submit an offered form or start its interactive login. Return a stream
+    /// only for `LoginStarted`, with the same lifetime as [`crate::Service::login`].
+    fn setup_provider(
+        &self,
+        params: ProviderSetupParams,
+    ) -> impl Future<Output = Result<(ProviderSetupResponse, Option<LoginStream>), RpcError>> + Send
+    {
+        let _ = params;
+        unsupported(PROVIDER_SETUP)
+    }
+
     /// Remove the override for future child sessions. See [`SESSION_STARTED_INHERIT`].
     fn inherit_started_sessions(
         &self,

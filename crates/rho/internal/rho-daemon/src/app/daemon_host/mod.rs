@@ -460,13 +460,6 @@ impl Service for DaemonHost {
         runtimes::list(params, self.sessions.settings()).await
     }
 
-    async fn setup_provider(
-        &self,
-        params: ProviderSetupParams,
-    ) -> Result<(ProviderSetupResponse, Option<LoginStream>), RpcError> {
-        providers::setup(self, params).await
-    }
-
     async fn list_providers(
         &self,
         params: ProviderListParams,

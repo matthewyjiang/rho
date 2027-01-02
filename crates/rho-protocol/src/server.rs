@@ -860,17 +860,6 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(PROVIDER_LIST)
     }
 
-    /// Submit an offered form or start its interactive login. Return a stream
-    /// only for `LoginStarted`, with the same lifetime as [`Self::login`].
-    fn setup_provider(
-        &self,
-        params: ProviderSetupParams,
-    ) -> impl Future<Output = Result<(ProviderSetupResponse, Option<LoginStream>), RpcError>> + Send
-    {
-        let _ = params;
-        unsupported(PROVIDER_SETUP)
-    }
-
     /// Handles `rho/auth/key`: check the key with its provider and save it.
     /// The params hold a secret: never log them, nor an error that may
     /// quote the key.

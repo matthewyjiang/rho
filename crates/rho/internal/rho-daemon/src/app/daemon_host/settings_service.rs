@@ -1,4 +1,4 @@
-//! The daemon's side of `rho/config/*`, `rho/models/*`, `rho/mcp/*`,
+//! The daemon's side of `rho/config/*`, `rho/provider/setup`, `rho/models/*`, `rho/mcp/*`,
 //! `rho/hooks/*`, `rho/instructions/*`, `rho/prompt_templates/*`,
 //! `rho/skills/*`, `rho/agents/*`, `rho/extensions/*`, `rho/plugins/*`, and `rho/sync/*`:
 //! each method hands its request to the module that owns it.
@@ -33,6 +33,13 @@ async fn extension_inventory(
 }
 
 impl SettingsService for DaemonHost {
+    async fn setup_provider(
+        &self,
+        params: ProviderSetupParams,
+    ) -> Result<(ProviderSetupResponse, Option<LoginStream>), RpcError> {
+        providers::setup(self, params).await
+    }
+
     async fn inherit_started_sessions(
         &self,
         params: SessionStartedInheritParams,
