@@ -1,5 +1,5 @@
 extension(
-    name = "Gitea and Forgejo",
+    name = "Gitea and Codeberg",
     version = "0.1.0",
     api = "experimental-1",
     description = "Show pull requests from codeberg.org and gitea.com",

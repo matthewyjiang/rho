@@ -58,14 +58,14 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     h.wait_for_text("Only this project", SETTLE)?;
     h.inject_key(&Key::Down)?;
     h.inject_key(&Key::Enter)?;
-    h.wait_for_text("Add build?", SETTLE)?;
+    h.wait_for_text("Add Build?", SETTLE)?;
     confirm(h)?;
 
     h.set_phase("permissions-changed");
     let next = r#"extension(api="experimental-1",name="Build",version="0.2.0",description="Summarize build failures",runs=["make"],writes=["~/logs"])"#;
     fs::write(&source, next)?;
     check_update(h)?;
-    h.wait_for_text("Update build?", SETTLE)?;
+    h.wait_for_text("Update Build?", SETTLE)?;
     h.assert_screen_contains("make")?;
     h.assert_screen_contains("(was: cargo)")?;
     h.assert_screen_contains("~/logs")?;
@@ -84,7 +84,7 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     );
     h.set_phase("updated");
     h.inject_key(&Key::Enter)?;
-    h.wait_for_text("Update build?", SETTLE)?;
+    h.wait_for_text("Update Build?", SETTLE)?;
     confirm(h)?;
     h.assert_screen_contains("0.2.0")?;
     h.assert_screen_contains("off")?;
@@ -111,14 +111,14 @@ fn update(h: &mut PtyHarness) -> Result<()> {
     h.set_phase("enabled-permissions-changed");
     h.inject_key(&Key::Up)?;
     h.inject_key(&Key::Enter)?;
-    h.wait_for_text("Turn on build?", SETTLE)?;
+    h.wait_for_text("Turn on Build?", SETTLE)?;
     confirm(h)?;
     fs::write(
         &source,
         latest.replace("0.3.0", "0.4.0").replace("make", "cargo"),
     )?;
     check_update(h)?;
-    h.wait_for_text("Update build?", SETTLE)?;
+    h.wait_for_text("Update Build?", SETTLE)?;
     h.assert_screen_contains("(was: make)")?;
     h.assert_screen_contains("Stays on")?;
     h.assert_screen_contains("sandboxed")?;

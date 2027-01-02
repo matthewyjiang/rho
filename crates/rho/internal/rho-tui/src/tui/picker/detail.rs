@@ -22,8 +22,9 @@ use crate::tui::{
     theme::Theme,
 };
 
-/// Widest label column a field block reserves before values start.
-const MAX_FIELD_LABEL_WIDTH: usize = 14;
+/// Widest label column a field block reserves before values start: it fits
+/// "Passes to programs", as a permission must be readable in full.
+const MAX_FIELD_LABEL_WIDTH: usize = 18;
 const FIELD_GAP: usize = 2;
 const TITLE_TAG_GAP: usize = 2;
 

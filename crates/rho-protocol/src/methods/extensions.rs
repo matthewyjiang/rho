@@ -132,7 +132,8 @@ impl ExtensionsListResponse {
 pub struct ExtensionEntry {
     /// Scoped identifier, e.g. `user/rtk`, `project/rtk` or `built-in/gitea`.
     pub id: String,
-    /// Shortest name that identifies this entry in the inventory. Use `id` for requests.
+    /// What to show people: the name its file gives, with the ID when another
+    /// extension has that name. Use `id` for requests.
     pub display_name: String,
     pub origin: ExtensionOrigin,
     /// Source on the daemon's machine, if file-backed.

@@ -95,7 +95,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Add build?",
+            text: "Add Build?",
             timeout: SETTLE,
         },
         Step::AssertText("Stays off until"),
@@ -114,7 +114,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Add build?",
+            text: "Add Build?",
             timeout: SETTLE,
         },
         Step::Phase("installed"),
@@ -137,7 +137,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Key(Key::End),
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Remove build?",
+            text: "Remove Build?",
             timeout: SETTLE,
         },
         Step::AssertText("Settings are kept."),
@@ -155,7 +155,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Enter),
         Step::WaitText {
-            text: "Remove build?",
+            text: "Remove Build?",
             timeout: SETTLE,
         },
         Step::Phase("removed"),

@@ -47,12 +47,18 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         }
     };
     // A project's declaration can contain terminal controls or fake prompt lines.
-    writeln!(
+    let (title, name) = (entry.title(), entry.name());
+    write!(
         out,
         "{} ({status}) · {}",
-        entry.name().escape_debug(),
+        title.escape_debug(),
         scope(&entry.id)
     )?;
+    let declared = entry.definition.as_ref().map(|script| &script.name);
+    if declared.is_some_and(|declared| declared.to_lowercase() != name.to_lowercase()) {
+        write!(out, " · {} in commands", name.escape_debug())?;
+    }
+    writeln!(out)?;
     match entry.location() {
         Some(path) => writeln!(out, "  Location: {}", path_text(path))?,
         None => writeln!(out, "  {}", replace_hint(&entry.id))?,
@@ -61,7 +67,6 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
         provenance(out, install)?;
     }
     if let Some(script) = &entry.definition {
-        writeln!(out, "  Script: {}", script.name.escape_debug())?;
         writeln!(out, "  Version: {}", script.version.escape_debug())?;
         writeln!(out, "  Format version: {}", script.api.escape_debug())?;
         if !script.description.is_empty() {

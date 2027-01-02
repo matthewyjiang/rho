@@ -330,7 +330,7 @@ impl App {
                 else {
                     return Ok(());
                 };
-                let choice = pages::confirmation(&name, &entry.status, definition)?;
+                let choice = pages::confirmation(&name, &entry, definition)?;
                 let change = Change {
                     name,
                     filter,

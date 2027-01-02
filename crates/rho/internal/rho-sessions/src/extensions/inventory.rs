@@ -24,6 +24,8 @@ pub(super) enum Scope {
 pub struct Entry {
     pub id: String,
     pub(super) ambiguous: bool,
+    /// Another one here goes by the name its file gives.
+    pub(super) same_name: bool,
     pub path: PathBuf,
     pub install: Option<rho_protocol::ExtensionInstall>,
     pub(super) receipt: PathBuf,
@@ -83,7 +85,18 @@ pub(super) fn grant_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 impl Entry {
-    /// The shortest name that identifies this entry in the current inventory.
+    /// What people read: the name its file gives, with the ID where another
+    /// one here is called that. Without a readable file, [`Self::name`].
+    pub fn title(&self) -> String {
+        match &self.definition {
+            Some(definition) if self.same_name => format!("{} ({})", definition.name, self.id),
+            Some(definition) => definition.name.clone(),
+            None => self.name().to_owned(),
+        }
+    }
+
+    /// The name of its file or folder, which commands take, with the scope
+    /// if that is needed to identify it.
     pub fn name(&self) -> &str {
         if self.ambiguous {
             &self.id
@@ -199,7 +212,7 @@ pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definitio
 pub(super) struct Active {
     home: PathBuf,
     cwd: PathBuf,
-    roots: OnceLock<Roots>,
+    roots: OnceLock<Arc<Roots>>,
     selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
@@ -228,7 +241,8 @@ impl Active {
                     }
                     result => result.with_context(|| self.home.display().to_string())?,
                 };
-                self.roots.get_or_init(|| Roots::at(home, Some(&self.cwd)))
+                self.roots
+                    .get_or_init(|| Arc::new(Roots::at(home, Some(&self.cwd))))
             }
         };
         let entries = roots.candidates()?;
@@ -251,7 +265,7 @@ impl Active {
                             && file.entry.guard == entry.guard
                             && file.entry.status == entry.status
                     })
-                    .unwrap_or_else(|| Source::shared(entry));
+                    .unwrap_or_else(|| Source::shared(entry, roots.clone()));
                 (source.entry.id.clone(), source)
             })
             .collect();
@@ -365,6 +379,7 @@ impl Root {
         Entry {
             id: format!("{}/{name}", self.scope.prefix()),
             ambiguous: false,
+            same_name: false,
             path,
             status,
             definition: None,
@@ -525,6 +540,7 @@ impl Roots {
                     super::install::recorded_source(&entry.receipt, /*digest*/ None);
             }
         }
+        mark_same_names(&mut entries);
         one_extension_per_host(&mut entries);
         entries
     }
@@ -592,6 +608,30 @@ impl Roots {
     }
 }
 
+/// A name is only what its author claims, so another's file name counts too.
+fn mark_same_names(entries: &mut [Entry]) {
+    let names = entries.iter().map(|entry| {
+        let declared = entry.definition.as_ref().map(|d| d.name.to_lowercase());
+        let file = entry
+            .id
+            .split_once('/')
+            .map(|(_, name)| name.to_lowercase());
+        (declared, file)
+    });
+    let names: Vec<_> = names.collect();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let (declared, file) = &names[index];
+        entry.same_name = names
+            .iter()
+            .enumerate()
+            .any(|(other, (theirs, their_file))| {
+                other != index
+                    && (declared.is_some() && (declared == theirs || declared == their_file)
+                        || theirs.is_some() && theirs == file)
+            });
+    }
+}
+
 /// The person's own extension that is on keeps its hosts: another that names
 /// one can't be turned on. A built-in one only steps back for that host.
 fn one_extension_per_host(entries: &mut [Entry]) {
@@ -611,7 +651,7 @@ fn one_extension_per_host(entries: &mut [Entry]) {
                 ));
                 entry.revision = None;
             } else if on {
-                let owner = (entry.id.clone(), entry.name().to_owned());
+                let owner = (entry.id.clone(), entry.title());
                 taken.extend(hosts.map(|host| (host.clone(), owner.clone())));
             }
         }

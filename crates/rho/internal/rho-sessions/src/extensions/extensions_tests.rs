@@ -805,7 +805,11 @@ async fn session_answers_cover_only_the_same_asking_guards() {
     assert_eq!(fs::read_to_string(home.join("ran")).unwrap(), "xxxx");
     assert_eq!(
         *person.0.lock().unwrap(),
-        ["demo: First", "demo: First", "demo: First\nlab: Second"]
+        [
+            "demo: First",
+            "demo: First",
+            "demo (user/demo): First\ndemo (user/lab): Second"
+        ]
     );
 }
 
@@ -934,6 +938,44 @@ fn host_file(host: &str, more: &str) -> String {
     )
 }
 
+// Covers: an extension that takes another's name can't be told from it, or a
+// name hides text or floods a dialog.
+// Owner: native extension inventory.
+#[test]
+fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("extensions");
+    fs::create_dir(&folder).unwrap();
+    for (file, name) in [
+        ("rtk", "Shortener".to_owned()),
+        ("copy", "RTK".to_owned()),
+        ("own", "Ünique Name".to_owned()),
+        ("longest", "é".repeat(64)),
+        ("long", "é".repeat(65)),
+        ("hidden", "RTK\u{200b}".to_owned()),
+    ] {
+        let source = format!("extension(name='{name}', api='experimental-1', version='1')\n");
+        fs::write(folder.join(format!("{file}.star")), source).unwrap();
+    }
+    let entries = inventory::inspect(home.path(), None).unwrap();
+    let titles: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.id.starts_with("user/"))
+        .map(|entry| (entry.title(), entry.status == Status::Disabled))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("RTK (user/copy)".to_owned(), true),
+            ("hidden".to_owned(), false),
+            ("long".to_owned(), false),
+            ("é".repeat(64), true),
+            ("Ünique Name".to_owned(), true),
+            ("Shortener (user/rtk)".to_owned(), true),
+        ]
+    );
+}
+
 // Covers: a built-in extension is on without approval, goes off and on
 // again, and steps back for the person's own file of its name, which still
 // needs approval. Removing that file brings the built-in one back.
@@ -1039,7 +1081,10 @@ fn who_may_connect_a_host() {
     let Status::Invalid(error) = entry("user/b").status else {
         panic!("b can be turned on")
     };
-    assert!(error.contains("already connected by a"), "{error}");
+    assert!(
+        error.contains("already connected by demo (user/a)"),
+        "{error}"
+    );
     // Even reviewed before a was on, b doesn't take its host.
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
     let scripts = host_scripts(&home).unwrap();

@@ -250,13 +250,7 @@ fn review(
         preview.update.as_ref().map(|u| u.previous.version.as_str()),
         &preview.definition.version,
     );
-    let name = preview
-        .id
-        .rsplit('/')
-        .next()
-        .unwrap_or(&preview.id)
-        .escape_debug()
-        .to_string();
+    let name = preview.definition.name.escape_debug().to_string();
     let action = words.action;
     let title = format!("{action} {name}?");
     let apply = Box::new(Apply {

@@ -278,10 +278,16 @@ fn review(previous: Previous<'_>, definition: &ExtensionDefinition) -> Vec<Permi
 
 pub(super) fn confirmation(
     name: &str,
-    status: &Status,
+    entry: &ExtensionEntry,
     definition: &ExtensionDefinition,
 ) -> anyhow::Result<InlineChoice> {
-    let mut lines = Vec::new();
+    let status = &entry.status;
+    // Anyone can give an extension any name.
+    let location = entry.path.iter().map(|path| {
+        let path = path.to_string_lossy();
+        format!("Location: {}", path.escape_debug())
+    });
+    let mut lines: Vec<_> = location.collect();
     for row in review(Previous::Approval(status), definition) {
         let mut line = format!("{}: {}", row.label, row.value);
         if let Some(note) = row.previous {
@@ -400,7 +406,11 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
         }
     }
     blocks.push(DetailBlock::Rule);
-    let mut fields = Vec::new();
+    let mut fields = vec![DetailField::new(
+        "Name in commands",
+        entry.id.escape_debug().to_string(),
+        DetailTone::Normal,
+    )];
     if let Some(path) = &entry.path {
         fields.push(DetailField::new(
             "Location",
