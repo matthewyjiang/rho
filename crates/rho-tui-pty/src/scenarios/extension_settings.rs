@@ -23,10 +23,10 @@ fn setup(home: &IsolatedHome) -> Result<()> {
 ])
 "#,
     )?;
-    let overrides = home.rho_home().join("extension-settings/user");
+    let overrides = home.rho_home().join("state/extensions/user/build");
     fs::create_dir_all(&overrides)?;
     fs::write(
-        overrides.join("build.toml"),
+        overrides.join("settings.toml"),
         "old_format='plain'\nlines='many'\nprefix=\"x\\t\"\n",
     )?;
     Ok(())
