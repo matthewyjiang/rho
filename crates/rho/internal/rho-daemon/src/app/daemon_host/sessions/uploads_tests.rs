@@ -1,10 +1,10 @@
-use std::{collections::BTreeSet, fs, future::pending, path::Path, time::Duration};
+use std::{fs, future::pending, path::Path, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire,
     methods::{UploadAbort, UploadBegin, UploadFinish, UploadWrite},
-    BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HostService, RestartCost,
+    BuildId, Client, ClientHello, ClientInfo, DaemonInfo, HostService, RestartCost,
     UploadBeginParams, UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
 };
 use tempfile::TempDir;
@@ -42,9 +42,6 @@ impl wire::Service for Receiver {
     }
     fn host(&self) -> &impl HostService {
         self
-    }
-    fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([DaemonFeature::SessionUploads])
     }
 }
 

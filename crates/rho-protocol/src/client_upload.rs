@@ -128,18 +128,11 @@ impl Client {
         cancel: impl Future<Output = ()>,
         mut progress: impl FnMut(UploadProgress),
     ) -> Result<Vec<UploadedAttachment>, UploadError> {
-        if !self
-            .daemon_features()
-            .contains(&DaemonFeature::SessionUploads)
-        {
-            return Err(UploadError::Unsupported);
-        }
-        let names = self.daemon_features().contains(&DaemonFeature::UploadNames);
         let files = sources
             .iter()
             .map(|source| {
                 let file = source.descriptor();
-                let name = file.name.clone().filter(|name| names && name.len() <= 255);
+                let name = file.name.clone().filter(|name| name.len() <= 255);
                 file.with_name(name)
             })
             .collect();

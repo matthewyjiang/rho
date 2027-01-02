@@ -13,7 +13,7 @@ use crate::{
     login_relay::LoginStream,
     methods::{
         AuthLogin, AuthLoginParams, BotGet, BotGetParams, BrowserWatch, BrowserWatchParams,
-        DaemonFeature, JobList, JobListParams, LoginId, McpLogin, McpLoginParams, ProviderSetup,
+        JobList, JobListParams, LoginId, McpLogin, McpLoginParams, ProviderSetup,
         ProviderSetupParams, ProviderSetupResponse, RuntimeLogin, RuntimeLoginParams,
         SessionAttach, SessionAttachParams, SessionId, SessionObserveParams, TriggersList,
         TriggersListParams,
@@ -367,10 +367,6 @@ async fn list_jobs<Svc: Service>(
             );
         }
         None => {
-            debug_assert!(
-                !query.follow || !service.features().contains(&DaemonFeature::JobChanges),
-                "a service that names job_changes follows its jobs"
-            );
             let list = query.read_once(service.list_jobs().await);
             responder.send(encode_result::<JobList>(&list));
         }

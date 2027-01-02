@@ -60,9 +60,6 @@ impl Service for Receiver {
         test_status()
     }
     async fn stop(&self) {}
-    fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::from([DaemonFeature::SessionUploads])
-    }
     fn host(&self) -> &impl HostService {
         self
     }
@@ -327,10 +324,10 @@ async fn failed_upload_never_returns_a_partial_batch() {
     }
 }
 
-// Covers: older services stay closed even to a client bypassing discovery.
-// Owner: protocol capability negotiation.
+// Covers: a service that takes no uploads says so.
+// Owner: native client uploads.
 #[tokio::test]
-async fn upload_requires_explicit_support() {
+async fn a_service_without_uploads_says_so() {
     let client = connect(Arc::new(FakeService::costing(UNUSED))).await;
     let file = Source {
         bytes: 0,

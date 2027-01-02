@@ -23,9 +23,9 @@ use std::{
 
 use rho_protocol::{
     display::NotificationInfo, methods::Method, BuildSkew, Client, ClientError,
-    ConfigChangedParams, DaemonFeature, DaemonInfo, DaemonNotification, DetachReason, EntryId,
-    JobChangedParams, LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList,
-    ModelListRefresh, Notifications, Seq, SessionEvent, SessionId,
+    ConfigChangedParams, DaemonInfo, DaemonNotification, DetachReason, EntryId, JobChangedParams,
+    LoginId, LoginOutcome, LoginPrompt, MessageOrigin, ModelList, ModelListRefresh, Notifications,
+    Seq, SessionEvent, SessionId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
@@ -126,9 +126,6 @@ pub struct Link {
     daemon: DaemonInfo,
     /// Set when that daemon is another build than this process.
     skew: Option<BuildSkew>,
-    /// Whether that daemon opens a new session on its setup's model
-    /// ([`DaemonFeature::SetupModels`]).
-    applies_setup_models: bool,
     /// Cancelled by the router once the connection closed, after it handed
     /// every route [`Routed::Lost`].
     closed: CancellationToken,
@@ -195,13 +192,10 @@ impl Daemon {
             Arc::clone(&self.routes),
             closed.clone(),
         )));
-        let features = client.daemon_features();
-        let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
-            applies_setup_models,
             closed,
             fences,
         })
@@ -304,17 +298,6 @@ impl Link {
     /// this process: requests may fail, and it says what a restart costs.
     pub fn skew(&self) -> Option<BuildSkew> {
         self.skew
-    }
-
-    /// Whether the daemon named `feature` in its hello.
-    pub fn names(&self, feature: DaemonFeature) -> bool {
-        self.client.daemon_features().contains(&feature)
-    }
-
-    /// Whether the daemon opens a new session on its setup's `model`; an
-    /// earlier one ignores it, so its client switches after the open.
-    pub fn applies_setup_models(&self) -> bool {
-        self.applies_setup_models
     }
 
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
