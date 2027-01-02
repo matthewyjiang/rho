@@ -7,6 +7,8 @@
 
 use rho_protocol::{ProtocolVersion, RestartCost, VersionFix, VersionMismatch};
 
+use rho_daemon_link::daemon::{LAUNCHD_LABEL, SYSTEMD_UNIT};
+
 use super::report::{DoctorCheck, DoctorCheckId, DoctorStatus};
 
 const SERVICE_DOCS: &str = "https://matthewyjiang.github.io/rho/daemon#running-as-a-service";
@@ -238,6 +240,27 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
             ),
         ),
         DaemonService::Installed(services) => {
+            // What a person saved for the MCP server 3.x ran on its own. Run
+            // now, it only logs the commands that replace it.
+            let removed = services.iter().find_map(|service| match service {
+                InstalledService::Systemd { unit, .. } if *unit == SYSTEMD_UNIT => Some((
+                    unit,
+                    format!("check its log for the commands to replace it: `journalctl --user -u {unit}`"),
+                )),
+                InstalledService::Launchd { label } if *label == LAUNCHD_LABEL => {
+                    Some((label, "check its log for the commands to replace it".to_owned()))
+                }
+                InstalledService::Systemd { .. }
+                | InstalledService::Launchd { .. }
+                | InstalledService::Task { .. } => None,
+            });
+            if let Some((unit, hint)) = removed {
+                return row(
+                    DoctorStatus::Warn,
+                    format!("{unit} runs a separate MCP server, which Rho 4.0 removed"),
+                    hint,
+                );
+            }
             let summaries: Vec<String> = services
                 .iter()
                 .map(|service| match service {

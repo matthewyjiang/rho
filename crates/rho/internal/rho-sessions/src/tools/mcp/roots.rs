@@ -55,6 +55,11 @@ impl McpRoots {
             .collect()
     }
 
+    /// The advertised directories.
+    pub(super) fn paths(&self) -> Vec<PathBuf> {
+        self.read().iter().map(|root| root.path.clone()).collect()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.read().is_empty()
     }

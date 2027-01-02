@@ -215,8 +215,36 @@ fn a_2x_file_says_which_rho_converts_it() {
         "[internal_agents.advisor]\nedit_tool = \"hashline\"\n",
     ] {
         let doc = ConfigDocument::parse(left).unwrap();
-        assert_eq!(from_2x("config.toml", &doc), None, "{left}");
+        assert_eq!(from_2x("config.toml", /*file*/ None, &doc), None, "{left}");
     }
+}
+
+// Covers: a rho 2.x file linked from a folder nothing can write, as Nix
+// leaves it, is not sent to 3.46 for a conversion it can't save, but names
+// the keys to change at its source.
+// Owner: config load
+#[cfg(unix)]
+#[test]
+fn a_read_only_2x_file_names_the_keys_to_change() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+    let store = tempfile::tempdir().unwrap();
+    let saved = store.path().join("store-config.toml");
+    std::fs::write(
+        &saved,
+        "model = \"gpt-5.5\"\n[behavior]\nedit_tool = \"hashline\"\n[display]\nzen_mode = true\n",
+    )
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    std::os::unix::fs::symlink(&saved, &path).unwrap();
+    let mode = |mode| std::fs::set_permissions(store.path(), Permissions::from_mode(mode));
+    mode(0o555).unwrap();
+    let error = Config::load(Some(path.clone())).unwrap_err();
+    mode(0o755).unwrap();
+    assert_eq!(
+        format!("{error:#}"),
+        format!("{} is from Rho 2.x and is read-only, so Rho can't convert it; run Rho 3.46 once to see where these keys moved, then update the file's source: `model`, `display.zen_mode`, `behavior.edit_tool`", path.display())
+    );
 }
 
 // Covers: every bad key in one file is reported at once, not one per load.

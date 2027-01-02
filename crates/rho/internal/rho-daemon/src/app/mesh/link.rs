@@ -129,6 +129,10 @@ impl fmt::Debug for LinkFinishRequest {
     }
 }
 
+/// Names the protocol a bridge speaks, as JSON, on its refusal (`426`) of a
+/// machine that speaks another.
+pub(crate) const PROTOCOL_HEADER: &str = "rho-protocol";
+
 /// Which of this machine, named `this`, and `other`, which speaks
 /// `protocol`, has the older rho, when the two can't keep a link.
 pub(crate) fn older_of<'a>(
@@ -253,7 +257,9 @@ pub(crate) async fn redeem(
     .await
     .map_err(|failed| match failed {
         PostFailed::NotFound => LinkFailed::outdated(name),
-        PostFailed::Outdated(why) => LinkFailed::Outdated(why),
+        PostFailed::Outdated(protocol) => LinkFailed::outdated(
+            older_of(&redeeming.this.name, name, protocol).unwrap_or(name),
+        ),
         PostFailed::Unreachable => far(format!("can't reach Rho on {name}; check that it's online and run `rho machines link` there again")),
         failed @ (PostFailed::Stalled(_) | PostFailed::Why(_)) => far(failed.to_string()),
     })?;
@@ -315,9 +321,10 @@ enum PostFailed {
     /// It has no such endpoint: its rho is from before linking.
     #[error("it does not link machines (404)")]
     NotFound,
-    /// It speaks another protocol (`426`): which machine to update.
-    #[error("{0}")]
-    Outdated(String),
+    /// It speaks another protocol (`426`): which, if it says so. A rho
+    /// before 4.0 doesn't, and its text takes this machine for the older.
+    #[error("it speaks another protocol (426)")]
+    Outdated(Option<ProtocolVersion>),
     /// A step of reaching it ran out of its part of the budget.
     #[error(transparent)]
     Stalled(Stalled),
@@ -355,6 +362,12 @@ async fn post(
     if status == StatusCode::NOT_FOUND {
         return Err(PostFailed::NotFound);
     }
+    if status == StatusCode::UPGRADE_REQUIRED {
+        let protocol = response.headers().get(PROTOCOL_HEADER);
+        return Err(PostFailed::Outdated(protocol.and_then(|protocol| {
+            serde_json::from_slice(protocol.as_bytes()).ok()
+        })));
+    }
     let body = bridge
         .read_capped(&mut response, ("MAX_ANSWER_BYTES", MAX_ANSWER_BYTES))
         .await
@@ -366,8 +379,6 @@ async fn post(
         tracing::warn!(target: "rho_coding_agent::app::mesh::link", %status, "link request refused");
         Err(if reason.is_empty() {
             why("the other machine refused the link".to_owned())
-        } else if status == StatusCode::UPGRADE_REQUIRED {
-            PostFailed::Outdated(reason)
         } else {
             why(reason)
         })

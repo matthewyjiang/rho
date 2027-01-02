@@ -166,7 +166,7 @@ fn unknown_keys_skip_owned_leaves_and_tables() {
     )
     .unwrap();
     assert_eq!(
-        unknown_keys(&doc, SETTINGS, &["tables"]),
+        unknown_keys(&doc, SETTINGS, &["tables"], /*renamed*/ &[]),
         (
             Vec::from(
                 [

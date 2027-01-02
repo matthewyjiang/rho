@@ -81,6 +81,10 @@ impl McpClientHandler {
             services,
         }
     }
+
+    pub(super) fn roots(&self) -> &McpRoots {
+        &self.roots
+    }
 }
 
 /// Rho's `initialize` payload. The capability set is the contract servers read

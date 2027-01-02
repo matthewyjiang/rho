@@ -5,18 +5,29 @@ use crate::config::{ConfigDocument, ConfigWarning};
 
 /// The keys in `doc` that no setting owns and that are not inside one of the
 /// `tables` (dotted keys of hand-edited structured tables, or of settings
-/// since removed): a warning for each, but an error for one a slip away from
+/// since removed): a warning for each, which for one in `renamed` (old dotted
+/// key, new name) gives its new name, but an error for one a slip away from
 /// a known key, which would otherwise drop that setting.
 pub fn unknown_keys<S>(
     doc: &ConfigDocument,
     settings: &[&dyn AnySetting<S>],
     tables: &[&str],
+    renamed: &[(&str, &'static str)],
 ) -> (Vec<ConfigWarning>, Vec<ConfigError>) {
     let (mut warnings, mut errors) = (Vec::new(), Vec::new());
     for path in doc.leaf_paths() {
         if tables.iter().any(|table| path_starts_with(&path, table))
             || settings.iter().any(|setting| setting.owns(&path))
         {
+            continue;
+        }
+        let dotted = path.join(".");
+        if let Some((_, name)) = renamed.iter().find(|(old, _)| *old == dotted) {
+            let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+            warnings.push(ConfigWarning::RenamedKey {
+                placed: doc.placed_name(&path, format!("`{dotted}`")),
+                name,
+            });
             continue;
         }
         let in_table = &path[..path.len() - 1];
@@ -39,7 +50,7 @@ pub fn unknown_keys<S>(
         let meant = known
             .iter()
             .find(|key| key.starts_with(&path[..right]) && is_slip(&path, key));
-        let name = format!("unknown key `{}`", path.join("."));
+        let name = format!("unknown key `{dotted}`");
         let path = path.iter().map(String::as_str).collect::<Vec<_>>();
         match meant {
             Some(known) => {
