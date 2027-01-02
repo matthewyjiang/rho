@@ -281,6 +281,13 @@ impl View for SessionsView {
         self.mark_ask(/*on_screen*/ false, Instant::now());
     }
 
+    /// Every answer to a request shows, in a docked list too.
+    fn footer_lines(&self) -> usize {
+        let asks = || self.selected_node().and_then(offer).is_some();
+        let answering = self.dialog.is_none() && self.letters == Letters::Act && asks();
+        1 + usize::from(answering)
+    }
+
     /// Whether closing now would drop something typed.
     fn holds_text(&mut self) -> bool {
         let holds = match &self.dialog {

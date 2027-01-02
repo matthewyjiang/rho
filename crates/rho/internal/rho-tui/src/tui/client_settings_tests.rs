@@ -30,17 +30,22 @@ fn loads_client_and_local_files() {
 
     let mut keybindings = toml::from_str::<Keybindings>("open_editor = \"ctrl+e\"\n").unwrap();
     keybindings.editing_mode = EditingMode::Vim;
-    assert_eq!(
-        TuiSettings::load(dir.path()).unwrap(),
-        TuiSettings {
-            zen_mode: true,
-            output_streaming: StreamingMode::Paragraph,
-            prompt_history_limit: 0,
-            theme: "dracula".into(),
-            keybindings,
-            ..TuiSettings::default()
-        }
-    );
+    let expected = TuiSettings {
+        zen_mode: true,
+        output_streaming: StreamingMode::Paragraph,
+        prompt_history_limit: 0,
+        theme: "dracula".into(),
+        keybindings,
+        ..TuiSettings::default()
+    };
+    assert_eq!(TuiSettings::load(dir.path()).unwrap(), expected);
+
+    // Rho 4.0 puts both in one file.
+    let [client, local] = ["clients/tui.toml", "tui.toml"]
+        .map(|name| std::fs::read_to_string(dir.path().join(name)).unwrap());
+    std::fs::remove_dir_all(dir.path().join("clients")).unwrap();
+    write(dir.path(), "tui.toml", &format!("{client}{local}"));
+    assert_eq!(TuiSettings::load(dir.path()).unwrap(), expected);
 }
 
 // Covers: the display, update-check and keybinding values of a home rho 2.x
@@ -98,8 +103,7 @@ fn missing_files_are_the_defaults() {
 }
 
 // Covers: a bad client value fails startup with the key, limit, and place
-// instead of being clamped; agent keys and `editing_mode` in the wrong file
-// are rejected.
+// instead of being clamped.
 // Owner: TUI settings
 #[test]
 fn bad_client_settings_are_rejected() {
@@ -109,16 +113,12 @@ fn bad_client_settings_are_rejected() {
             "`prompt_history_limit`: must be at most 10000 (line 1, column 24)",
         ),
         (
+            "zen_mod = true\n",
+            "unknown key `zen_mod`; did you mean `zen_mode`? (line 1, column 1)",
+        ),
+        (
             "max_tool_output_lines = 0\n",
             "`max_tool_output_lines`: must be at least 1 (line 1, column 25)",
-        ),
-        (
-            "theme = \"dark\"\n",
-            "unknown key `theme` (line 1, column 1)",
-        ),
-        (
-            "[behavior]\ninline_shell = \"bash\"\n",
-            "unknown key `behavior.inline_shell` (line 2, column 1)",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -130,14 +130,33 @@ fn bad_client_settings_are_rejected() {
             "{text}"
         );
     }
+}
 
+// Covers: a key a newer Rho wrote keeps the terminal from starting, or takes
+// the settings beside it along.
+// Owner: TUI settings
+#[test]
+fn unknown_keys_are_ignored() {
     let dir = tempfile::tempdir().unwrap();
     write(
         dir.path(),
         "tui.toml",
-        "[keybindings]\nediting_mode = \"vim\"\n",
+        "newer = 1\ntheme = \"nord\"\n[keybindings]\nnewer = \"ctrl+y\"\nopen_editor = \"ctrl+e\"\n",
     );
-    assert!(TuiSettings::load(dir.path()).is_err());
+    write(
+        dir.path(),
+        "clients/tui.toml",
+        "newer = 1\nzen_mode = true\n",
+    );
+    assert_eq!(
+        TuiSettings::load(dir.path()).unwrap(),
+        TuiSettings {
+            zen_mode: true,
+            theme: "nord".into(),
+            keybindings: toml::from_str("open_editor = \"ctrl+e\"\n").unwrap(),
+            ..TuiSettings::default()
+        }
+    );
 }
 
 // Covers: saving a theme changes only the `theme` of `tui.toml`, comments

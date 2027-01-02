@@ -105,7 +105,13 @@ impl RunArtifacts {
 
     /// The artifacts' directory under `rho_home`.
     pub fn directory(&self, rho_home: &Path) -> PathBuf {
-        rho_home.join(&self.0)
+        // One saved before Rho 4.0 moved its folder has the old path.
+        let mut parts = self.0.components();
+        let first = parts.next().and_then(|part| part.as_os_str().to_str());
+        match first {
+            Some(first) => rho_other_agents::paths::state_path(rho_home, first).join(parts),
+            None => rho_home.join(&self.0),
+        }
     }
 }
 

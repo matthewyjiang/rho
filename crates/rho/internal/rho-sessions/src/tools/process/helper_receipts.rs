@@ -35,7 +35,7 @@ impl Directory {
                 hook();
             }
         }
-        let path = home.join("process-v1");
+        let path = rho_other_agents::paths::state_path(home, "process-v1");
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)

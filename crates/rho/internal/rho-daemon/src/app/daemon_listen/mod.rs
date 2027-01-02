@@ -135,7 +135,7 @@ impl Network {
             )
         });
         let mcp = terms.map(|terms| {
-            let dir = paths.home.join(mcp_server::watch::DIR);
+            let dir = rho_other_agents::paths::state_path(&paths.home, mcp_server::watch::DIR);
             Arc::new(HttpMcp::in_daemon(accounts, terms, dir))
         });
         if mcp.is_some() {

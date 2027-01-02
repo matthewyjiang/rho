@@ -15,7 +15,7 @@ use rho_tui_parts::{Hits, Pane, Scroll};
 
 use super::{
     display_width,
-    key_hints::{fit, hint, Hint},
+    key_hints::{fit, fit_lines, hint, Hint},
     window::Side,
     App, Theme,
 };
@@ -156,6 +156,11 @@ pub(super) trait View: Any + Send {
     /// A key that no row takes just now.
     fn text(&mut self, _key: KeyEvent) {}
     fn paste(&mut self, _text: &str) {}
+    /// How many lines the footer's hints may take. All of them are kept free,
+    /// so that the body doesn't change its height with what is offered.
+    fn footer_lines(&self) -> usize {
+        1
+    }
     /// Lines above the footer.
     fn pinned(&self, _width: usize) -> Vec<Line<'static>> {
         Vec::new()
@@ -316,7 +321,7 @@ impl<P: Panel> Docked<P> {
         })
     }
 
-    fn footer(&self, tabs: usize, width: usize) -> Line<'static> {
+    fn footer(&self, tabs: usize, width: usize) -> Vec<Line<'static>> {
         let typing = self.panel.typing();
         let works = |(code, action): &(KeyCode, P::Action)| {
             !typing.takes(*code) && self.panel.offers(*action)
@@ -331,7 +336,11 @@ impl<P: Panel> Docked<P> {
             .map(Row::hint)
             .chain(host.map(Row::hint))
             .collect();
-        footer_line(&hints, width)
+        let count = self.panel.footer_lines();
+        let mut lines = fit_lines(&hints, width.saturating_sub(2), count);
+        lines.resize(count, String::new());
+        let styled = |hints| Line::styled(format!(" {hints}"), Theme::dim());
+        lines.into_iter().map(styled).collect()
     }
 
     fn key_list(&self, tabs: usize) -> Vec<Line<'static>> {
@@ -484,7 +493,7 @@ impl<P: Panel> AnyPanel for Docked<P> {
         } else {
             let mut footer = self.panel.pinned(width);
             if dock.focused {
-                footer.push(self.footer(dock.tabs.len(), width));
+                footer.extend(self.footer(dock.tabs.len(), width));
             }
             pane.footer(frame, footer);
             let paint = Paint {

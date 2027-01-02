@@ -47,9 +47,22 @@ impl RefusedClient {
     /// refusal's [`crate::RefusedConnection::update_check`] says the
     /// connection serves it.
     pub async fn update_check(&self) -> Result<DaemonUpdateCheck, ClientError> {
-        self.client
-            .request::<DaemonUpdateCheckMethod>(&DaemonUpdateCheckParams {})
+        self.update_check_with(&DaemonUpdateCheckParams::default())
             .await
+    }
+
+    /// [`Self::update_check`], asking as `params` say. A channel only where
+    /// [`crate::RefusedConnection::release_channels`] says the connection
+    /// takes one.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): give RefusedClient::update_check the params and drop update_check_with.
+    pub async fn update_check_with(
+        &self,
+        params: &DaemonUpdateCheckParams,
+    ) -> Result<DaemonUpdateCheck, ClientError> {
+        self.client.request::<DaemonUpdateCheckMethod>(params).await
     }
 
     /// [`HOST_STREAM_READ`] of the update's output.

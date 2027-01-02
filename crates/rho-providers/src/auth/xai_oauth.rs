@@ -11,8 +11,8 @@ use super::device_code::{
     DevicePollOutcome, DevicePollRequest, DevicePollStep, FirstPoll,
 };
 use super::loopback::{
-    bind_loopback, pkce_challenge, random_token, wait_for_oauth_callback, CallbackDecision,
-    CallbackWaitError, LoopbackBindError, ResponseBodies,
+    accept_on, bind_loopback, pkce_challenge, random_token, wait_for_sign_in, CallbackWaitError,
+    LoopbackBindError, MissingCode, ResponseBodies, SignInOutcome,
 };
 
 pub(crate) const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
@@ -24,7 +24,6 @@ const SCOPE: &str = "openid profile email offline_access grok-cli:access api:acc
 const CALLBACK_PORT: u16 = 56121;
 const CALLBACK_PATH: &str = "/callback";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_DEVICE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,12 +45,6 @@ pub struct XaiDeviceLogin {
     expires_in: Duration,
     interval: Duration,
     device_code: String,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub enum CallbackOutcome {
-    Code(String),
-    Error(String),
 }
 
 impl std::fmt::Debug for XaiOAuthRequest {
@@ -78,15 +71,6 @@ impl std::fmt::Debug for XaiDeviceLogin {
             .field("interval", &self.interval)
             .field("device_code", &"[REDACTED]")
             .finish()
-    }
-}
-
-impl std::fmt::Debug for CallbackOutcome {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Code(_) => formatter.write_str("Code([REDACTED])"),
-            Self::Error(_) => formatter.write_str("Error([REDACTED])"),
-        }
     }
 }
 
@@ -171,8 +155,8 @@ pub async fn complete_xai_browser_login(
     )
     .await
     {
-        Ok(Ok(CallbackOutcome::Code(code))) => code,
-        Ok(Ok(CallbackOutcome::Error(error))) => return Err(XaiOAuthError::OAuthDenied(error)),
+        Ok(Ok(SignInOutcome::Code(code))) => code,
+        Ok(Ok(SignInOutcome::Denied(error))) => return Err(XaiOAuthError::OAuthDenied(error)),
         Ok(Err(err)) => return Err(err),
         Err(_) => return Err(XaiOAuthError::Timeout),
     };
@@ -244,125 +228,21 @@ fn http_client() -> Result<reqwest::Client, XaiOAuthError> {
 async fn wait_for_callback(
     listener: &TcpListener,
     expected_state: &str,
-) -> Result<CallbackOutcome, XaiOAuthError> {
+) -> Result<SignInOutcome, XaiOAuthError> {
     const BODIES: ResponseBodies<'static> = ResponseBodies {
         success: "SpaceXSI login complete. You can return to Rho.",
         failure: "SpaceXSI login failed. You can return to Rho for details.",
         ignored: "Not found",
     };
-    wait_for_oauth_callback(
-        listener,
-        |request| match parse_callback_http_request(request, expected_state) {
-            CallbackParse::Outcome(CallbackOutcome::Code(code)) => {
-                CallbackDecision::Success(CallbackOutcome::Code(code))
+    let accept = || accept_on(listener);
+    wait_for_sign_in(accept, CALLBACK_PATH, expected_state, BODIES)
+        .await
+        .map_err(|error| match error {
+            CallbackWaitError::Accept(error) => XaiOAuthError::CallbackIo(error),
+            CallbackWaitError::Invalid(MissingCode) => {
+                XaiOAuthError::InvalidCallback("callback was missing code".into())
             }
-            CallbackParse::Outcome(CallbackOutcome::Error(error)) => {
-                CallbackDecision::Failure(CallbackOutcome::Error(error))
-            }
-            CallbackParse::Ignored => CallbackDecision::Ignored,
-            CallbackParse::Invalid(error) => CallbackDecision::Invalid(error),
-        },
-        BODIES,
-        CALLBACK_READ_TIMEOUT,
-    )
-    .await
-    .map_err(|error| match error {
-        CallbackWaitError::Accept(error) => XaiOAuthError::CallbackIo(error),
-        CallbackWaitError::Invalid(error) => error,
-    })
-}
-
-#[derive(Debug)]
-enum CallbackParse {
-    Outcome(CallbackOutcome),
-    Ignored,
-    Invalid(XaiOAuthError),
-}
-
-/// Parse a full HTTP request (request line + headers + optional body).
-///
-/// Non-callback probes return [`CallbackParse::Ignored`] so the listener can
-/// keep waiting. Real `/callback` requests with mismatched state or missing
-/// code are fatal.
-fn parse_callback_http_request(request: &str, expected_state: &str) -> CallbackParse {
-    let (header_section, body) = match request.split_once("\r\n\r\n") {
-        Some(parts) => parts,
-        None => match request.split_once("\n\n") {
-            Some(parts) => parts,
-            None => (request, ""),
-        },
-    };
-    let request_line = header_section.lines().next().unwrap_or_default().trim();
-    if request_line.is_empty() {
-        return CallbackParse::Ignored;
-    }
-
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or_default();
-    if target.is_empty() {
-        return CallbackParse::Ignored;
-    }
-
-    let url = match Url::parse(&format!("http://127.0.0.1{target}")) {
-        Ok(url) => url,
-        Err(_) => return CallbackParse::Ignored,
-    };
-    if url.path() != CALLBACK_PATH {
-        return CallbackParse::Ignored;
-    }
-
-    let method = method.to_ascii_uppercase();
-    let mut params = url
-        .query_pairs()
-        .into_owned()
-        .collect::<std::collections::HashMap<_, _>>();
-    match method.as_str() {
-        "GET" | "HEAD" => {}
-        "POST" => {
-            for (key, value) in url::form_urlencoded::parse(body.as_bytes()) {
-                params.insert(key.into_owned(), value.into_owned());
-            }
-        }
-        _ => {
-            return CallbackParse::Invalid(XaiOAuthError::InvalidCallback(format!(
-                "expected GET or POST callback request, got {method}"
-            )));
-        }
-    }
-
-    match outcome_from_callback_params(&params, expected_state) {
-        Ok(outcome) => CallbackParse::Outcome(outcome),
-        Err(err) => CallbackParse::Invalid(err),
-    }
-}
-
-fn outcome_from_callback_params(
-    params: &std::collections::HashMap<String, String>,
-    expected_state: &str,
-) -> Result<CallbackOutcome, XaiOAuthError> {
-    let state = params
-        .get("state")
-        .ok_or_else(|| XaiOAuthError::InvalidCallback("callback was missing state".into()))?;
-    if state != expected_state {
-        return Err(XaiOAuthError::InvalidCallback(
-            "callback state did not match".into(),
-        ));
-    }
-    if let Some(error) = params.get("error") {
-        return Ok(CallbackOutcome::Error(
-            params
-                .get("error_description")
-                .cloned()
-                .unwrap_or_else(|| error.clone()),
-        ));
-    }
-    params
-        .get("code")
-        .filter(|code| !code.is_empty())
-        .cloned()
-        .map(CallbackOutcome::Code)
-        .ok_or_else(|| XaiOAuthError::InvalidCallback("callback was missing code".into()))
+        })
 }
 
 async fn exchange_code(

@@ -65,7 +65,10 @@ pub(super) fn open(
         settings: Arc::clone(settings),
         login: Arc::clone(login),
     };
-    Triggers::open(&rho_home.join("daemon"), Arc::new(host))
+    Triggers::open(
+        &rho_other_agents::paths::daemon_state_dir(rho_home),
+        Arc::new(host),
+    )
 }
 
 /// What the triggers ask of the daemon.

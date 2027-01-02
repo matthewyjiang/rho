@@ -4,13 +4,14 @@
 //! bounded stdout and stderr, enforce the timeout, and terminate the whole
 //! process tree on the way out.
 
-use std::{process::Stdio, time::Duration};
-
-use tokio::io::AsyncWriteExt;
+use std::time::Duration;
 
 use rho_host_process::child_env::DAEMON_RUNTIME_ENV;
-use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
-use rho_other_agents::{ambient::Ambient, cli_runtime::StderrTail};
+use rho_host_process::supervised_command::{supervised_output_head, HeadError, OutputCaps};
+use rho_other_agents::{
+    ambient::Ambient,
+    cli_runtime::{StderrTail, MAX_STDERR_BYTES},
+};
 
 use super::{config::HookDefinition, protocol::MAX_DECISION_BYTES};
 
@@ -58,8 +59,9 @@ pub enum HookRunError {
 /// Runs `hook` with `event` on stdin, its environment taken from `environment`,
 /// its session's (#1659).
 ///
-/// Cancellation and timeout both kill the supervised tree before returning, so
-/// no descendant outlives the call.
+/// Cancellation and timeout both kill the supervised tree before returning. A
+/// process that left the tree, as a daemon does, is let be: what the hook
+/// printed counts all the same, though that process still holds its output.
 pub async fn run_hook(
     hook: &HookDefinition,
     event: &str,
@@ -72,65 +74,34 @@ pub async fn run_hook(
         environment,
         rho_host_process::child_env::rho_home().as_deref(),
     );
-    SupervisedTree::prepare(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|error| HookRunError::Spawn(error.to_string()))?;
-    let mut tree = SupervisedTree::attach(&child).map_err(|error| {
-        let _ = child.start_kill();
-        HookRunError::Spawn(error.to_string())
-    })?;
-
-    let mut stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let payload = event.to_owned();
-    // Writing stdin concurrently with reading the pipes keeps a handler that
-    // starts printing before it finishes reading from deadlocking us.
-    let writer = tokio::spawn(async move {
-        if let Some(stdin) = stdin.as_mut() {
-            let _ = stdin.write_all(payload.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        }
-        drop(stdin);
-    });
-    // stdout keeps its head: the decision protocol rejects oversize output, so
-    // the first bytes are what matter. stderr keeps its tail: the closing lines
-    // carry the failure.
-    let stdout_reader = tokio::spawn(read_bounded(stdout, MAX_DECISION_BYTES + 1));
-    let stderr_reader = tokio::spawn(StderrTail::capture(stderr));
-
-    let status = tokio::select! {
-        status = child.wait() => status,
-        () = cancellation.cancelled() => {
-            tree.kill();
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            writer.abort();
-            stdout_reader.abort();
-            stderr_reader.abort();
-            return Err(HookRunError::Cancelled);
-        }
-        () = tokio::time::sleep(hook.timeout()) => {
-            tree.kill();
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            writer.abort();
-            stdout_reader.abort();
-            stderr_reader.abort();
-            return Err(HookRunError::TimedOut { timeout: hook.timeout() });
+    // Of the decision, the first bytes matter: one that is too long is
+    // rejected. Of the error output the closing lines do, and with more than
+    // `StderrTail` keeps, it says that it cut some.
+    let caps = OutputCaps {
+        stdout: MAX_DECISION_BYTES + 1,
+        stderr_tail: 2 * MAX_STDERR_BYTES,
+    };
+    let stop = async {
+        tokio::select! {
+            () = cancellation.cancelled() => HookRunError::Cancelled,
+            () = tokio::time::sleep(hook.timeout()) => {
+                HookRunError::TimedOut { timeout: hook.timeout() }
+            }
         }
     };
-
-    tree.kill();
-    let _ = writer.await;
-    let (stdout, stdout_truncated) = stdout_reader.await.unwrap_or_default();
-    let stderr = stderr_reader.await.unwrap_or_default();
-    let status = status.map_err(|error| HookRunError::Io(error.to_string()))?;
+    let output = supervised_output_head(&mut command, event.as_bytes(), caps, stop)
+        .await
+        .map_err(|error| match error {
+            HeadError::Spawn(error) => HookRunError::Spawn(error.to_string()),
+            HeadError::Io(error) => HookRunError::Io(error.to_string()),
+            HeadError::Stopped(why) => why,
+        })?;
+    let mut stderr = StderrTail::default();
+    stderr.push(&output.stderr);
     Ok(HookRunOutput {
-        exit_code: status.code(),
-        stdout,
-        truncated: stdout_truncated || stderr.elided(),
+        exit_code: output.status.code(),
+        truncated: output.stdout.len() > MAX_DECISION_BYTES || stderr.elided(),
+        stdout: output.stdout,
         stderr: stderr.finish(),
         duration: started.elapsed(),
     })
@@ -160,9 +131,6 @@ fn build_command(
     command
         .args(&argv[1..])
         .current_dir(hook.working_directory())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .kill_on_drop(true);
     rho_host_process::child_env::apply_base(&mut command, rho_home, |name| {
         environment.read_os(name)
@@ -179,39 +147,6 @@ fn build_command(
     // Stops a hook that runs `rho` from re-entering the hooks that invoked it.
     command.env(super::IN_HOOK_ENV, "1");
     command
-}
-
-/// Reads at most `limit` bytes of the head, then keeps draining so the child
-/// never blocks on a full pipe. Returns the capture and whether the bound was
-/// reached.
-async fn read_bounded<R>(reader: Option<R>, limit: usize) -> (Vec<u8>, bool)
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    use tokio::io::AsyncReadExt;
-
-    let Some(mut reader) = reader else {
-        return (Vec::new(), false);
-    };
-    let mut captured = Vec::new();
-    let mut truncated = false;
-    let mut buffer = [0u8; 4096];
-    loop {
-        match reader.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let remaining = limit.saturating_sub(captured.len());
-                if remaining == 0 {
-                    truncated = true;
-                    continue;
-                }
-                let take = read.min(remaining);
-                captured.extend_from_slice(&buffer[..take]);
-                truncated |= take < read;
-            }
-        }
-    }
-    (captured, truncated)
 }
 
 #[cfg(test)]

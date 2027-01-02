@@ -1012,7 +1012,11 @@ mod listening {
             units.join("rho-daemon-http.service"),
         );
         std::fs::create_dir_all(&units).unwrap();
-        std::fs::write(&by_hand, "[Service]\nExecStart=rho mcp serve\n").unwrap();
+        std::fs::write(
+            &by_hand,
+            "[Service]\nExecStart=rho mcp serve --http 127.0.0.1:1\n",
+        )
+        .unwrap();
         let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
         let mcp = async |args: &[&str]| {
             let args = [&["mcp"], args].concat();

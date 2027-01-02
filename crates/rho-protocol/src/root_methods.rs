@@ -602,6 +602,7 @@ pub use crate::methods::QueueRemoval;
 pub use crate::methods::QueuedMessage;
 pub use crate::methods::ReasoningLevel;
 pub use crate::methods::ReasoningOptions;
+pub use crate::methods::ReleaseChannel;
 pub use crate::methods::RemoteSessionSummary;
 pub use crate::methods::RemoteSessionsChangedParams;
 pub use crate::methods::ReplaceParams;

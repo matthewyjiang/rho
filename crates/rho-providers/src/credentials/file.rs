@@ -50,7 +50,10 @@ impl FileCredentialStore {
 
     /// Opens a file store under `{rho_home}/credentials`.
     pub fn with_rho_home(rho_home: impl Into<PathBuf>) -> CredentialResult<Self> {
-        Self::with_directory(rho_home.into().join(CREDENTIALS_DIR_NAME))
+        Self::with_directory(crate::paths::state_path(
+            &rho_home.into(),
+            CREDENTIALS_DIR_NAME,
+        ))
     }
 
     /// Opens a file store that uses `directory` as the private credentials root.

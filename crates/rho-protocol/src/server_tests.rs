@@ -1219,6 +1219,7 @@ impl Service for HostingService {
         BTreeSet::from([
             DaemonFeature::DaemonUpdate,
             DaemonFeature::DaemonUpdateCheck,
+            DaemonFeature::ReleaseChannels,
             DaemonFeature::Host,
         ])
     }
@@ -1539,7 +1540,11 @@ async fn a_refused_frontend_checks_for_an_update() {
         serde_json::from_value(outcomes[0].clone().unwrap_err().data.unwrap()).unwrap();
     assert_eq!(
         refusal.connection,
-        Some(RefusedConnection::new(true, true).with_update_check(true))
+        Some(
+            RefusedConnection::new(true, true)
+                .with_update_check(true)
+                .with_release_channels(true)
+        )
     );
     assert_eq!(
         outcomes[1].clone().unwrap(),

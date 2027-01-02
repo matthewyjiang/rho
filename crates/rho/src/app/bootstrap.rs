@@ -9,7 +9,10 @@ use anyhow::Context as _;
 use tracing::Instrument;
 
 use {
-    crate::cli::{AcpArgs, Cli, Command, CredentialStoreCommand, OutputFormat},
+    crate::cli::{
+        AcpArgs, Cli, Command, CredentialStoreCommand, DaemonCommand, McpCommand, OutputFormat,
+        WorkflowCommand,
+    },
     rho_daemon::update,
     rho_herdr::HerdrReporter,
     rho_protocol::SessionPart,
@@ -35,6 +38,7 @@ use rho_sessions::app::{
     config_repository::ConfigRepository,
     session_runtime::LeftOut,
 };
+use rho_sessions::config::Releases;
 
 /// The most threads the daemon blocks at once. Each running codemode script
 /// takes one until it ends, and so does a turn that waits for the disk. Once
@@ -166,8 +170,33 @@ fn acp_launch(cli: &Cli, args: &AcpArgs) -> anyhow::Result<rho_acp::Launch> {
     })
 }
 
+/// Whether the command runs sessions or a server in this process, not in the
+/// daemon.
+fn writes_home_itself(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Some(
+            Command::Run { .. }
+                | Command::Workflow {
+                    command: WorkflowCommand::Run { .. } | WorkflowCommand::Resume { .. }
+                }
+                | Command::Daemon {
+                    command: Some(DaemonCommand::Serve(_))
+                }
+                | Command::Mcp {
+                    command: McpCommand::Serve(_)
+                }
+        )
+    )
+}
+
 async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     cli_config::validate(&cli)?;
+    // Before anything opens the credential store, which keeps its path.
+    let _home = writes_home_itself(&cli)
+        .then(rho_other_agents::paths::rho_dir)
+        .transpose()?
+        .map(|home| rho_sessions::home_lock::share(&home));
     upgrade_2x_config(&cli)?;
     if let EarlyDispatch::Handled(result) = dispatch_early_command(&cli).await? {
         return result;
@@ -354,7 +383,18 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             super::detach::run(cli, prompt.clone(), *stdin, *timeout).await,
         ));
     }
-    if let Some(Command::Update { check, json }) = &cli.command {
+    if let Some(Command::Update {
+        check,
+        json,
+        beta,
+        stable,
+    }) = &cli.command
+    {
+        let switch = match (*beta, *stable) {
+            (true, _) => Some(Releases::Beta),
+            (false, true) => Some(Releases::Stable),
+            (false, false) => None,
+        };
         let version = env!("CARGO_PKG_VERSION");
         let result = if *check {
             let format = if *json {
@@ -362,9 +402,13 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             } else {
                 update_cli::CheckFormat::Text
             };
-            update_cli::run_check(version, format).await
+            update_cli::run_check(version, switch, format).await
         } else {
-            update_cli::run_update(version).await
+            update_cli::run_update(version, switch).await?;
+            for note in super::separate_servers::service_notes() {
+                eprintln!("warning: {note}");
+            }
+            Ok(())
         };
         return Ok(EarlyDispatch::Handled(result));
     }

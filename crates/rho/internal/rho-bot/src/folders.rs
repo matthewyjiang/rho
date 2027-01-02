@@ -47,10 +47,12 @@ pub(super) fn is_lead(folder: &Path, rho_home: &Path) -> bool {
     is_child_of(folder, &rho_home.join(LEADS))
 }
 
+/// Rho 4.0 moves `root` and leaves a link.
 fn is_child_of(folder: &Path, root: &Path) -> bool {
+    let root = canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     folder
         .parent()
-        .is_some_and(|parent| rho_other_agents::paths::same(parent, root))
+        .is_some_and(|parent| rho_other_agents::paths::same(parent, &root))
 }
 
 #[cfg(test)]

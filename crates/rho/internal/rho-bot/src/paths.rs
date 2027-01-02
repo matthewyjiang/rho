@@ -24,10 +24,23 @@ pub enum BotRoot {
 impl BotRoot {
     pub fn folder(self, home: &Path) -> PathBuf {
         match self {
-            Self::Legacy => home.join(BOT),
+            Self::Legacy => moved_first(home).unwrap_or_else(|| home.join(BOT)),
             Self::Named(id) => home.join("bots").join(id.to_string()),
         }
     }
+}
+
+/// The first bot's folder once Rho 4.0 moved it into `bots` and left a link.
+/// A link to anywhere else is not followed: nothing Rho made is there.
+fn moved_first(home: &Path) -> Option<PathBuf> {
+    let bot = home.join(BOT);
+    if !bot.is_symlink() {
+        return None;
+    }
+    let leads = canonicalize(&bot).ok()?;
+    let bots = home.join("bots");
+    same(leads.parent()?, &home_as_it_leads(&bots))
+        .then(|| bots.join(leads.file_name().unwrap_or_default()))
 }
 
 /// `cwd` is resolved. Only the home may have moved and left a link.
@@ -38,6 +51,9 @@ pub fn bot_address(cwd: &Path, rho_home: &Path) -> Option<(BotRoot, BotPlace)> {
         }
         _ => (cwd, BotPlace::Chat),
     };
+    if same(folder, &BotRoot::Legacy.folder(&home_as_it_leads(rho_home))) {
+        return Some((BotRoot::Legacy, place));
+    }
     let parent = folder.parent()?;
     let (home, root) = if folder.file_name()? == BOT {
         (parent, BotRoot::Legacy)
@@ -77,3 +93,7 @@ pub fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
         BotPlace::Chat => None,
     }
 }
+
+#[cfg(test)]
+#[path = "paths_tests.rs"]
+mod tests;

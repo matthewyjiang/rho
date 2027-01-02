@@ -16,7 +16,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon service on` | Keep Rho running: start the daemon after a reboot or a crash ([The service](#service)). `rho daemon service off` undoes it. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
-| `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
+| `rho daemon serve --http <addr>` | Deprecated, use [`rho daemon bridge setup`](/bridge). Exposes `rho-protocol` over HTTP WebSockets (`GET /ws`) from a separate process ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
 | `rho daemon bridge setup` | Have the daemon listen for Rho UI, keep it running, and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
 | `rho daemon bridge pair <name>` | Deprecated, and removed in the next major release: use [`rho machines pair`](/mesh#devices). Rotates token `<name>` and prints its long-lived pairing string once ([`rho daemon bridge pair`](/bridge#bridge-pair)). |
@@ -515,7 +515,7 @@ On Windows, the daemon listens on a named pipe that only your user can open. `Ct
 
 ## Over HTTP {#over-http}
 
-To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: the daemon then serves the bridge itself, and a service keeps it running. By hand:
+To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: the daemon then serves the bridge itself, and a service keeps it running. Running it by hand is deprecated and will be removed in Rho 4.0 ([From separate services](#from-separate-services)):
 
 ```bash
 rho daemon token rotate laptop
@@ -569,7 +569,7 @@ Sessions a client starts without sending its environment, as MCP clients do, loo
 
 ### From separate services {#from-separate-services}
 
-Earlier versions of Rho ran the bridge and the MCP server as services of their own. To move to the one service:
+Earlier versions of Rho ran the bridge and the MCP server as services of their own. Both still work, but they are deprecated and will be removed in Rho 4.0. Each says so as it starts, with the command that replaces it, and `rho update` warns about a service that still runs one. To move to the one service:
 
 ```bash
 rho daemon service on                                # moves the bridge Rho set up
@@ -590,4 +590,6 @@ On macOS:
 launchctl bootout gui/$(id -u)/dev.rho.mcp; rm ~/Library/LaunchAgents/dev.rho.mcp.plist
 ```
 
-For a bridge service saved by hand, the names are `rho-daemon-http.service` and `dev.rho.daemon-http`; then run `rho daemon bridge setup --http` with its address.
+For a bridge service saved by hand, the names are `rho-daemon-http.service` and `dev.rho.daemon-http`; then run `rho daemon bridge setup --http` with its address. Setup gives the token `rho-ui` a new secret; if a device uses that token, pass `--token` with another name.
+
+Both setups need systemd, launchd or Task Scheduler. In a container, or on a system with none of them, keep the separate process until Rho 4.0, whose setups can do without.

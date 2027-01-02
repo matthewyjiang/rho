@@ -195,7 +195,7 @@ impl Settlements {
         let Some(children) = self.followers.get(&starter.id) else {
             return Ok(());
         };
-        let home = root.parent().context("session root has no parent")?;
+        let home = rho_other_agents::paths::home_of(root).context("session root has no parent")?;
         // An ancestor outside this batch may have changed since planning.
         // Read again under the starter lease, and refuse a concurrent edit
         // during staging rather than commit an obsolete permission mode.

@@ -194,7 +194,7 @@ fn a_refused_change_names_its_entry_and_applies_nothing() {
 // Owner: config tables.
 #[test]
 fn only_a_file_broken_elsewhere_is_invalid_and_one_the_changes_repair_saves() {
-    let broken = "[model.aliases]\nfast = \"openai/gpt-5.5\"\n\n[behavior]\nno_such_key = 1\n";
+    let broken = "[model.aliases]\nfast = \"openai/gpt-5.5\"\n\n[behavior]\nedit_tool = 1\n";
     let mut doc = ConfigDocument::parse(broken).unwrap();
     assert!(matches!(
         apply_table_changes(

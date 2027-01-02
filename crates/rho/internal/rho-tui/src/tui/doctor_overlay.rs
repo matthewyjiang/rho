@@ -108,7 +108,8 @@ impl App {
         };
         self.refresh_available_auths();
         let config_path = self.info.services.config_repository.configured_path()?;
-        let session_root = rho_other_agents::paths::rho_dir()?.join("sessions");
+        let session_root =
+            rho_sessions::session::session_root_in(&rho_other_agents::paths::rho_dir()?);
         let clipboard = crate::clipboard::doctor_report();
         self.abort_doctor_probes();
         let probes = plan_probes(&config, &self.info.runtime.provider, probe_gate());

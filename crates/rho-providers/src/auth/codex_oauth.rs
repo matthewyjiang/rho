@@ -1,4 +1,4 @@
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -8,8 +8,8 @@ use url::Url;
 use crate::{credentials::CodexTokens, model::TransportError};
 
 use super::loopback::{
-    accept_dual, bind_dual_loopback, pkce_challenge, random_token, read_http_request,
-    write_http_response, DualLoopback,
+    accept_dual, bind_dual_loopback, pkce_challenge, random_token, wait_for_sign_in,
+    CallbackWaitError, DualLoopback, MissingCode, ResponseBodies, SignInOutcome,
 };
 
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -42,12 +42,6 @@ pub struct CodexDeviceLogin {
     interval: Duration,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub enum CallbackOutcome {
-    Code(String),
-    Error(String),
-}
-
 impl std::fmt::Debug for OAuthRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -70,15 +64,6 @@ impl std::fmt::Debug for CodexDeviceLogin {
             .field("device_auth_id", &"[REDACTED]")
             .field("interval", &self.interval)
             .finish()
-    }
-}
-
-impl std::fmt::Debug for CallbackOutcome {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Code(_) => formatter.write_str("Code([REDACTED])"),
-            Self::Error(_) => formatter.write_str("Error([REDACTED])"),
-        }
     }
 }
 
@@ -226,8 +211,8 @@ pub async fn complete_codex_browser_login(
     )
     .await
     {
-        Ok(Ok(CallbackOutcome::Code(code))) => code,
-        Ok(Ok(CallbackOutcome::Error(error))) => return Err(CodexOAuthError::OAuthDenied(error)),
+        Ok(Ok(SignInOutcome::Code(code))) => code,
+        Ok(Ok(SignInOutcome::Denied(error))) => return Err(CodexOAuthError::OAuthDenied(error)),
         Ok(Err(err)) => return Err(err),
         Err(_) => return Err(CodexOAuthError::Timeout),
     };
@@ -311,61 +296,21 @@ fn device_redirect_uri() -> String {
 async fn wait_for_callback(
     listeners: &DualLoopback,
     expected_state: &str,
-) -> Result<CallbackOutcome, CodexOAuthError> {
-    let mut stream = accept_dual(listeners)
-        .await
-        .map_err(CodexOAuthError::CallbackIo)?;
-    let request = read_http_request(&mut stream)
-        .await
-        .map_err(CodexOAuthError::CallbackIo)?;
-    let first_line = request.lines().next().unwrap_or_default();
-    let outcome = parse_callback_request_line(first_line, expected_state);
-    let body = match &outcome {
-        Ok(CallbackOutcome::Code(_)) => "Codex login complete. You can return to Rho.",
-        Ok(CallbackOutcome::Error(_)) | Err(_) => {
-            "Codex login failed. You can return to Rho for details."
-        }
+) -> Result<SignInOutcome, CodexOAuthError> {
+    const BODIES: ResponseBodies<'static> = ResponseBodies {
+        success: "Codex login complete. You can return to Rho.",
+        failure: "Codex login failed. You can return to Rho for details.",
+        ignored: "This is not the Codex callback.",
     };
-    let _ = write_http_response(&mut stream, "200 OK", body).await;
-    outcome
-}
-
-pub fn parse_callback_request_line(
-    request_line: &str,
-    expected_state: &str,
-) -> Result<CallbackOutcome, CodexOAuthError> {
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or_default();
-    if method != "GET" || target.is_empty() {
-        return Err(CodexOAuthError::InvalidCallback(
-            "expected GET callback request".into(),
-        ));
-    }
-    let url = Url::parse(&format!("http://127.0.0.1{target}")).map_err(|err| {
-        CodexOAuthError::InvalidCallback(format!("callback URL could not be parsed: {err}"))
-    })?;
-    if url.path() != CALLBACK_PATH {
-        return Err(CodexOAuthError::InvalidCallback(format!(
-            "callback path was not {CALLBACK_PATH}"
-        )));
-    }
-    let query = url.query_pairs().into_owned().collect::<HashMap<_, _>>();
-    let state = query
-        .get("state")
-        .ok_or_else(|| CodexOAuthError::InvalidCallback("callback was missing state".into()))?;
-    if state != expected_state {
-        return Err(CodexOAuthError::InvalidCallback(
-            "callback state did not match".into(),
-        ));
-    }
-    if let Some(error) = query.get("error") {
-        return Ok(CallbackOutcome::Error(error.clone()));
-    }
-    let code = query
-        .get("code")
-        .ok_or_else(|| CodexOAuthError::InvalidCallback("callback was missing code".into()))?;
-    Ok(CallbackOutcome::Code(code.clone()))
+    let accept = || accept_dual(listeners);
+    wait_for_sign_in(accept, CALLBACK_PATH, expected_state, BODIES)
+        .await
+        .map_err(|error| match error {
+            CallbackWaitError::Accept(error) => CodexOAuthError::CallbackIo(error),
+            CallbackWaitError::Invalid(MissingCode) => {
+                CodexOAuthError::InvalidCallback("callback was missing code".into())
+            }
+        })
 }
 
 async fn start_codex_device_login_with_endpoint(
@@ -587,7 +532,7 @@ mod tests {
         assert!(!request_debug.contains("oauth-state-secret"));
         assert!(!request_debug.contains("pkce-verifier-secret"));
         assert!(
-            !format!("{:?}", CallbackOutcome::Code("oauth-code-secret".into()))
+            !format!("{:?}", SignInOutcome::Code("oauth-code-secret".into()))
                 .contains("oauth-code-secret")
         );
     }
@@ -605,7 +550,10 @@ mod tests {
             "http://localhost:1455/auth/callback".into(),
         );
         let url = Url::parse(&request.authorize_url).unwrap();
-        let query = url.query_pairs().into_owned().collect::<HashMap<_, _>>();
+        let query = url
+            .query_pairs()
+            .into_owned()
+            .collect::<std::collections::HashMap<_, _>>();
 
         assert_eq!(url.as_str().split('?').next().unwrap(), AUTHORIZE_URL);
         assert_eq!(query.get("client_id").unwrap(), CLIENT_ID);
@@ -686,30 +634,44 @@ mod tests {
         );
     }
 
-    // Covers: the OAuth callback parser accepts only a matching state and
-    // reports code, error or mismatch
+    // Covers: no request but the sign-in's own callback ends the wait, be it
+    // a browser asking for an icon, a connection that sends nothing or a
+    // callback of another sign-in, and the real one still completes it
     // Owner: codex oauth login
-    #[test]
-    fn callback_parser_checks_state_and_reports_outcome() {
-        assert_eq!(
-            parse_callback_request_line("GET /auth/callback?code=abc&state=ok HTTP/1.1", "ok")
-                .unwrap(),
-            CallbackOutcome::Code("abc".into())
+    #[tokio::test]
+    async fn a_stray_request_does_not_end_the_sign_in() {
+        let listeners = bind_dual_loopback(0).await.unwrap();
+        let address = listeners.ipv4.as_ref().unwrap().local_addr().unwrap();
+        let send = |request: &'static str| async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            answer.lines().next().unwrap_or_default().to_owned()
+        };
+        let browser = async {
+            for stray in [
+                "GET /favicon.ico HTTP/1.1\r\n\r\n",
+                "",
+                "GET /auth/callback?code=theirs&state=other HTTP/1.1\r\n\r\n",
+                "GET /auth/callback?code=theirs HTTP/1.1\r\n\r\n",
+            ] {
+                assert_eq!(send(stray).await, "HTTP/1.1 404 Not Found", "{stray:?}");
+            }
+            send("GET /auth/callback?code=ours&state=expected HTTP/1.1\r\n\r\n").await;
+            std::future::pending::<()>().await;
+        };
+
+        let outcome = tokio::select! {
+            outcome = wait_for_callback(&listeners, "expected") => outcome,
+            () = browser => unreachable!("the browser never ends"),
+        };
+
+        assert!(
+            matches!(&outcome, Ok(SignInOutcome::Code(code)) if code == "ours"),
+            "{outcome:?}"
         );
-        assert_eq!(
-            parse_callback_request_line(
-                "GET /auth/callback?error=access_denied&state=ok HTTP/1.1",
-                "ok"
-            )
-            .unwrap(),
-            CallbackOutcome::Error("access_denied".into())
-        );
-        let err = parse_callback_request_line(
-            "GET /auth/callback?code=abc&state=bad HTTP/1.1",
-            "expected",
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("state did not match"));
     }
 
     #[tokio::test]

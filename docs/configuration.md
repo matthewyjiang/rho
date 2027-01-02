@@ -2,13 +2,13 @@
 title: Configuration
 ---
 
-Rho keeps agent settings in `~/.rho/config.toml` by default. The interactive TUI reads two more files of its own: `~/.rho/clients/tui.toml` for its display and composer settings, and `~/.rho/tui.toml` for the theme and keybindings. `RHO_HOME` moves all three.
+Rho keeps agent settings in `~/.rho/config.toml` by default. The interactive TUI reads two more files of its own: `~/.rho/clients/tui.toml` for its display and composer settings, and `~/.rho/tui.toml` for the theme and keybindings. `RHO_HOME` moves all three. Where `clients/tui.toml` doesn't exist, `tui.toml` holds the display and composer settings too, and Rho saves them there.
 
 Change day-to-day settings from the TUI with `/config`, `/model`, `/login`, and the other commands below. Use this page for the file layout, CLI overrides, and keys that do not have their own page. A complete sample is in [Configuration file example](/configuration/full-example).
 
 Secrets are never stored in config. See [authentication and models](/authentication-and-models).
 
-Unknown keys and out-of-range values in any of these files are load errors. Rho reports every bad key at once, with its limit and the value you set. Rho 2.x clamped some values. Rho 3 does not.
+Rho ignores unknown keys, such as those from a newer version, leaves them in the file, and warns you on startup. Three things are still errors: an invalid value for a known key, a key that looks like a typo of a known one, and an unknown key inside a hand-written table such as `[providers]`, `[openapi]` or `[internal_agents]`. Rho reports every error in a file at once, with its place and the limit. Rho 2.x clamped some values. Rho 3 does not.
 
 ## Upgrading from Rho 2.x
 
@@ -36,7 +36,7 @@ If `config.toml` links to a file in a read-only folder, such as the Nix store, R
 - `hosted = true` with `provider = "disabled"` becomes `mode = "off"`.
 - A value already set in `tui.toml` or `clients/tui.toml` wins.
 - Comments and key order stay for keys that do not move.
-- A key neither version knows stays put and is still a load error.
+- A key neither version knows stays put, and Rho warns you about it, or stops if it looks like a typo of a known one.
 
 ## File layout
 
@@ -307,7 +307,7 @@ The same syntax works with `rho --model @deep`, `/model @deep`, and `model: @dee
 
 ## Local model metadata
 
-`~/.rho/models.toml` overrides catalog fields for one model. `RHO_HOME` moves this file with the rest of `~/.rho`. `RHO_MODELS_PATH` selects a different file.
+`~/.rho/models.toml` overrides catalog fields for one model. `RHO_HOME` moves this file with the rest of `~/.rho`. `RHO_MODELS_PATH` selects a different file. The same `[models]` tables also work in `~/.rho/config.toml`; for a model both files name, `models.toml` wins.
 
 Without this file, Rho uses the catalog window. For GPT-5.5 and GPT-5.6 that is the [models.dev](https://models.dev/) input limit. Codex GPT-5.5 keeps a 400k effective window because that is the product limit. Set `usable_context_window` to raise or cap the budget Rho shows and uses for [auto compaction](/configuration/compaction):
 
@@ -621,6 +621,8 @@ The TUI keeps unsent composer text and attachments, and what you entered on a su
 ## Update checks
 
 `check_for_updates` in `~/.rho/clients/tui.toml` controls whether Rho checks the latest GitHub release at TUI startup. It defaults to `true`. A newer version shows an update notice in the session header and points to `rho update`.
+
+`behavior.releases` in `config.toml` says which releases this machine updates to: `"beta"` for the 4.0 beta, and Stable without it. Change it with `rho update --beta` or `rho update --stable`, which also install the release ([Stable and the 4.0 beta](/automation-cli#stable-and-the-4-0-beta)).
 
 ## Questionnaire timeout
 

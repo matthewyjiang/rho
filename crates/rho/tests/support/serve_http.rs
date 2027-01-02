@@ -113,12 +113,13 @@ pub(super) async fn spawn_bridge(
         .kill_on_drop(true);
     let mut bridge = bridge.spawn().unwrap();
     let mut stderr = BufReader::new(bridge.stderr.take().unwrap()).lines();
-    let listening = next_line(&mut stderr).await;
-    let address = listening
-        .strip_prefix("rho daemon serve listening on ws://")
-        .and_then(|rest| rest.strip_suffix("/ws"))
-        .unwrap_or_else(|| panic!("not where the bridge listens: {listening:?}"))
-        .to_owned();
+    let address = loop {
+        let line = next_line(&mut stderr).await;
+        let listening = line.strip_prefix("rho daemon serve listening on ws://");
+        if let Some(address) = listening.and_then(|rest| rest.strip_suffix("/ws")) {
+            break address.to_owned();
+        }
+    };
     tokio::spawn(async move {
         while let Ok(Some(line)) = stderr.next_line().await {
             eprintln!("bridge: {line}");

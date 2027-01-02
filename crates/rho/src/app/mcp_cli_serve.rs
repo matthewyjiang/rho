@@ -8,6 +8,7 @@
 use rho_protocol::ClientEnvironment;
 
 use super::remote;
+use crate::app::separate_servers::{note_deprecated, Server};
 use crate::cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope};
 use rho_daemon::app::{
     http_upgrade::{take_over, Upgrade},
@@ -30,7 +31,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
     let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
-    let dir = rho_other_agents::paths::rho_dir()?.join(watch::DIR);
+    let dir = rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, watch::DIR);
     let terms = settings(args)?.resolve(cli.config.clone());
     match args.http {
         None => {
@@ -47,7 +48,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             mcp_server::serve_stdio(control, access, context, environment, terms, &dir).await
         }
         Some(address) => {
-            // The tokens, webhooks, and remotes live in the credential store.
+            note_deprecated(Server::Mcp);
             open_credential_store(cli)?;
             remote::note_if_configured().await;
             mcp_server::serve_http(
@@ -168,8 +169,12 @@ pub(in crate::app) fn token(command: &McpTokenCommand, cli: &Cli) -> anyhow::Res
             })?;
             // What the daemon shows of the token goes with it, so a new
             // token of that name starts with no client.
-            let forgotten = rho_other_agents::paths::rho_dir()
-                .and_then(|home| mcp_server::forget_token_uses(&home.join(watch::DIR), name));
+            let forgotten = rho_other_agents::paths::rho_dir().and_then(|home| {
+                mcp_server::forget_token_uses(
+                    &rho_other_agents::paths::state_path(&home, watch::DIR),
+                    name,
+                )
+            });
             if let Err(error) = forgotten {
                 tracing::warn!(error = %format!("{error:#}"), "could not forget the revoked token's last use");
             }

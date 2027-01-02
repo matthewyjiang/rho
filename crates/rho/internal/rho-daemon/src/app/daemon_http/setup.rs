@@ -104,6 +104,7 @@ impl Listen {
 pub struct Plan {
     pub listen: SocketAddr,
     pub allow_hosts: Vec<String>,
+    pub allow_origins: Vec<String>,
     pub url: BridgeUrl,
 }
 
@@ -148,6 +149,7 @@ pub fn plan(
     Ok(Plan {
         listen,
         allow_hosts,
+        allow_origins: Vec::new(),
         url,
     })
 }
@@ -422,10 +424,11 @@ async fn serve(
         address: listen,
         serves: Serves::Bridge,
         allowed_hosts: plan.allow_hosts.clone(),
-        allowed_origins: Vec::new(),
+        allowed_origins: plan.allow_origins.clone(),
         environment: None,
         url: (plan.url != ws_url(listen)?).then(|| plan.url.to_string()),
     };
+    crate::app::daemon_listen::check(&bridge)?;
     record.replace(Serves::Bridge, Some(bridge), store)?;
     record.save(&paths.state_dir)?;
     match self_check::wait_serving(&paths.home, listen).await? {

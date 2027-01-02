@@ -36,7 +36,9 @@ impl WorkflowStore {
                 std::fs::set_permissions(rho_home, std::fs::Permissions::from_mode(0o700))?;
             }
         }
-        super::ensure_directory_beneath(rho_home, Path::new("workflows"))?;
+        if !layout.root().exists() {
+            super::ensure_directory_beneath(rho_home, Path::new("workflows"))?;
+        }
         let root = super::secure_fs::SecureDirectory::open(layout.root())?;
         root.ensure_directory(Path::new("plans"))?;
         root.ensure_directory(Path::new("runs"))?;

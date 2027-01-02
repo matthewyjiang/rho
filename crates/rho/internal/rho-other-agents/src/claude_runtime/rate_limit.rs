@@ -265,8 +265,7 @@ fn window_sort_key(key: &str) -> u8 {
 }
 
 pub fn default_state_path() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?
-        .join("cache")
+    Ok(crate::paths::state_path(&crate::paths::rho_dir()?, "cache")
         .join("claude-code")
         .join(STATE_FILE_NAME))
 }

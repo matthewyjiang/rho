@@ -5,7 +5,8 @@ use rho_other_agents::paths::is_within;
 #[cfg(test)]
 use rho_other_agents::paths::may_be_plain_absolute;
 use rho_other_agents::paths::{
-    claude_adapter_dir, display, home_dir, is_plain_windows_name, rho_dir, MAX_PLAIN_PATH,
+    claude_adapter_dir, display, home_dir, is_plain_windows_name, rho_dir, state_path,
+    MAX_PLAIN_PATH,
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -311,16 +312,28 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 }
 
 pub fn usage_database_path() -> anyhow::Result<PathBuf> {
-    Ok(rho_dir()?.join("usage.sqlite3"))
+    Ok(state_path(&rho_dir()?, "usage.sqlite3"))
 }
 
 pub(crate) fn prompt_history_database_path() -> anyhow::Result<PathBuf> {
-    Ok(rho_dir()?.join("prompt-history.sqlite3"))
+    Ok(state_path(&rho_dir()?, "prompt-history.sqlite3"))
+}
+
+/// The file with the settings the client `name` registers with the daemon.
+/// The terminal's are in `tui.toml`, with its theme and keys, unless an
+/// earlier Rho kept them apart in `clients/tui.toml`.
+pub fn client_settings_path(rho_home: &Path, name: &str) -> PathBuf {
+    let apart = state_path(rho_home, "clients").join(format!("{name}.toml"));
+    if name == "tui" && !apart.exists() {
+        rho_home.join("tui.toml")
+    } else {
+        apart
+    }
 }
 
 /// The unsent composer text of each session, in `rho_dir`.
 pub fn drafts_database_path(rho_dir: &Path) -> PathBuf {
-    rho_dir.join("tui-drafts.sqlite3")
+    state_path(rho_dir, "tui-drafts.sqlite3")
 }
 
 /// Process-wide lock for tests that read or mutate `RHO_HOME` / related env.

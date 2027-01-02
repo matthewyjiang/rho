@@ -134,7 +134,7 @@ pub fn listed(
         CatalogError::UnknownCursor(_) | CatalogError::Store(_) => SearchError::Store(error.into()),
     })?;
     // What people wrote to the machine's bot is no hit of this search.
-    let rho_home = root.parent().unwrap_or(root);
+    let rho_home = rho_other_agents::paths::home_of(root).unwrap_or(root);
     let summaries = summaries
         .sessions
         .into_iter()

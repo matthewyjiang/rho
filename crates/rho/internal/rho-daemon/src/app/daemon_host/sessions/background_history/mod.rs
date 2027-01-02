@@ -93,10 +93,10 @@ struct Shared {
 }
 
 type Handoff = HashMap<SessionId, Vec<record::WorkId>>;
-const HANDOFF: &str = "daemon/background-restart.json";
+const HANDOFF: &str = "background-restart.json";
 
 fn claim_handoff(home: &Path) -> io::Result<Handoff> {
-    let path = home.join(HANDOFF);
+    let path = rho_other_agents::paths::daemon_state_dir(home).join(HANDOFF);
     // The daemon owns its state directory exclusively. Never use the
     // permission unless we also took it away from subsequent starts.
     let claimed = path.with_extension("claimed");
@@ -149,7 +149,7 @@ impl BackgroundHistory {
     /// that cannot be made is logged, and the records are kept in memory
     /// only.
     pub(super) fn open(rho_home: &Path) -> Self {
-        let dir = rho_home.join("daemon/background");
+        let dir = rho_other_agents::paths::daemon_state_dir(rho_home).join("background");
         let files = SessionFiles::open(dir, RECORD_VERSION, "ended background work records")
             .inspect_err(|error| {
                 let home = rho_home.display();
@@ -208,7 +208,7 @@ impl BackgroundHistory {
         if handoff.is_empty() {
             return;
         }
-        let path = self.0.rho_home.join(HANDOFF);
+        let path = rho_other_agents::paths::daemon_state_dir(&self.0.rho_home).join(HANDOFF);
         let _ = tokio::task::spawn_blocking(move || Self::write_handoff(&path, handoff)).await;
     }
 

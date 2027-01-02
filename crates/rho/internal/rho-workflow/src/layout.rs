@@ -35,8 +35,14 @@ pub struct WorkflowLayout {
 
 impl WorkflowLayout {
     pub fn new(rho_home: &Path) -> Self {
+        // Rho 4.0 moves it there.
+        let moved = rho_home.join("state/workflows");
         Self {
-            root: rho_home.join("workflows"),
+            root: if moved.exists() {
+                moved
+            } else {
+                rho_home.join("workflows")
+            },
         }
     }
     pub fn root(&self) -> &Path {

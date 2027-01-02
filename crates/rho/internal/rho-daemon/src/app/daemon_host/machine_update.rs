@@ -25,8 +25,8 @@ use std::{
 use rho_protocol::{
     Caller, ClientEnvironment, ClientInfo, ConnectionId, DaemonUpdateCheck, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, ErrorCode, HostPath,
-    HostStreamId, HostStreamWriter, RpcError, TryWriteError, UpdateMethod, UpdateOutcome,
-    UpdateRestart, UpdateRestarting, HOST_STREAM_FAILURE_MAX_BYTES,
+    HostStreamId, HostStreamWriter, ReleaseChannel, RpcError, TryWriteError, UpdateMethod,
+    UpdateOutcome, UpdateRestart, UpdateRestarting, HOST_STREAM_FAILURE_MAX_BYTES,
 };
 use tokio::sync::watch;
 
@@ -35,6 +35,7 @@ use crate::update::{
 };
 use rho_daemon_link::daemon::Shutdown;
 use rho_other_agents::cli_runtime::StderrTail;
+use rho_sessions::config::Releases;
 
 /// How long after an update is over the daemon waits for its client to ask
 /// for the result before it settles it unasked and moves as it asked.
@@ -101,11 +102,12 @@ impl Daemon {
 pub(super) trait Install: Send + Sync + 'static {
     /// Updates rho, saying what it does to `progress`, with the installer
     /// in the login `environment`; `replaced` is the version of a rho that
-    /// already replaced the daemon's executable. Must not wait for a
-    /// person.
+    /// already replaced the daemon's executable, and `switch` the releases a
+    /// person switches the machine to. Must not wait for a person.
     fn install<'a>(
         &'a self,
         environment: ClientEnvironment,
+        switch: Option<Releases>,
         replaced: Option<String>,
         progress: &'a mut Progress,
     ) -> impl Future<Output = anyhow::Result<Unattended>> + Send + 'a;
@@ -118,10 +120,18 @@ impl Install for RhoInstall {
     async fn install(
         &self,
         environment: ClientEnvironment,
+        switch: Option<Releases>,
         replaced: Option<String>,
         progress: &mut Progress,
     ) -> anyhow::Result<Unattended> {
-        update_unattended(env!("RHO_APP_VERSION"), replaced, &environment, progress).await
+        update_unattended(
+            env!("RHO_APP_VERSION"),
+            switch,
+            replaced,
+            &environment,
+            progress,
+        )
+        .await
     }
 }
 
@@ -212,6 +222,11 @@ impl<I: Install> Updates<I> {
         }
     }
 
+    /// The version of a rho that already replaced the daemon's executable.
+    pub(super) fn replaced(&self) -> Option<String> {
+        (self.shared.daemon.replaced)()
+    }
+
     /// Answers `rho/daemon/update`: starts the update `caller` asked for,
     /// with the installer in the login `environment`, unless one is under
     /// way or waits for its result, or the daemon is moving onto a new rho
@@ -222,6 +237,7 @@ impl<I: Install> Updates<I> {
         params: DaemonUpdateParams,
         environment: ClientEnvironment,
     ) -> Result<DaemonUpdateResponse, RpcError> {
+        let switch = params.channel.map(releases).transpose()?;
         if self.shared.daemon.shutdown.is_requested() {
             return Err(stopping("updates nothing"));
         }
@@ -262,12 +278,13 @@ impl<I: Install> Updates<I> {
             client_version = ?caller.client.version,
             from = %self.shared.from,
             restart = ?params.restart,
+            ?switch,
             "update started"
         );
         // No clone of `caller` outlives this call, which would keep its
         // connection's streams, and so `left`, from ending.
         let (connection, left) = (caller.connection, caller.left());
-        let replaced = (self.shared.daemon.replaced)();
+        let replaced = self.replaced();
         let install = Arc::clone(&self.install);
         let task = Task {
             shared: Arc::clone(&self.shared),
@@ -277,7 +294,9 @@ impl<I: Install> Updates<I> {
         };
         tokio::spawn(async move {
             let mut said = Progress::new(writer);
-            let done = install.install(environment, replaced, &mut said).await;
+            let done = install
+                .install(environment, switch, replaced, &mut said)
+                .await;
             let over = said.end(done);
             match &over {
                 Over::Done(done) => {
@@ -488,12 +507,31 @@ fn next_move(lands: Lands, restart: UpdateRestart, in_progress: u64) -> (UpdateR
 
 /// Answers `rho/daemon/update/check`: what `rho update --check --json`
 /// reports on the daemon's machine, with how rho was installed found in the
-/// login `environment`, as the update finds it. It touches no update.
-pub(super) async fn check(environment: ClientEnvironment) -> Result<DaemonUpdateCheck, RpcError> {
-    check_unattended(env!("RHO_APP_VERSION"), &environment)
+/// login `environment`, as the update finds it, or what switching it to
+/// `channel` would install. `replaced` is as an update's. It touches no
+/// update.
+pub(super) async fn check(
+    environment: ClientEnvironment,
+    replaced: Option<String>,
+    channel: Option<ReleaseChannel>,
+) -> Result<DaemonUpdateCheck, RpcError> {
+    let switch = channel.map(releases).transpose()?;
+    check_unattended(env!("RHO_APP_VERSION"), switch, replaced, &environment)
         .await
         .map(DaemonUpdateCheck::from)
         .map_err(check_failed)
+}
+
+/// The releases a client names `channel`.
+fn releases(channel: ReleaseChannel) -> Result<Releases, RpcError> {
+    match channel {
+        ReleaseChannel::Stable => Ok(Releases::Stable),
+        ReleaseChannel::Beta => Ok(Releases::Beta),
+        _ => Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "this daemon knows no such `channel`; send `stable` or `beta`",
+        )),
+    }
 }
 
 /// The answer to a check that failed `error`, which the daemon logs.
@@ -516,13 +554,19 @@ impl From<UpdateCheck> for DaemonUpdateCheck {
             method,
             command,
             needs_terminal,
+            channel,
         } = check;
-        match command {
+        let channel = match channel {
+            Releases::Stable => ReleaseChannel::Stable,
+            Releases::Beta => ReleaseChannel::Beta,
+        };
+        let check = match command {
             Some(command) => {
                 Self::available(current, latest, method.into(), command, needs_terminal)
             }
             None => Self::up_to_date(current, latest, method.into(), needs_terminal),
-        }
+        };
+        check.with_channel(channel)
     }
 }
 

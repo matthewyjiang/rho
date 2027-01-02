@@ -139,7 +139,13 @@ pub struct SelectedModelPrompt {
 
 /// The folder of the user's model prompt files, under `home`.
 pub fn directory(home: &Path) -> PathBuf {
-    home.join(".rho/model-prompts")
+    // Rho 4.0 moves it there.
+    let moved = home.join(".rho/prompts/models");
+    if moved.is_dir() {
+        moved
+    } else {
+        home.join(".rho/model-prompts")
+    }
 }
 
 impl ModelPromptCatalog {

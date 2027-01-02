@@ -22,11 +22,12 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::ClientEnvironment;
+use rho_sessions::config::Releases;
 
 use super::{
-    announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
-    prepare, scoop, update_in_place, By, InstallMethod, Lookups, Plan, Report, ScoopFolder,
-    UpdateCheck, Updater,
+    announce, cargo_update_root_in, detect_install_method_in, finish_switch, latest_release,
+    mise_tool_in, prepare, release_tag_to_version, scoop, update_in_place, By, InstallMethod,
+    Lookups, Plan, Report, ScoopFolder, Switched, Target, UpdateCheck, Updater,
 };
 use crate::{
     daemon_install::Installed,
@@ -112,7 +113,8 @@ pub(crate) enum Lands {
 /// [`Unattended::NeedsTerminal`] without running anything. `replaced` is
 /// the version a rho that already replaced this one at its path printed,
 /// which the daemon waits to restart onto: when it is newer, nothing is
-/// installed again.
+/// installed again. `switch` names the releases a person switches this
+/// machine to.
 ///
 /// # Errors
 ///
@@ -120,6 +122,7 @@ pub(crate) enum Lands {
 /// says; the rho that ran is left as the installer left it.
 pub(crate) async fn update_unattended(
     current_version: &str,
+    switch: Option<Releases>,
     replaced: Option<String>,
     environment: &ClientEnvironment,
     report: &mut impl Report,
@@ -128,6 +131,33 @@ pub(crate) async fn update_unattended(
     // name the one this process runs `… (deleted)`.
     let own_path = started_path();
     let (method, lookups) = install_method(environment).await?;
+    if let Some(releases) = switch {
+        let target = Target::start_switch(releases, method)?;
+        // It switches the rho installed, which the daemon may not run yet.
+        let installed = replaced.as_deref().unwrap_or(current_version);
+        let mut done = install(
+            (installed, target),
+            (method, &lookups),
+            own_path,
+            environment,
+            report,
+        )
+        .await?;
+        let switched = match &done {
+            Unattended::NeedsTerminal { .. } => Switched::ByHand,
+            Unattended::Installed { .. } => Switched::Installed,
+            Unattended::UpToDate => Switched::NothingNewer,
+        };
+        report.say(finish_switch(releases, switched, installed)?);
+        if let (Unattended::UpToDate, Some(to)) = (&done, replaced) {
+            done = Unattended::Installed {
+                to,
+                method,
+                lands: Lands::AtItsPath,
+            };
+        }
+        return Ok(done);
+    }
     // The upgrade watch probed it with `--version` already.
     if let Some(to) = replaced.filter(|to| version_is_newer(to, current_version)) {
         report.say(&format!(
@@ -139,7 +169,28 @@ pub(crate) async fn update_unattended(
             lands: Lands::AtItsPath,
         });
     }
-    let (by, blocked) = daemon_update(method, &lookups);
+    let target = Target::followed(method);
+    install(
+        (current_version, target),
+        (method, &lookups),
+        own_path,
+        environment,
+        report,
+    )
+    .await
+}
+
+/// Installs the newest release of `target`'s over rho `current_version`,
+/// which `method` installed as `lookups` found, as [`update_unattended`]
+/// says.
+async fn install(
+    (current_version, target): (&str, Target),
+    (method, lookups): (InstallMethod, &Lookups),
+    own_path: io::Result<PathBuf>,
+    environment: &ClientEnvironment,
+    report: &mut impl Report,
+) -> anyhow::Result<Unattended> {
+    let (by, blocked) = daemon_update(method, lookups);
     if method.needs_terminal(by) {
         if let Some(why) = &blocked {
             tracing::info!(target: "rho_coding_agent::update::unattended", %why, "the update of a Scoop install needs a terminal");
@@ -148,10 +199,10 @@ pub(crate) async fn update_unattended(
             report.say(why.why());
         }
         // As `rho/daemon/update/check` reports it, so both name one command.
-        let update = latest_release(current_version)
+        let update = latest_release(current_version, target)
             .await
             .context("could not check the latest rho release")?;
-        let check = UpdateCheck::new(update, method, by, &lookups)?;
+        let check = UpdateCheck::new(update, method, by, lookups)?;
         return Ok(match check.command {
             None => Unattended::UpToDate,
             Some(command) => Unattended::NeedsTerminal {
@@ -160,28 +211,40 @@ pub(crate) async fn update_unattended(
             },
         });
     }
-    let Some(plan) = prepare(method, by, current_version, report).await? else {
+    let Some(plan) = prepare(method, by, target, current_version, report).await? else {
         return Ok(Unattended::UpToDate);
     };
-    announce(method, &plan, &lookups, report)?;
+    announce(method, &plan, lookups, report)?;
+    // A switch is to this release and no other.
+    let mut exactly = None;
     match plan {
         Plan::Run { git_ref } => {
-            run_command(method, &git_ref, &lookups, environment, report).await?;
+            run_command(method, &git_ref, lookups, environment, report).await?;
+            if matches!(target, Target::Switch(_)) && method.has_beta() {
+                exactly = release_tag_to_version(&git_ref);
+            }
         }
-        Plan::InPlace(update) => update_in_place(method, &update, report).await?,
+        Plan::InPlace(update) => {
+            update_in_place(method, &update, report).await?;
+            exactly = Some(update.latest_version);
+        }
         // Every method whose plan prints its command needs a terminal.
         Plan::Print { .. } => {
             anyhow::bail!("rho only prints the {} update command here", method.label())
         }
     }
-    let (to, lands) =
-        installed_version(method, own_path, environment, &lookups, current_version).await?;
+    let (to, lands) = installed_version(method, own_path, environment, lookups, |path, version| {
+        expected(path, version, current_version, exactly.as_deref())
+    })
+    .await?;
     Ok(Unattended::Installed { to, method, lands })
 }
 
 /// What `rho update --check` reports for the rho this process runs,
-/// version `current_version`, with how rho was installed found as
-/// [`update_unattended`] finds it, in the login `environment`.
+/// version `current_version`, or for a switch of it to the releases
+/// `switch` names, with how rho was installed found as
+/// [`update_unattended`] finds it, in the login `environment`. A switch is
+/// of the rho installed, so of the one that already `replaced` this one.
 ///
 /// # Errors
 ///
@@ -189,11 +252,14 @@ pub(crate) async fn update_unattended(
 /// could not be resolved, which the error says.
 pub(crate) async fn check_unattended(
     current_version: &str,
+    switch: Option<Releases>,
+    replaced: Option<String>,
     environment: &ClientEnvironment,
 ) -> anyhow::Result<UpdateCheck> {
-    // Its error is a sentence of its own, which the daemon's answer introduces.
-    let update = latest_release(current_version).await?;
     let (method, lookups) = install_method(environment).await?;
+    let installed = replaced.as_deref().filter(|_| switch.is_some());
+    let current_version = installed.unwrap_or(current_version);
+    let update = latest_release(current_version, Target::checked(switch, method)).await?;
     let (by, _) = daemon_update(method, &lookups);
     UpdateCheck::new(update, method, by, &lookups)
 }
@@ -396,14 +462,14 @@ pub(crate) fn is_copy(executable: &Path, copies: &Path) -> bool {
 /// The version the rho `method` installed prints, and where it is: at
 /// `own_path`, the path this process runs from, or, for mise and Scoop,
 /// which keep each version at a path of its own, where mise says, or in the
-/// Scoop root `lookups` found. One that is not newer than `current_version`
-/// means nothing changed, which is an error.
+/// Scoop root `lookups` found. `check` says whether it is the one the
+/// update was to install.
 async fn installed_version(
     method: InstallMethod,
     own_path: io::Result<PathBuf>,
     environment: &ClientEnvironment,
     lookups: &Lookups,
-    current_version: &str,
+    check: impl FnOnce(&Path, String) -> anyhow::Result<String>,
 ) -> anyhow::Result<(String, Lands)> {
     let (path, lands) = match method.installs() {
         Installed::OverTheExecutable | Installed::MovingTheRunningAside => (
@@ -425,7 +491,7 @@ async fn installed_version(
             path.display()
         )
     })?;
-    let version = newer(&path, version, current_version).map_err(|unchanged| {
+    let version = check(&path, version).map_err(|unchanged| {
         match method.scoop_scope() {
             // Scoop exits successfully when it skips an app, having
             // printed why.
@@ -438,10 +504,20 @@ async fn installed_version(
     Ok((version, lands))
 }
 
-/// `version`, which the rho at `path` printed, unless it is no newer than
+/// `version`, which the rho at `path` printed, unless it is not the one the
+/// update was `exactly` to install, or, where it names none, no newer than
 /// `current_version`: then the installer changed nothing the daemon runs.
-fn newer(path: &Path, version: String, current_version: &str) -> anyhow::Result<String> {
-    if !version_is_newer(&version, current_version) {
+fn expected(
+    path: &Path,
+    version: String,
+    current_version: &str,
+    exactly: Option<&str>,
+) -> anyhow::Result<String> {
+    let installed = match exactly {
+        Some(exactly) => version == exactly,
+        None => version_is_newer(&version, current_version),
+    };
+    if !installed {
         anyhow::bail!(
             "the installer finished, but {} still reports rho {version}",
             path.display()

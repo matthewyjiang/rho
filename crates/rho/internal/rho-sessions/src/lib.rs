@@ -25,6 +25,7 @@ pub mod extensions;
 pub mod frontmatter;
 mod git_source;
 mod history_message;
+pub mod home_lock;
 pub mod hooks;
 pub mod keybindings;
 pub mod keyed_locks;

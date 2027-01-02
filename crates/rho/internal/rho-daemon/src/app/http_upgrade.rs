@@ -55,6 +55,18 @@ const PREDECESSOR_FLAG: &str = "--predecessor";
 /// of its own file.
 const COPY_OF_FLAG: &str = "--copy-of";
 
+/// The flags a person never gives.
+const HIDDEN_FLAGS: &[&str] = &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG];
+
+/// The arguments a person gave this process.
+pub fn own_args() -> Vec<String> {
+    without(std::env::args_os(), HIDDEN_FLAGS)
+        .into_iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// How often the server checks whether its executable was replaced.
 //
 // Matches the daemon's interval (`UPGRADE_CHECK_INTERVAL`): one `stat(2)` of
@@ -81,7 +93,7 @@ impl Upgrade {
         Self {
             label,
             executable,
-            args: without(args, &[LISTENER_FD_FLAG, PREDECESSOR_FLAG, COPY_OF_FLAG]),
+            args: without(args, HIDDEN_FLAGS),
         }
     }
 

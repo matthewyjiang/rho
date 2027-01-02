@@ -51,7 +51,8 @@ fn list_indexed_runs_in_root(
     rho_root: &Path,
     workspace_key: &str,
 ) -> anyhow::Result<Vec<IndexedRun>> {
-    let index_path = rho_root.join("subagents").join(INDEX_FILE_NAME);
+    let index_path =
+        rho_other_agents::paths::state_path(rho_root, "subagents").join(INDEX_FILE_NAME);
     if !index_path.is_file() {
         return Ok(Vec::new());
     }
@@ -264,7 +265,7 @@ fn reserve_run_directory_in_root(
     placement: &RunPlacement,
     mut next_id: impl FnMut() -> String,
 ) -> anyhow::Result<(String, PathBuf)> {
-    let global_root = rho_root.join("subagents");
+    let global_root = rho_other_agents::paths::state_path(rho_root, "subagents");
     prepare_private_directory(&global_root)?;
     let index_path = global_root.join(INDEX_FILE_NAME);
     let mut connection = initialize_index(&index_path)?;
@@ -323,7 +324,7 @@ fn release_run_directory_in_root(
 ) -> anyhow::Result<()> {
     let id = normalize_id(id)?;
     validate_run_directory(rho_root, &id, directory)?;
-    let global_root = rho_root.join("subagents");
+    let global_root = rho_other_agents::paths::state_path(rho_root, "subagents");
     let index_path = global_root.join(INDEX_FILE_NAME);
     let mut connection = initialize_index(&index_path)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -347,7 +348,7 @@ pub fn resolve_run_directory(id: &str) -> anyhow::Result<PathBuf> {
 
 pub fn resolve_run_directory_in(rho_root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     let id = normalize_id(id)?;
-    let global_root = rho_root.join("subagents");
+    let global_root = rho_other_agents::paths::state_path(rho_root, "subagents");
     let index_path = global_root.join(INDEX_FILE_NAME);
 
     if index_path.is_file() {

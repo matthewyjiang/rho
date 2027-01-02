@@ -157,7 +157,7 @@ async fn a_replaced_server_finishes_its_calls_then_upgrades_in_place() {
     until_line(&mut stderr, UPGRADING).await;
     fs::write(sandbox.workspace.join("go"), "").unwrap();
     let waited = sse_result(&waiting.text().await.unwrap(), 3);
-    let relistening = next_line(&mut stderr).await;
+    let relistening = until_line(&mut stderr, LISTENING).await.pop().unwrap();
     let after = http_client(&url, &secret).await;
     let listed = call(&after, "list", json!({})).await;
 
@@ -220,7 +220,7 @@ async fn a_replacement_that_is_not_rho_runs_once() {
     install.upgrade(&install.beside("served"));
     let upgrading = next_line(&mut stderr).await;
     assert!(upgrading.starts_with(&format!("{UPGRADING}{} ", env!("CARGO_PKG_VERSION"))));
-    let relistening = next_line(&mut stderr).await;
+    let relistening = until_line(&mut stderr, LISTENING).await.pop().unwrap();
     assert_eq!(relistening.strip_prefix(LISTENING), Some(url.as_str()));
     assert_eq!(fs::read_to_string(&runs).unwrap(), "--version\n");
 }

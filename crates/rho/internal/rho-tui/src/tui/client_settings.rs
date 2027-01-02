@@ -17,8 +17,8 @@ use serde::Deserialize;
 
 use rho_atomic_file::{link_destination, replace_if_unchanged, ReplacedAccess, Replacement};
 use rho_sessions::config::{
-    any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
-    ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
+    any_value, emit_warnings, load_settings, unknown_keys, write_changes, AnySetting, Apply,
+    ConfigDocument, ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
 use rho_sessions::edit_lock::acquire_edit_lock;
 use rho_sessions::keybindings::{EditingMode, Keybindings};
@@ -81,8 +81,10 @@ impl Default for TuiSettings {
 }
 
 impl TuiSettings {
-    /// Reads `clients/tui.toml` and `tui.toml` under `rho_dir`, reporting
-    /// every bad key in either.
+    /// Reads `tui.toml` under `rho_dir` and, where an earlier Rho kept the
+    /// client settings apart, `clients/tui.toml`, which wins. Reports every
+    /// wrong value of the first file with one, and warns of keys it
+    /// does not know.
     pub fn load(rho_dir: &Path) -> anyhow::Result<Self> {
         let mut settings = Self::default();
 
@@ -109,20 +111,34 @@ impl TuiSettings {
             settings.keybindings = keybindings;
         }
 
-        let client_path = rho_dir.join("clients").join("tui.toml");
-        let doc = ConfigDocument::read_client(&client_path)?;
-        let mut errors = unknown_keys(&doc, TUI_SETTINGS, REMOVED_KEYS);
-        load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
-        if !errors.is_empty() {
-            anyhow::bail!(
-                "invalid {}:\n{}",
-                client_path.display(),
-                errors
-                    .iter()
-                    .map(ConfigError::to_string)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
+        let client_path = rho_sessions::paths::client_settings_path(rho_dir, "tui");
+        let chords = Keybindings::names().into_iter();
+        let chords: Vec<_> = chords.map(|name| format!("keybindings.{name}")).collect();
+        let local_keys = ["theme", "cache_miss_notices"].into_iter();
+        let local_keys: Vec<_> = local_keys
+            .chain(chords.iter().map(String::as_str))
+            .collect();
+        for path in [&local_path, &client_path] {
+            let doc = ConfigDocument::read_client(path)?;
+            let others: &[&str] = if *path == local_path {
+                &local_keys
+            } else {
+                REMOVED_KEYS
+            };
+            let (warnings, mut errors) = unknown_keys(&doc, TUI_SETTINGS, others);
+            emit_warnings(&path.display().to_string(), &warnings);
+            load_settings(TUI_SETTINGS, &doc, &mut settings, &mut errors);
+            if !errors.is_empty() {
+                anyhow::bail!(
+                    "invalid {}:\n{}",
+                    path.display(),
+                    errors
+                        .iter()
+                        .map(ConfigError::to_string)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
         }
         Ok(settings)
     }
@@ -189,9 +205,8 @@ pub(crate) fn tui_setting_specs() -> Vec<SettingSpec> {
     TUI_SETTINGS.iter().map(|setting| setting.spec()).collect()
 }
 
-/// `~/.rho/tui.toml`.
+/// What `~/.rho/tui.toml` holds besides the client settings.
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TuiLocal {
     theme: Option<String>,
     keybindings: Option<Keybindings>,
