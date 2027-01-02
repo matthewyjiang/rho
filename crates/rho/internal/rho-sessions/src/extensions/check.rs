@@ -40,7 +40,8 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
         preview: Some(preview.clone()),
         notices: Default::default(),
     });
-    bounded(move |deadline| {
+    let cancellation = input.command.cancellation.clone();
+    bounded(&cancellation, move |cancelled| {
         let source = inventory::source(&path)?;
         let (ast, definition) = inventory::parse(&path, source)?;
         ensure!(
@@ -57,7 +58,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
             &sample.command,
             /*changed*/ false,
             super::Stage::Before,
-            deadline.clone(),
+            &cancelled,
         );
         if preview.helper.get().is_none() {
             let text = before?.text.unwrap_or_else(|| sample.command.clone());
@@ -66,7 +67,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
                 &text,
                 /*changed*/ text != sample.command,
                 super::Stage::Guard,
-                deadline.clone(),
+                &cancelled,
             );
             sample.effective = Some(text.clone());
             if let Some(helper) = preview.helper.get() {
@@ -82,7 +83,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
                 &text,
                 /*changed*/ text != sample.command,
                 super::Stage::After(result),
-                deadline,
+                &cancelled,
             );
             if preview.helper.get().is_none() {
                 sample.note = after?.text;

@@ -1,37 +1,20 @@
-//! Runs a helper after the extension host has checked its bare name and timeout.
+//! Runs a helper after the extension host has checked its bare name.
 
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{path::Path, process::Stdio};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
-use rho_sdk::{CancellationToken, ProcessEnvironment};
+use rho_sdk::ProcessEnvironment;
 use rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
 use tokio::{io::AsyncReadExt, process::Command};
 
+/// Dropping the future stops the helper and everything it started.
 pub(super) async fn run(
     argv: Vec<String>,
     cwd: &Path,
     environment: &ProcessEnvironment,
-    timeout: Duration,
-    cancellation: &CancellationToken,
 ) -> Result<(i32, String)> {
     let (program, args) = argv.split_first().context("missing helper name")?;
-    tokio::select! {
-        biased;
-        () = cancellation.cancelled() => bail!("helper `{program}` cancelled"),
-        () = tokio::time::sleep(timeout) => {
-            bail!("helper `{program}` timed out after {}", humantime::format_duration(timeout))
-        },
-        result = execute(program, args, cwd, environment) => result,
-    }
-}
-
-async fn execute(
-    program: &str,
-    args: &[String],
-    cwd: &Path,
-    environment: &ProcessEnvironment,
-) -> Result<(i32, String)> {
     let path = rho_tools::process_variable(environment, "PATH")
         .filter(|path| !path.is_empty())
         .with_context(|| format!("could not find helper `{program}`: PATH is unset or empty"))?;

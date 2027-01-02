@@ -13,70 +13,100 @@ pub mod json;
 mod limits;
 
 use std::{
+    any::Any,
     sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
-use anyhow::{Context as _, Result};
+use anyhow::{ensure, Context as _, Result};
 use futures_util::future::BoxFuture;
 use rho_sdk::CancellationToken;
+use serde_json::{Map, Value as Json};
 use starlark::{
     environment::{FrozenModule, Globals, GlobalsBuilder, Module},
     eval::Evaluator,
     syntax::Dialect,
+    values::structs::AllocStruct,
 };
 
+pub use functions::state;
 use functions::Call;
 pub use limits::EngineLimits;
 pub use starlark::syntax::AstModule;
 
 static GLOBALS: LazyLock<Globals> = LazyLock::new(|| {
-    GlobalsBuilder::standard()
-        .with(functions::asked)
-        .with(functions::json_api)
-        .build()
+    globals(|builder| {
+        functions::asked(builder);
+        functions::json_api(builder);
+    })
 });
+
+/// The functions of a kind of script: Starlark's own, `extension` and `run`,
+/// and what `kind` adds.
+pub fn globals(kind: impl FnOnce(&mut GlobalsBuilder)) -> Globals {
+    GlobalsBuilder::standard()
+        .with(functions::shared)
+        .with(kind)
+        .build()
+}
 
 /// How long a file's own statements may run.
 const LOAD_DEADLINE: Duration = Duration::from_secs(2);
+
+/// A program a script wants to run.
+#[non_exhaustive]
+pub struct Run {
+    /// The program and its arguments.
+    pub argv: Vec<String>,
+    /// How long it may take. The engine stops it then.
+    pub timeout: Option<Duration>,
+}
 
 /// What a program a script ran printed.
 pub struct Ran {
     pub code: i32,
     pub out: String,
-    pub err: String,
+    /// Its standard error, if the script may see that.
+    pub err: Option<String>,
 }
 
-/// Runs the program and arguments a script asks for. It checks that the
-/// script may run that program, and filters what it may not see.
-pub type Runner = Arc<dyn Fn(Vec<String>) -> BoxFuture<'static, anyhow::Result<Ran>> + Send + Sync>;
+/// Runs the program a script asks for. It checks that the script may run that
+/// one, and filters what it may not see. Dropping the future must stop it.
+pub type Runner = Arc<dyn Fn(Run) -> BoxFuture<'static, anyhow::Result<Ran>> + Send + Sync>;
+
+/// What a function gets for one of its parameters.
+pub enum Argument {
+    /// As JSON: `ask["number"]`.
+    Data(Json),
+    /// Its outermost fields by name: `cmd.text`. What they hold is data.
+    Fields(Map<String, Json>),
+}
 
 /// One question for a [`Script`].
 #[non_exhaustive]
 pub struct Question {
     /// The function that answers it.
     pub function: &'static str,
-    /// Its argument.
-    pub input: serde_json::Value,
+    pub arguments: Vec<Argument>,
     pub limits: EngineLimits,
-    pub deadline: Duration,
     pub runner: Runner,
+    /// What the functions of this kind of script use, which [`state`] gives.
+    pub state: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Question {
     /// A question with the default [`EngineLimits`].
     pub fn new(
         function: &'static str,
-        input: serde_json::Value,
-        deadline: Duration,
+        arguments: impl Into<Vec<Argument>>,
         runner: Runner,
     ) -> Self {
         Self {
             function,
-            input,
+            arguments: arguments.into(),
             limits: EngineLimits::default(),
-            deadline,
             runner,
+            state: None,
         }
     }
 }
@@ -97,7 +127,7 @@ pub enum End {
 pub enum Unanswered {
     /// It said so, with a message for people.
     Said(End, String),
-    /// The call ran past its [`Question::deadline`].
+    /// The call ran past its deadline.
     TimedOut,
     /// The [`Runner`]'s own error, or what is wrong with the script.
     Broken(anyhow::Error),
@@ -134,14 +164,20 @@ impl Script {
         .map(Self)
     }
 
-    pub fn module(&self) -> &FrozenModule {
-        &self.0
+    /// Whether the file has this function.
+    pub fn has(&self, function: &str) -> bool {
+        self.0
+            .get_option(function)
+            .is_ok_and(|found| found.is_some())
     }
 
     /// The JSON text of what the question's function returns. Dropping the
     /// future stops the script and the program it waits for.
-    pub async fn ask(self: Arc<Self>, question: Question) -> Result<String, Unanswered> {
-        let deadline = question.deadline;
+    pub async fn ask(
+        self: Arc<Self>,
+        question: Question,
+        deadline: Duration,
+    ) -> Result<String, Unanswered> {
         let cancelled = CancellationToken::new();
         let _stop = CancelOnDrop(cancelled.clone());
         let answer = tokio::task::spawn_blocking(move || self.answer(question, cancelled));
@@ -152,12 +188,14 @@ impl Script {
         }
     }
 
-    fn answer(
+    /// [`Self::ask`] on a thread that may wait, until `cancelled`. It needs a
+    /// Tokio runtime to run programs.
+    pub fn answer(
         &self,
         question: Question,
         cancelled: CancellationToken,
     ) -> Result<String, Unanswered> {
-        let call = Call::new(question.runner, cancelled);
+        let call = Call::new(question.runner, question.state, &question.limits, cancelled);
         let answer = Module::with_temp_heap(|module| {
             let limits = &question.limits;
             let function = self.0.get(question.function)?;
@@ -166,10 +204,23 @@ impl Script {
             eval.extra = Some(&call);
             eval.set_check_cancelled(Box::new(|| call.cancelled.is_cancelled()));
             let heap = module.heap();
-            let input = heap.alloc(question.input);
+            let arguments: Vec<_> = question
+                .arguments
+                .into_iter()
+                .map(|argument| match argument {
+                    Argument::Data(data) => heap.alloc(data),
+                    Argument::Fields(fields) => heap.alloc(AllocStruct(fields)),
+                })
+                .collect();
             let value = eval
-                .eval_function(heap.access_owned_frozen_value(&function), &[input], &[])
+                .eval_function(heap.access_owned_frozen_value(&function), &arguments, &[])
                 .map_err(|error| anyhow::anyhow!("{error}"))?;
+            // The evaluator looks at the heap only now and then.
+            let (limit, used) = (limits.max_heap_bytes, heap.peak_allocated_bytes());
+            ensure!(
+                used <= limit,
+                "the script used {used} bytes of memory, over its {limit}"
+            );
             json::to_json_text(value, limits.max_heap_bytes, /*filter*/ None)
                 .with_context(|| format!("{} must return data", question.function))
         });
