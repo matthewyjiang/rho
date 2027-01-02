@@ -80,6 +80,9 @@ def branch(ask):
                 pulls(ask["repo"]), state, quote(ask["branch"]), page))
             for pull in found:
                 head, base = pull["head"], pull["base"]
+                # The default branch has no pull request of its own. Not every clone knows which it is.
+                if (base.get("repo") or {}).get("default_branch") == ask["branch"]:
+                    return None
                 # Not a fork's branch of the same name. A deleted fork has id 0.
                 if head["ref"] == ask["branch"] and head.get("repo_id") and head["repo_id"] == base.get("repo_id"):
                     return describe_pull(ask["repo"], pull)

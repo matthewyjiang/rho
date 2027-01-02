@@ -66,7 +66,7 @@ impl ForgeListing<'_> {
         source: ForgeSource,
         adapter: &ScriptForge,
     ) -> ListedForge {
-        let looked = timeout_at(self.deadline, adapter.look()).await;
+        let looked = timeout_at(self.deadline, adapter.look(self)).await;
         let Look {
             program,
             offers,

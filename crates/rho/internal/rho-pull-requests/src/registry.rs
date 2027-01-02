@@ -16,7 +16,7 @@ use super::{
     gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
     script::{
-        host::{built_in, HostScript, ScriptFile, ScriptOrigin},
+        host::{HostScript, ScriptFile},
         ScriptForge,
     },
 };
@@ -27,7 +27,8 @@ use rho_host_process::user_login::UserLogin;
 /// the file does not load.
 pub type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + Send + Sync>;
 
-/// Reads the Git host scripts that are on now.
+/// Reads the Git host scripts that are on now. The first that names a host
+/// serves it.
 pub type ReadScripts = Box<dyn Fn() -> BoxFuture<'static, Vec<ScriptFile>> + Send + Sync>;
 
 /// The forge that serves each host, by one rule (`Self::serving`). Hosts
@@ -36,8 +37,8 @@ pub type ReadScripts = Box<dyn Fn() -> BoxFuture<'static, Vec<ScriptFile>> + Sen
 /// Built-in hosts and the hosts with an entry in `[forges]` are trusted: a pull
 /// request on one may be named from any workspace, and a branch whose
 /// `origin` is on one is looked up. Only the user's config and the extensions
-/// they turned on add hosts, never an agent, because a forge sends the host it reads the user's
-/// sign-in for it.
+/// they turned on add hosts, never an agent, because a forge sends the host it
+/// reads the user's sign-in for it.
 pub struct ForgeRegistry {
     /// The built-in `gh`, for every host without an entry that it serves.
     gh: Arc<dyn Forge>,
@@ -47,13 +48,14 @@ pub struct ForgeRegistry {
     login: Arc<UserLogin>,
     /// Asked before every answer, so an edit applies at once.
     config: Option<ReadForges>,
-    /// Asked too. The built-in scripts are on unless it says otherwise.
-    scripts: ReadScripts,
+    /// Asked too.
+    scripts: Option<ReadScripts>,
     /// The entries, as last read: each keeps where its program was found.
     entries: Mutex<Arc<Entries>>,
 }
 
 /// `[forges]` and the scripts that are on, with the forge of each host.
+#[derive(Default)]
 struct Entries {
     config: ForgesConfig,
     by_host: BTreeMap<String, Arc<dyn Forge>>,
@@ -63,7 +65,7 @@ struct Entries {
 #[derive(Default)]
 struct Scripts {
     files: Vec<ScriptFile>,
-    by_host: BTreeMap<String, (ScriptOrigin, Arc<dyn Forge>)>,
+    by_host: BTreeMap<String, (ForgeSource, Arc<dyn Forge>)>,
 }
 
 /// The forge that serves one host.
@@ -94,20 +96,13 @@ impl ForgeRegistry {
                 Arc::new(GitLabForge(Arc::clone(&login))) as Arc<dyn Forge>,
             ),
         ]);
-        // No script is loaded here: this may run on the main thread, whose
-        // stack is 1 MiB on Windows. The first answer loads them.
-        let entries = Entries {
-            config: ForgesConfig::default(),
-            by_host: BTreeMap::new(),
-            scripts: Arc::default(),
-        };
         Self {
             gh,
             builtins,
             login,
             config: None,
-            scripts: always(built_in()),
-            entries: Mutex::new(Arc::new(entries)),
+            scripts: None,
+            entries: Mutex::default(),
         }
     }
 
@@ -126,20 +121,22 @@ impl ForgeRegistry {
 
     /// This registry, with the hosts of the scripts `scripts` reads.
     pub fn with_scripts(self, scripts: ReadScripts) -> Self {
-        Self { scripts, ..self }
+        Self {
+            scripts: Some(scripts),
+            ..self
+        }
     }
 
     /// This registry with the entries the config has now, for one search that
     /// asks of many repositories: each answer of `self` reads the config.
     pub async fn as_of_now(&self) -> Self {
-        let entries = self.entries().await;
         Self {
             gh: Arc::clone(&self.gh),
             builtins: self.builtins.clone(),
             login: Arc::clone(&self.login),
             config: None,
-            scripts: always(entries.scripts.files.clone()),
-            entries: Mutex::new(entries),
+            scripts: None,
+            entries: Mutex::new(self.entries().await),
         }
     }
 
@@ -191,12 +188,8 @@ impl ForgeRegistry {
     fn trusted_among(&self, entries: &Entries, host: &str) -> Option<Served> {
         let (source, forge) = if let Some(forge) = entries.by_host.get(host) {
             (ForgeSource::Config, forge)
-        } else if let Some((origin, forge)) = entries.scripts.by_host.get(host) {
-            let source = match origin {
-                ScriptOrigin::BuiltIn => ForgeSource::BuiltIn,
-                ScriptOrigin::Own => ForgeSource::Extension,
-            };
-            (source, forge)
+        } else if let Some((from, forge)) = entries.scripts.by_host.get(host) {
+            (*from, forge)
         } else {
             (ForgeSource::BuiltIn, self.builtins.get(host)?)
         };
@@ -253,7 +246,10 @@ impl ForgeRegistry {
             Some(read) => Some(read().await),
             None => None,
         };
-        let scripts = self.scripts_of((self.scripts)().await).await;
+        let scripts = match &self.scripts {
+            Some(read) => self.scripts_of(read().await).await,
+            None => None,
+        };
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(config) = config.filter(|config| *config != entries.config) {
             *entries = Arc::new(entries.edited(config, &self.login));
@@ -277,7 +273,8 @@ impl ForgeRegistry {
             }
         }
         let login = Arc::clone(&self.login);
-        // A file's own statements may take a moment, and need stack.
+        // Never on the main thread, whose stack is 1 MiB on Windows: a debug
+        // build overflows that.
         tokio::task::spawn_blocking(move || Arc::new(Scripts::read(files, &login)))
             .await
             .inspect_err(|error| tracing::warn!(%error, "could not load Git host scripts"))
@@ -288,9 +285,8 @@ impl ForgeRegistry {
     #[cfg(test)]
     fn with(self, host: &str, forge: Arc<dyn Forge>) -> Self {
         let entries = Entries {
-            config: ForgesConfig::default(),
             by_host: BTreeMap::from([(host.to_owned(), forge)]),
-            scripts: Arc::default(),
+            ..Entries::default()
         };
         Self {
             entries: Mutex::new(Arc::new(entries)),
@@ -338,34 +334,27 @@ impl Entries {
 
 impl Scripts {
     fn read(files: Vec<ScriptFile>, login: &Arc<UserLogin>) -> Self {
-        let mut by_host = BTreeMap::<String, (ScriptOrigin, Arc<dyn Forge>)>::new();
+        let mut by_host = BTreeMap::<String, (ForgeSource, Arc<dyn Forge>)>::new();
         for file in &files {
             // The extension list showed a wrong declaration before this.
             let hosts = HostScript::read(&file.name, &file.source)
                 .inspect_err(|error| tracing::warn!(%error, file = file.name, "could not load"))
                 .unwrap_or_default();
             for script in hosts {
-                let host = script.host.clone();
-                let own = matches!(by_host.get(&host), Some((ScriptOrigin::Own, _)));
-                if !own {
+                by_host.entry(script.host.clone()).or_insert_with(|| {
                     let forge = ScriptForge::scripted(script, Arc::clone(login));
-                    by_host.insert(host, (file.origin, Arc::new(forge)));
-                }
+                    (file.from, Arc::new(forge))
+                });
             }
         }
         Self { files, by_host }
     }
 }
 
-/// Reads `files` each time.
-fn always(files: Vec<ScriptFile>) -> ReadScripts {
-    Box::new(move || Box::pin(std::future::ready(files.clone())))
-}
-
 /// Why nothing can be done on `host`, which no forge serves, for people.
 pub(crate) fn no_forge(host: &str) -> String {
     format!(
-        "Nothing on this machine serves pull requests on {host}. If it is a GitHub Enterprise host, sign gh in to it with `gh auth login --hostname {host}`. For any other forge, add or turn on an extension for it; see /extensions."
+        "Nothing on this machine serves pull requests on {host}. If it is a GitHub Enterprise host, sign gh in to it with `gh auth login --hostname {host}`. For any other forge, add or turn on an extension for it."
     )
 }
 

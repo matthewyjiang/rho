@@ -980,6 +980,13 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     fs::remove_dir(own.parent().unwrap()).unwrap();
     fs::write(own.parent().unwrap(), "").unwrap();
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
+
+    // Nor do approvals that can't be read.
+    let approvals = home.path().join("state/extensions/user");
+    fs::remove_dir_all(&approvals).unwrap();
+    fs::write(&approvals, "").unwrap();
+    assert!(inventory::inspect(home.path(), None).is_err());
+    assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
 }
 
 // Covers: a repository sending the person's sign-in to a host it names, two
@@ -1022,6 +1029,8 @@ fn who_may_connect_a_host() {
             panic!("{id} is {:?}", entry.status)
         };
         assert!(error.contains(why), "{id}: {error}");
+        // `rho forge check` must not pass what can't be turned on.
+        assert!(id.starts_with("project/") || host_script(&entry.path).is_err());
         assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{id}");
     }
 

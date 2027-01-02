@@ -1,21 +1,28 @@
 //! The built-in scripts, through fake CLIs that answer as the real ones do.
 use pretty_assertions::assert_eq;
-use rho_host_process::user_login::UserLogin;
+use rho_host_process::user_login::{Login, UserLogin};
+use rho_protocol::methods::ForgeState;
+use rho_sdk::SessionId;
 use serde_json::{json, Value as Json};
 use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    forge::Forge,
+    forge::{Forge, ForgeListing},
     gh::ReadError,
     model::{Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrState, RepoId, Rollup},
+    record::LinkOrigin,
+    registry::ForgeRegistry,
     script::ScriptForge,
+    service::PullRequests,
+    LINKED_POLL,
 };
 
 /// A home whose `PATH` holds one fake CLI, and the forge of a host there.
 struct Fixture {
     home: TempDir,
     forge: ScriptForge,
+    login: Arc<UserLogin>,
     host: &'static str,
     cases: Vec<String>,
 }
@@ -42,7 +49,8 @@ impl Fixture {
             .find(|script| script.host == host)
             .unwrap();
         Self {
-            forge: ScriptForge::scripted(script, login),
+            forge: ScriptForge::scripted(script, Arc::clone(&login)),
+            login,
             home,
             host,
             cases: Vec::new(),
@@ -67,6 +75,7 @@ impl Fixture {
         );
         let script = format!(
             "#!/bin/sh\n\
+             echo \"$*\" >> asked\n\
              [ -z \"$GITEA_INSTANCE_URL$GITEA_TOKEN\" ] || exit 1\n\
              [ \"$HTTPS_PROXY\" = http://proxy.invalid ] && [ \"$no_proxy\" = localhost ] || exit 1\n\
              case \"$*\" in\n{}\n*) echo \"unexpected: $*\" >&2; exit 1 ;;\nesac\n",
@@ -132,7 +141,13 @@ impl Fixture {
 
     /// The account `rho/forge/list` shows, or why there is none.
     async fn account(&self) -> Result<String, CallFailed> {
-        let status = self.forge.look().await.status?.unwrap();
+        let (environment, origin) = self.login.environment_and_origin().await;
+        let listing = ForgeListing {
+            environment: &environment,
+            origin,
+            deadline: tokio::time::Instant::now() + CALL_DEADLINE,
+        };
+        let status = self.forge.look(&listing).await.status?.unwrap();
         Ok(status.accounts[0].login.clone())
     }
 }
@@ -255,6 +270,88 @@ async fn an_incomplete_open_search_cannot_fall_back_to_closed_or_missing() {
         .api(&page("closed", 1), OK, &json!([]));
     let error = fixture.branch("a/b&c").await.unwrap_err();
     assert!(error.to_string().contains("100 newest open"), "{error}");
+}
+
+// Covers: a clone that doesn't know its default branch asks for it, which on
+// a busy repository ends in an error instead of no pull request.
+// Owner: the Gitea script
+#[tokio::test]
+async fn the_default_branch_has_no_pull_request() {
+    let mut other = candidate(1, /*repo_id*/ 2);
+    other["base"]["repo"] = json!({"default_branch": "a/b&c"});
+    let fixture = Fixture::codeberg().api(&page("open", 1), OK, &json!(vec![other; 50]));
+    assert_eq!(fixture.branch("a/b&c").await.unwrap(), Found::None);
+}
+
+/// The forges of the built-in scripts, run with what `login` gives.
+fn forges(login: &Arc<UserLogin>) -> ForgeRegistry {
+    ForgeRegistry::for_daemon(Arc::clone(login))
+        .with_scripts(Box::new(|| Box::pin(std::future::ready(built_in()))))
+}
+
+// Covers: a linked pull request nobody touched for a day is read again after
+// the usual time, as before these hosts had scripts, not once an hour as
+// through an adapter program.
+// Owner: PR service
+#[tokio::test]
+async fn a_quiet_pull_request_keeps_its_pace() {
+    let now = 1_800_000_000_000;
+    let fixture = Fixture::codeberg().api(
+        "/repos/team/project/pulls/1",
+        OK,
+        &candidate(1, /*repo_id*/ 1),
+    );
+    let service = PullRequests::open(&fixture.home.path().join("state"), forges(&fixture.login));
+    let inbox = service.inbox(&SessionId::new(), fixture.home.path());
+    let url = "https://codeberg.org/team/project/pulls/1";
+    inbox.link(url, LinkOrigin::Agent, now).await.unwrap();
+    let reads = || {
+        let asked = std::fs::read_to_string(fixture.home.path().join("asked")).unwrap();
+        asked.lines().filter(|line| line.ends_with("/1")).count()
+    };
+    service.tick(now).await;
+    assert_eq!(reads(), 1);
+    let next = now + u64::try_from(LINKED_POLL.as_millis()).unwrap();
+    service.tick(next).await;
+    assert_eq!(reads(), 2);
+}
+
+// Covers: listing the hosts runs the login shell again for each program most
+// people don't have.
+// Owner: forge list
+#[tokio::test]
+async fn a_missing_program_does_not_ask_the_login_shell_again() {
+    let home = tempfile::tempdir().unwrap();
+    let shell = home.path().join("shell");
+    rho_tui_pty::write_program(&shell, "#!/bin/sh\necho >> asked\nexec /bin/sh \"$@\"\n");
+    let login = Arc::new(UserLogin::new(
+        Some(Login {
+            home: home.path().to_owned(),
+            shell,
+            path: "/nowhere:/usr/bin:/bin".to_owned(),
+        }),
+        /*excluded*/ &[],
+    ));
+    let (environment, origin) = login.environment_and_origin().await;
+    let listing = ForgeListing {
+        environment: &environment,
+        origin,
+        deadline: tokio::time::Instant::now() + CALL_DEADLINE,
+    };
+    for served in forges(&login).trusted().await {
+        if BUILT_IN
+            .iter()
+            .any(|(_, source)| source.contains(&served.host))
+        {
+            let listed = served
+                .forge
+                .list(&listing, &served.host, served.source)
+                .await;
+            assert_eq!(listed.state, ForgeState::Missing, "{}", served.host);
+        }
+    }
+    let asked = std::fs::read_to_string(home.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 1);
 }
 
 #[tokio::test]

@@ -67,7 +67,7 @@ To connect another host, write a [Git host script](/integrations/forge-adapters#
 
 ## Review extensions in a session
 
-Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If Rho added the extension or it has settings, Enter opens its actions. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
+Open `/extensions` to see what the session's machine and project have installed. Select an extension to review its location, version, programs and log folders. Read the file before turning it on. If the extension is built in, was added by Rho or has settings, Enter opens its actions. Otherwise press Enter on an off extension to see the permissions and confirm, with **No** selected. Press Enter on an enabled extension to turn it off immediately.
 
 If the file changed, press Enter to compare permissions. You can turn on the new version, turn it off to revoke the earlier approval, or press Esc to leave the approval alone. Even a file that no longer parses can have its approval revoked. If the file changes during review, reopen `/extensions` to review it again.
 

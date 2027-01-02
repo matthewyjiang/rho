@@ -36,7 +36,7 @@ An adapter runs in the background, with no client connected, so an adapter must 
 
 ## Git host scripts
 
-You can also connect a forge with a `.star` script instead of an adapter program. It handles the same verbs and JSON shapes as Starlark functions: `branch(ask)` and `summary(ask)` are required, while `detail`, `diff`, `status`, `resolve` and `act` are optional. Each function takes the request dictionary `ask` and returns the response as a dictionary. There is no `describe` function: put its fields under the host in `git_hosts`, leaving out `protocol` and `verbs`, which Rho fills in. The script runs the forge's own CLI, which holds your sign-in, so the script never sees a token.
+You can also connect a forge with a `.star` script instead of an adapter program. It handles the same verbs and JSON shapes as Starlark functions: `branch(ask)` and `summary(ask)` are required, while `detail`, `diff`, `status`, `resolve` and `act` are optional. Each function takes the request dictionary `ask` and returns the response as a dictionary. There is no `describe` function: put its fields under the host in `git_hosts`, leaving out `protocol` and `verbs`, which Rho fills in. The script runs the forge's own CLI, which holds your sign-in. Rho never passes the script a token.
 
 ```python
 extension(

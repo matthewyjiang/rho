@@ -83,7 +83,7 @@ pub(super) fn read_forges(settings: &Arc<ConfigStore>) -> ReadForges {
 
 /// Reads the Git host scripts that are on, so turning one on or off counts
 /// at once.
-pub(super) fn read_scripts(rho_home: &Path) -> ReadScripts {
+pub(in crate::app::daemon_host) fn read_scripts(rho_home: &Path) -> ReadScripts {
     let home = rho_home.to_owned();
     Box::new(move || {
         let home = home.clone();

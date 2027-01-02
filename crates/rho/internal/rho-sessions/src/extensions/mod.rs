@@ -15,7 +15,7 @@ mod source;
 
 use crate::session_secrets::SecretFilter;
 use anyhow::Result;
-pub use built_in::host_scripts;
+pub use built_in::{host_script, host_scripts};
 pub use check::{check, Sample};
 pub use definition::Definition;
 use engine::{Guard, Loaded, Stage, DEADLINE};

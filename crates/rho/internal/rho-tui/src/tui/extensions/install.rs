@@ -329,7 +329,7 @@ fn review_details(
             pages::Previous::Installed(old),
         ));
         if !definition.runs.is_empty() {
-            blocks.push(DetailBlock::Warning(pages::warning(definition).into()));
+            blocks.push(DetailBlock::Warning(pages::WARNING.into()));
         }
         if definition.guard {
             blocks.push(DetailBlock::Warning(

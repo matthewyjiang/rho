@@ -5,7 +5,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{bail, ensure, Context as _};
 use futures_util::FutureExt as _;
-use rho_protocol::forge_adapter::{read_description, PROTOCOL};
+use rho_protocol::{
+    forge_adapter::{read_description, PROTOCOL},
+    methods::ForgeSource,
+};
 use rho_script::{
     declaration::{data, fields, functions},
     AstModule, End, EngineLimits, Question, Script, Unanswered,
@@ -87,26 +90,19 @@ struct Declared {
 pub struct ScriptFile {
     pub name: String,
     pub source: String,
-    pub origin: ScriptOrigin,
-}
-
-/// Whose a script is. A person's own goes before one that ships with rho.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScriptOrigin {
-    BuiltIn,
-    Own,
+    /// Whose it is: [`ForgeSource::BuiltIn`] or [`ForgeSource::Extension`].
+    pub from: ForgeSource,
 }
 
 /// The built-in scripts, all on.
+#[cfg(test)]
 pub(crate) fn built_in() -> Vec<ScriptFile> {
-    BUILT_IN
-        .iter()
-        .map(|(name, source)| ScriptFile {
-            name: (*name).to_owned(),
-            source: (*source).to_owned(),
-            origin: ScriptOrigin::BuiltIn,
-        })
-        .collect()
+    let file = |(name, source): (&str, &str)| ScriptFile {
+        name: name.to_owned(),
+        source: source.to_owned(),
+        from: ForgeSource::BuiltIn,
+    };
+    BUILT_IN.map(file).into()
 }
 
 /// The hosts `ast` connects, if its declaration is right. Runs nothing.

@@ -27,7 +27,8 @@ use super::{
     host::HostScript,
 };
 use crate::{
-    forge::Forge,
+    due::Reading,
+    forge::{Forge, ForgeListing},
     forges::{AdapterConfig, ForgeProgram},
     gh::ReadError,
     gh_query,
@@ -147,15 +148,29 @@ impl ScriptForge {
         }
     }
 
+    /// How a tick reads its pull requests.
+    pub(crate) fn reading(&self) -> Reading {
+        match self.source.as_script() {
+            Some(_) => Reading::Together,
+            None => Reading::OneByOne,
+        }
+    }
+
     /// The program as the entry names it.
     pub(crate) fn named(&self) -> &ForgeProgram {
         self.source.named()
     }
 
     /// How it is now: asks `describe`, whatever it said before, and
-    /// `status` when it has one.
-    pub(crate) async fn look(&self) -> Look {
-        let ready = match self.source.ready().await {
+    /// `status` when it has one. A script's program is looked for only where
+    /// `listing` says: most people have none of those the built-in ones run,
+    /// and each would ask the login shell anew.
+    pub(crate) async fn look(&self, listing: &ForgeListing<'_>) -> Look {
+        let ready = match self.source.as_script() {
+            Some(_) => self.source.ready_with(listing.environment, listing.origin),
+            None => self.source.ready().await,
+        };
+        let ready = match ready {
             Ok(ready) => ready,
             Err(failed) => {
                 return Look {

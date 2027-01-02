@@ -16,7 +16,7 @@ use crate::{
     forges::ForgesConfig,
     model::{BranchId, Head, PrState, RepoId},
     record::LinkOrigin,
-    script::host::{built_in, ScriptFile, ScriptOrigin},
+    script::host::{built_in, ScriptFile},
     service::PullRequests,
     test_forge::ScriptedForge,
 };
@@ -210,7 +210,7 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     let own = ScriptFile {
         name: "user/mine".into(),
         source: "extension(runs=['tool'], git_hosts={'codeberg.org': {'name': 'Mine'}})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\n".into(),
-        origin: ScriptOrigin::Own,
+        from: ForgeSource::Extension,
     };
     let entries = Arc::new(Mutex::new(ForgesConfig::default()));
     let on = Arc::new(Mutex::new(built_in()));
@@ -227,11 +227,9 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     };
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::BuiltIn));
 
-    on.lock().unwrap().insert(0, own.clone());
+    on.lock().unwrap().insert(0, own);
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::Extension));
     assert_eq!(source("gitea.com").await, Some(ForgeSource::BuiltIn));
-    *on.lock().unwrap() = [built_in(), vec![own]].concat();
-    assert_eq!(source("codeberg.org").await, Some(ForgeSource::Extension));
 
     *entries.lock().unwrap() = config("\"codeberg.org\".gh = \"gh-work\"\n");
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::Config));

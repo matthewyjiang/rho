@@ -233,6 +233,8 @@ use open::OpenedSession;
 pub(super) use open::{session_environment, Workspace};
 use open_failed::open_failed;
 pub(super) use prompt_keys::KeyDigest;
+#[cfg(test)]
+pub(super) use pull_requests::read_scripts;
 pub(super) use queue::Asker;
 use queued::Queued;
 use reopen::FirstTurn;

@@ -8,18 +8,7 @@ use std::{
 };
 
 const PROGRAM_WARNING: &str =
-    "Declared programs run with your permissions before command approval. They are not sandboxed.";
-
-const HOST_WARNING: &str =
-    "Declared programs run with your permissions when Rho reads or changes pull requests. They are not sandboxed.";
-
-fn program_warning(git_hosts: &[String]) -> &'static str {
-    if git_hosts.is_empty() {
-        PROGRAM_WARNING
-    } else {
-        HOST_WARNING
-    }
-}
+    "Declared programs run with your permissions, without asking first. They are not sandboxed.";
 
 fn scope(id: &str) -> &'static str {
     if id.starts_with("project/") {
@@ -87,7 +76,7 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             writeln!(out, "  Checks commands: {GUARD_ACTION}")?;
         }
         if !script.runs.is_empty() {
-            writeln!(out, "\n  {}", program_warning(&script.git_hosts))?;
+            writeln!(out, "\n  {PROGRAM_WARNING}")?;
         }
         if script.guard {
             writeln!(out, "\n  {GUARD_SCOPE}")?;
@@ -196,7 +185,7 @@ pub(super) fn review(
     }
     if let Some(update) = &preview.update {
         if !current.runs.is_empty() {
-            writeln!(out, "\n  {}", program_warning(&current.git_hosts))?;
+            writeln!(out, "\n  {PROGRAM_WARNING}")?;
         }
         if current.guard {
             writeln!(out, "\n  {GUARD_SCOPE}")?;

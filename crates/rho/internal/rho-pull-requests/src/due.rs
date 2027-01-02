@@ -54,10 +54,11 @@ const QUIET_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How a host's forge reads the PRs of one plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reading {
-    /// Many in one query, where one more costs nothing.
+pub(crate) enum Reading {
+    /// As if many in one query, where one more costs nothing. Scripts keep this
+    /// pace too: the hosts that had Rust before them did.
     Together,
-    /// Each with a run of its adapter.
+    /// Each with a run of its adapter program.
     OneByOne,
 }
 

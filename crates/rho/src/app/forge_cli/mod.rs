@@ -101,9 +101,10 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
 
 /// What the script `file` says of `host`.
 fn script(file: &str, host: &str) -> anyhow::Result<Arc<HostScript>> {
-    let source = std::fs::read_to_string(file).with_context(|| format!("could not read {file}"))?;
-    let mut scripts = HostScript::read(file, &source)?.into_iter();
+    let scripts = rho_sessions::extensions::host_script(file.as_ref())
+        .with_context(|| format!("could not read {file}"))?;
     scripts
+        .into_iter()
         .find(|script| script.host == host)
         .ok_or_else(|| anyhow!("{file} does not list {host} in git_hosts"))
 }

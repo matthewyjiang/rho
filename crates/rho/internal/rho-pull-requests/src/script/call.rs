@@ -196,8 +196,7 @@ impl Source {
         }
         let finds = |environment: &ClientEnvironment| self.ready_in(environment).is_ok();
         let (environment, origin) = self.login.environment_finding(finds).await;
-        self.ready_in(&environment)
-            .map_err(|failed| self.for_want_of_a_shell(failed, origin))
+        self.ready_with(&environment, origin)
     }
 
     /// `failed`, unless the login shell failed and what rho misses is
@@ -214,6 +213,17 @@ impl Source {
             failed.message
         );
         CallFailed::new(FailedAs::NotStarted, why)
+    }
+
+    /// [`Self::ready`] in an environment the login shell just gave, without
+    /// asking it again when the program isn't there.
+    pub(super) fn ready_with(
+        &self,
+        environment: &ClientEnvironment,
+        origin: Origin,
+    ) -> Result<Ready<'_>, CallFailed> {
+        self.ready_in(environment)
+            .map_err(|failed| self.for_want_of_a_shell(failed, origin))
     }
 
     fn ready_in(&self, environment: &ClientEnvironment) -> Result<Ready<'_>, CallFailed> {

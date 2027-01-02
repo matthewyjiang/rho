@@ -17,7 +17,7 @@ use std::{
 pub(super) enum Scope {
     User,
     Project,
-    /// Ships with Rho. Never in a [`Root`]: no folder holds one.
+    /// Ships with Rho. No folder holds one.
     BuiltIn,
 }
 
@@ -53,26 +53,20 @@ pub(super) fn inspect(home: &Path, cwd: Option<&Path>) -> Result<Vec<Entry>> {
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
     let _lock = crate::edit_lock::acquire_edit_lock(&entry.grant)?;
+    let mut approval = Vec::new();
     if enabled {
         let reviewed = entry.revision.as_ref().context("invalid extension")?;
         let (digest, definition, _) = entry.read()?;
         ensure!(
-            entry.revision_for(digest, grant_bytes(&entry.grant)?.as_deref()) == *reviewed,
+            entry.revision_for(digest, entry.choice()?.as_deref()) == *reviewed,
             "{STALE}"
         );
-        if entry.scope == Scope::BuiltIn {
-            return super::built_in::turn_on(&entry.grant);
-        }
-        rho_atomic_file::write_bytes_atomically(
-            &entry.grant,
-            &serde_json::to_vec(&Grant::new(
-                entry.id.split_once('/').unwrap().1,
-                digest,
-                definition,
-            ))?,
-        )?;
-    } else if entry.scope == Scope::BuiltIn {
-        rho_atomic_file::write_bytes_atomically(&entry.grant, b"")?;
+        let name = entry.id.split_once('/').unwrap().1;
+        approval = serde_json::to_vec(&Grant::new(name, digest, definition))?;
+    }
+    // A file says that one of the person's own is on, or a built-in one off.
+    if enabled != (entry.scope == Scope::BuiltIn) {
+        rho_atomic_file::write_bytes_atomically(&entry.grant, &approval)?;
     } else if let Err(error) = fs::remove_file(&entry.grant) {
         if error.kind() != ErrorKind::NotFound {
             return Err(error.into());
@@ -103,14 +97,23 @@ impl Entry {
         (self.scope != Scope::BuiltIn).then_some(&self.path)
     }
 
-    pub(super) fn review(&mut self) -> Result<()> {
+    /// What was last chosen for it. A built-in one is off only if that is
+    /// certain.
+    fn choice(&self) -> Result<Option<Vec<u8>>> {
+        match self.scope {
+            Scope::BuiltIn => Ok(self.grant.exists().then(Vec::new)),
+            Scope::User | Scope::Project => grant_bytes(&self.grant),
+        }
+    }
+
+    fn review(&mut self) -> Result<()> {
         let (digest, definition, text) = self.read()?;
         ensure!(
             self.scope != Scope::Project || definition.git_hosts.is_empty(),
             "project extensions can't connect Git hosts; put it in ~/.rho/extensions"
         );
         self.install = super::install::recorded_source(&self.receipt, Some(digest));
-        let grant = grant_bytes(&self.grant)?;
+        let grant = self.choice()?;
         if self.scope == Scope::BuiltIn {
             self.status = match grant {
                 Some(_) => Status::Disabled,
@@ -130,7 +133,7 @@ impl Entry {
         let source = self.source()?;
         Ok(self.revision_for(
             Sha256::digest(source.as_bytes()).into(),
-            grant_bytes(&self.grant)?.as_deref(),
+            self.choice()?.as_deref(),
         ))
     }
 
@@ -358,7 +361,7 @@ impl Root {
         Ok(())
     }
 
-    fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
+    pub(super) fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
         Entry {
             id: format!("{}/{name}", self.scope.prefix()),
             ambiguous: false,
@@ -410,11 +413,14 @@ impl Root {
         Ok(())
     }
 
+    pub(super) fn state_of(&self, name: &str) -> PathBuf {
+        self.state.join(name)
+    }
     pub fn settings(&self, name: &str) -> PathBuf {
-        self.state.join(name).join("settings.toml")
+        self.state_of(name).join("settings.toml")
     }
     pub fn receipt(&self, name: &str) -> PathBuf {
-        self.state.join(name).join("install.json")
+        self.state_of(name).join("install.json")
     }
 
     /// Every approval file, including those whose extension is gone.
@@ -447,8 +453,7 @@ fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
 }
 
 pub(super) struct Roots {
-    /// Where what people chose for the built-in extensions is kept.
-    built_in: PathBuf,
+    built_in: Root,
     locations: Vec<Root>,
     pub project: Option<PathBuf>,
 }
@@ -488,7 +493,7 @@ impl Roots {
             }
         }
         Self {
-            built_in: home.join("state/extensions/built-in"),
+            built_in: root(Scope::BuiltIn, PathBuf::new(), "built-in".into()),
             locations: roots,
             project: project_root,
         }
@@ -502,7 +507,12 @@ impl Roots {
     }
 
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
-        let mut entries = self.candidates()?;
+        Ok(self.reviewed(self.candidates()?))
+    }
+
+    /// `entries` and the built-in ones, each read and held against what was
+    /// chosen for it.
+    pub(super) fn reviewed(&self, mut entries: Vec<Entry>) -> Vec<Entry> {
         super::built_in::add(&self.built_in, &mut entries);
         for entry in &mut entries {
             if matches!(entry.status, Status::Disabled) {
@@ -516,14 +526,14 @@ impl Roots {
             }
         }
         one_extension_per_host(&mut entries);
-        Ok(entries)
+        entries
     }
 
-    fn candidates(&self) -> Result<Vec<Entry>> {
-        let mut entries = BTreeMap::<String, Entry>::new();
+    /// The extensions whose files are there, by ID.
+    pub(super) fn files(&self) -> BTreeMap<String, Entry> {
+        let mut entries = BTreeMap::new();
         for location in &self.locations {
             let root = &location.dir;
-            let scope = location.scope;
             let scripts = match fs::read_dir(root) {
                 Ok(files) => location.scripts(files, &mut entries),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -532,6 +542,15 @@ impl Roots {
             if let Err(error) = scripts {
                 tracing::warn!(%error, path = %root.display(), "could not read extensions");
             }
+        }
+        entries
+    }
+
+    fn candidates(&self) -> Result<Vec<Entry>> {
+        let mut entries = self.files();
+        for location in &self.locations {
+            let root = &location.dir;
+            let scope = location.scope;
             // A missing or invalid script must not silently remove a guard.
             for path in location.grants()? {
                 let Some(bytes) = grant_bytes(&path)? else {

@@ -2,70 +2,41 @@
 //! release. An `off` file in the home is all there is to turning one off. A
 //! file of the person's own with the same name takes its place, on or off.
 use super::{
-    inventory::{Entry, Roots, Scope},
+    inventory::{self, Entry, Root, Roots, Scope},
     Status,
 };
 use anyhow::Result;
-use rho_pull_requests::script::host::{self, ScriptFile, ScriptOrigin};
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use rho_protocol::methods::ForgeSource;
+use rho_pull_requests::script::host::{HostScript, ScriptFile, BUILT_IN};
+use std::{path::Path, sync::Arc};
 
-/// Each part of Rho that ships extensions, with their names and sources.
-const SHIPPED: [&[(&str, &str)]; 1] = [&host::BUILT_IN];
-
-pub(super) fn add(state: &Path, entries: &mut Vec<Entry>) {
-    for (name, source) in SHIPPED.into_iter().flatten() {
-        if entries
-            .iter()
-            .any(|entry| entry.id == format!("user/{name}"))
-        {
+pub(super) fn add(root: &Root, entries: &mut Vec<Entry>) {
+    for (name, source) in BUILT_IN {
+        let named = |scope: Scope| format!("{}/{name}", scope.prefix());
+        if entries.iter().any(|entry| entry.id == named(Scope::User)) {
             continue;
         }
-        let mut ambiguous = false;
-        for entry in entries.iter_mut() {
-            if entry
-                .id
-                .split_once('/')
-                .is_some_and(|(_, other)| other == *name)
-            {
-                entry.ambiguous = true;
-                ambiguous = true;
-            }
+        let project = entries
+            .iter_mut()
+            .find(|entry| entry.id == named(Scope::Project));
+        let entry = Entry {
+            ambiguous: project.is_some(),
+            grant: root.state_of(name).join("off"),
+            text: Some(source.to_owned()),
+            ..root.entry(name, format!("{name}.star").into(), Status::Disabled)
+        };
+        if let Some(project) = project {
+            project.ambiguous = true;
         }
-        let state = state.join(name);
-        entries.push(Entry {
-            id: format!("{}/{name}", Scope::BuiltIn.prefix()),
-            ambiguous,
-            path: PathBuf::from(format!("{name}.star")),
-            status: Status::Disabled,
-            definition: None,
-            pending: Vec::new(),
-            settings_path: state.join("settings.toml"),
-            receipt: state.join("install.json"),
-            install: None,
-            settings: None,
-            grant: state.join("off"),
-            text: Some((*source).to_owned()),
-            guard: None,
-            scope: Scope::BuiltIn,
-            revision: None,
-        });
+        entries.push(entry);
     }
 }
 
-pub(super) fn turn_on(off: &Path) -> Result<()> {
-    match fs::remove_file(off) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
-    }
-}
-
-/// The Git host scripts that are on, as they were approved.
+/// The Git host scripts that are on, as they were approved, the person's own
+/// first. An approval that can't be read turns off only its own extension.
 pub fn host_scripts(home: &Path) -> Result<Vec<ScriptFile>> {
-    let entries = Roots::new(home, /*cwd*/ None)?.inspect()?;
+    let roots = Roots::new(home, /*cwd*/ None)?;
+    let entries = roots.reviewed(roots.files().into_values().collect());
     Ok(entries
         .into_iter()
         .filter(|entry| entry.status == Status::Enabled)
@@ -75,13 +46,21 @@ pub fn host_scripts(home: &Path) -> Result<Vec<ScriptFile>> {
         })
         .filter_map(|entry| {
             Some(ScriptFile {
-                origin: match entry.scope {
-                    Scope::BuiltIn => ScriptOrigin::BuiltIn,
-                    Scope::User | Scope::Project => ScriptOrigin::Own,
+                from: match entry.scope {
+                    Scope::BuiltIn => ForgeSource::BuiltIn,
+                    Scope::User | Scope::Project => ForgeSource::Extension,
                 },
                 name: entry.id,
                 source: entry.text?,
             })
         })
         .collect())
+}
+
+/// Each host the file at `path` connects, if it could be turned on.
+pub fn host_script(path: &Path) -> Result<Vec<Arc<HostScript>>> {
+    let path = path.canonicalize()?;
+    let source = inventory::source(&path)?;
+    inventory::parse(&path, source.clone())?;
+    HostScript::read(&path.to_string_lossy(), &source)
 }
