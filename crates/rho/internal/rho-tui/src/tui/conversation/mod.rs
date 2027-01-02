@@ -17,10 +17,10 @@ use rho_tui_parts::TextSelection;
 use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
+    notices::Notice,
     older_rows::{Anchor, Wanted},
     pointer_map::HistoryHits,
     scrollbar::HistoryScrollChrome,
-    text_selection::CopyNotice,
     tool_card_hover::ToolCardTarget,
     Entry,
 };
@@ -74,7 +74,7 @@ pub(in crate::tui) struct Conversation {
     text_selection: Option<TextSelection>,
     pressed_card: Option<ToolCardTarget>,
     painted: Option<HistoryHits>,
-    copy_notice: Option<CopyNotice>,
+    copy_notice: Option<Notice>,
     header: Option<rows::CachedHeader>,
     /// The last frame left older rows to measure.
     older_rows_due: bool,
@@ -288,11 +288,11 @@ impl Conversation {
         self.pressed_card = None;
     }
 
-    pub(in crate::tui) fn copy_notice(&self) -> Option<&CopyNotice> {
+    pub(in crate::tui) fn copy_notice(&self) -> Option<&Notice> {
         self.copy_notice.as_ref()
     }
 
-    pub(in crate::tui) fn set_copy_notice(&mut self, notice: Option<CopyNotice>) {
+    pub(in crate::tui) fn set_copy_notice(&mut self, notice: Option<Notice>) {
         self.copy_notice = notice;
     }
 

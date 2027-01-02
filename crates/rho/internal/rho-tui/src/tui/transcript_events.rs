@@ -284,7 +284,7 @@ impl App {
     /// like `ready` leaves up the toast of something the person just did.
     pub(super) fn set_background_status(&mut self, status: impl AsRef<str>) {
         let status = status.as_ref();
-        if super::status_overlay::should_toast(status) {
+        if super::notices::should_toast(status) {
             self.set_status(status);
         } else {
             self.status_source = super::StatusSource::Other;
@@ -325,19 +325,19 @@ impl App {
         self.status_source = super::StatusSource::Other;
         if status.is_empty() {
             self.last_status.clear();
-            self.status_overlay = None;
+            self.status_notice = None;
             return;
         }
         self.last_status = status.to_string();
-        if allow_toast && super::status_overlay::should_toast(status) {
-            self.status_overlay = Some(super::status_overlay::StatusOverlay::new(
+        if allow_toast && super::notices::should_toast(status) {
+            self.status_notice = Some(super::notices::Notice::new(
                 status,
-                super::status_overlay::tone_for_message(status),
+                super::notices::tone_for_message(status),
                 Instant::now(),
             ));
         } else {
             // Drop a prior toast when entering a silent mode label.
-            self.status_overlay = None;
+            self.status_notice = None;
         }
     }
 

@@ -8,10 +8,10 @@ use rho_tui_parts::{screen_lines, SelectionPosition, TextSelection};
 use super::{
     agent_rail::{AgentRailTarget, ChildTarget},
     history_cache::HistoryLineSlice,
+    notices::Notice,
     picker::PickerMouseEvent,
     pointer_map::PointerMap,
     render::TRANSCRIPT_LEADING_GUTTER,
-    text_selection::CopyNotice,
     window::Route,
     App, ComposerMode,
 };
@@ -552,7 +552,7 @@ impl App {
 
     pub(super) fn copy_text(&mut self, text: &str, now: Instant) {
         let character_count = text.chars().count();
-        self.chat.set_copy_notice(Some(CopyNotice::from_copy_result(
+        self.chat.set_copy_notice(Some(Notice::copied(
             self.clipboard.copy(text),
             character_count,
             now,

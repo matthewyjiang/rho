@@ -22,7 +22,6 @@ use super::{
     picker::picker_overlay_frame,
     pointer_map::{Hits, PointerMap, SessionHits},
     render::truncate_one_line,
-    render_copy_notice,
     request_band::TextCaret,
     screen_layout::{terminal_meets_minimum, StackedBand, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH},
     styled_line, tool_card_hover,
@@ -139,9 +138,7 @@ impl App {
         {
             let hits = self.draw_docks(frame, &columns, now).pop();
             if let Some(hits) = hits {
-                if let Some(notice) = self.chat.copy_notice() {
-                    render_copy_notice(frame, area, notice, now);
-                }
+                self.draw_notices(frame, area, now);
                 self.input_ui
                     .record_pointer_map(PointerMap::Dock(hits.into()));
                 return;
@@ -237,6 +234,7 @@ impl App {
                 .into(),
             )
         });
+        self.draw_notices(frame, area, now);
         self.window.paint_guide(frame, Theme::accent());
         self.input_ui.record_pointer_map(map);
         if self.request_band_visible() {
@@ -538,10 +536,6 @@ impl App {
             );
             frame.render_widget(line, row);
         }
-        if let Some(notice) = &self.chat.copy_notice() {
-            render_copy_notice(frame, area, notice, now);
-        }
-        self.render_status_overlay(frame, area, now);
     }
 
     fn draw_cursor(
@@ -556,15 +550,10 @@ impl App {
         // Outer None: no overlay, fall through to the composer caret.
         // Inner None: the active surface has no text field; hide the caret.
         let popup_cursor = if let Some(panel) = self.window.panel() {
-            // Single-pane overlays share pointer feedback. The copy notice is
-            // painted with the composer, under the overlay, so repaint it on top.
             self.panel_overlay_frame(area, now).map(|mut overlay| {
                 let at = self.last_mouse_position.map(Position::from);
                 let cursor = panel.pointer().paint_overlay(frame, &mut overlay, at);
                 map = Some(PointerMap::Panel(overlay.into()));
-                if let Some(notice) = self.chat.copy_notice() {
-                    render_copy_notice(frame, area, notice, now);
-                }
                 cursor
             })
         } else {
@@ -590,9 +579,6 @@ impl App {
                             let at = self.last_mouse_position.map(Position::from);
                             let cursor = pointer.paint_overlay(frame, &mut overlay.frame, at);
                             map = Some(PointerMap::Side(overlay.into()));
-                            if let Some(notice) = self.chat.copy_notice() {
-                                render_copy_notice(frame, area, notice, now);
-                            }
                             cursor
                         })
                 }

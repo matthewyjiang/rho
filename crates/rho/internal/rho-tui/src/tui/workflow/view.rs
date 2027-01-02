@@ -12,7 +12,7 @@ use rho_workflow::{
     CommandExit, NodeState, NodeTerminalState, RunLifecycle, WorkflowOutcome, WorkspaceAccess,
 };
 
-use super::super::{text_selection::render_copy_notice, theme::Theme};
+use super::super::{notices::Notices, theme::Theme};
 #[cfg(any(test, debug_assertions))]
 use super::control::ConfirmKind;
 use super::{
@@ -44,9 +44,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, state: &mut WorkflowUiState) {
     draw_dag(frame, body[0], state);
     draw_details(frame, body[1], state);
     draw_footer(frame, vertical[2], state);
-    if let Some(notice) = state.copy_notice() {
-        render_copy_notice(frame, area, notice, Instant::now());
+    let now = Instant::now();
+    Notices {
+        copied: state.copy_notice().filter(|notice| notice.is_visible(now)),
+        ..Default::default()
     }
+    .draw(frame, area);
 }
 
 pub(super) fn handle_mouse(

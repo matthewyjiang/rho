@@ -27,8 +27,8 @@ use ratatui::{
 use super::{
     first_run::SetupEntry,
     host_view::View,
+    notices::should_toast,
     render::{truncate_one_line, wrap_text_lines},
-    status_overlay::should_toast,
     theme::Theme,
     view_composer::ComposerFrame,
     App, ComposerMode,

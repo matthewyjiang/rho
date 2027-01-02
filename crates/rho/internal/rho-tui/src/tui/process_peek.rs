@@ -17,7 +17,6 @@ use super::{
     process_panel::{self, ProcessPeekTarget},
     render::{truncate_one_line, wrap_line_hard},
     scrollbar::{HistoryScrollChrome, ScrollbarMouseInput},
-    text_selection::render_copy_notice,
     theme::Theme,
     App, HistoryScroll, HISTORY_MOUSE_SCROLL_LINES, HISTORY_SCROLLBAR_REVEAL_DURATION,
 };
@@ -361,10 +360,7 @@ impl App {
         };
         view.draw(frame);
         view.note_drawn();
-        if let Some(notice) = self.chat.copy_notice() {
-            let area = frame.area();
-            render_copy_notice(frame, area, notice, Instant::now());
-        }
+        self.draw_notices(frame, frame.area(), Instant::now());
         true
     }
 

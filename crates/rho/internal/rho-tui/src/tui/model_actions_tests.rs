@@ -256,7 +256,7 @@ fn empty_model_picker_leaves_one_transcript_notice() {
             "a second empty picker press must re-toast, not append: {:?}",
             app.chat.entries()
         );
-        assert!(app.status_overlay.is_some());
+        assert!(app.status_notice.is_some());
     });
 }
 
@@ -317,7 +317,7 @@ fn empty_model_picker_during_turn_does_not_split_a_live_stream() {
         assert!(app.chat.streams.assistant_stream.pending_text().is_empty());
         assert_eq!(app.chat.streams.current_stream_kind, None);
         assert!(matches!(app.input_ui.composer(), ComposerMode::Input));
-        assert!(app.status_overlay.is_some());
+        assert!(app.status_notice.is_some());
 
         // Already-emitted text is retained for final-answer reconciliation,
         // but must not make a later notice wait for another stream boundary.

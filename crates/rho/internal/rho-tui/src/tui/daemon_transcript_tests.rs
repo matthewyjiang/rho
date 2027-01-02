@@ -4,8 +4,8 @@ use super::DaemonCompactTurn;
 use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
     daemon_events::{Rest, TurnState},
+    notices::Notice,
     rewind_actions::RewindConfirmation,
-    status_overlay::StatusOverlay,
     tests::test_app,
     turn_end::TurnEnd,
     ComposerMode, Entry, PickerItem, StreamKind, UiPicker,
@@ -238,11 +238,11 @@ async fn a_turn_that_starts_leaves_up_only_that_the_tui_reconnected() {
     let mut app = test_app();
     app.set_reconnected_status("reconnected");
     app.show_daemon_turn(TurnState::Running).await;
-    let shown = app.status_overlay.as_ref().map(StatusOverlay::message);
+    let shown = app.status_notice.as_ref().map(Notice::message);
     assert_eq!((shown, app.status()), (Some("reconnected"), "running"));
 
     app.show_daemon_turn(resting(Rest::Interrupted)).await;
-    assert!(app.status_overlay.is_some());
+    assert!(app.status_notice.is_some());
     app.show_daemon_turn(TurnState::Running).await;
-    assert_eq!(app.status_overlay, None);
+    assert_eq!(app.status_notice, None);
 }

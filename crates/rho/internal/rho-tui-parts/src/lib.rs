@@ -68,6 +68,9 @@ impl RowFill {
 mod list;
 pub use list::{Item, List, Viewport};
 
+mod notice;
+pub use notice::{draw_notices, Notice};
+
 mod scroll;
 pub use scroll::Scroll;
 

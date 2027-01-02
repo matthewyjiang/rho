@@ -9,7 +9,7 @@ use crossterm::event::Event;
 use crate::clipboard::SystemClipboard;
 use crate::terminal_input::terminal_events::TerminalEvents;
 
-use super::super::{mouse_capture, text_selection::CopyNotice, theme::Theme};
+use super::super::{mouse_capture, notices::Notice, theme::Theme};
 use super::{
     event_adapter::WorkflowEventAdapter,
     input::{handle_key, InputResult},
@@ -96,7 +96,7 @@ async fn run_loop(
                         let mut redraw =
                             view::handle_mouse(app, mouse.kind, mouse.column, mouse.row);
                         if let Some(text) = app.details_mut().take_pending_copy() {
-                            app.set_copy_notice(CopyNotice::from_copy_result(
+                            app.set_copy_notice(Notice::copied(
                                 clipboard.copy_text(&text),
                                 text.chars().count(),
                                 Instant::now(),
