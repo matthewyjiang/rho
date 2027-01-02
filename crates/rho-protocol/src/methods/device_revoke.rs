@@ -17,10 +17,6 @@
 //! owed to a machine unlinked before it answered stays listed, never sent,
 //! until a person dismisses it ([`DEVICE_REVOKES_DISMISS`]): that machine
 //! may still let the device in.
-//!
-//! A daemon serves these once it names [`super::DaemonFeature::JoinOnce`],
-//! and sends [`MESH_DEVICE_REVOKE`] only to a linked machine whose link
-//! hello names it.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -166,9 +162,8 @@ pub enum PendingRevokeState {
     /// now: asleep or unreachable since a time, connecting, or online,
     /// when it is being sent.
     Waiting { link: LinkState },
-    /// Its rho does not take a revoke from another machine, as it names no
-    /// [`super::DaemonFeature::JoinOnce`] or refused the call as one it
-    /// doesn't know; it is sent once it does. Update rho there.
+    /// Its rho does not take a revoke from another machine: it refused the
+    /// call as one it doesn't know. It is sent once it does. Update rho there.
     NeedsUpdate,
     /// It is connected, but refused the last try, as `message` says, as
     /// when its credential store fails, or didn't answer it; it is sent

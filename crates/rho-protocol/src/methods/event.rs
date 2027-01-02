@@ -301,10 +301,9 @@ pub enum SessionEvent {
     /// Input request `id`'s timeout stopped: a client held it with
     /// [`super::SESSION_HOLD`], so it waits for an answer.
     InputHeld { id: InputRequestId },
-    /// Question `id` moved to `held_by`, the session that may answer it
-    /// now, or, absent, to the person ([`super::InputRequest::held_by`],
-    /// which [`super::InputRequest::told_starter`] follows). Sent by a
-    /// daemon with [`super::DaemonFeature::HeldQuestions`].
+    /// Question `id` moved to `held_by`, the session that may answer it now,
+    /// or, absent, to the person ([`super::InputRequest::held_by`], which
+    /// [`super::InputRequest::told_starter`] follows).
     InputHolderChanged {
         id: InputRequestId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -460,12 +459,10 @@ pub enum SessionEvent {
     },
     /// The options the session's runtime's agent opens it with
     /// ([`super::SessionNewParams::runtime_options`]), by option id: every
-    /// one, an option left out keeping the agent's default. Every reset
-    /// replay of a session of another runtime than rho's sends it right
-    /// after [`Self::Engine`], and a
-    /// [`super::SessionChange::RuntimeOptions`] sends it again. A session on
-    /// rho's own loop, or of a daemon that does not name
-    /// [`super::DaemonFeature::RuntimeOptions`], sends none.
+    /// one, an option left out keeping the agent's default. Every reset replay
+    /// of a session of another runtime than rho's sends it right after
+    /// [`Self::Engine`], and a [`super::SessionChange::RuntimeOptions`] sends
+    /// it again. A session on rho's own loop sends none.
     RuntimeOptions {
         options: std::collections::BTreeMap<String, String>,
     },

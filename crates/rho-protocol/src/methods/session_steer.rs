@@ -39,14 +39,10 @@ pub struct SessionSteerQuery {
     /// prompt's `content` carries them: [`ContentBlock::Image`],
     /// [`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each
     /// checked and shown to the model as a prompt's is. With attachments,
-    /// `params.text` may be empty, and the message is the attachments
-    /// alone. Any other block, or an image a prompt would be refused for,
-    /// is [`crate::ErrorCode::InvalidParams`]. A model without image input
-    /// gets a note in place of each image, as it does a prompt's. Send them
-    /// only to a daemon that names
-    /// [`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores
-    /// the field and steers with the text alone, or refuses the steer with
-    /// [`crate::ErrorCode::InvalidParams`].
+    /// `params.text` may be empty, and the message is the attachments alone.
+    /// Any other block, or an image a prompt would be refused for, is
+    /// [`crate::ErrorCode::InvalidParams`]. A model without image input gets a
+    /// note in place of each image, as it does a prompt's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ContentBlock>,
     /// The session whose turn sends the steer, as
@@ -59,17 +55,14 @@ pub struct SessionSteerQuery {
     /// NEXT_MAJOR(rho-protocol): make SessionSteerQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<crate::methods::SessionAddress>,
-    /// The client's name for this steer, which makes sending it again
-    /// safe, as after a connection that closed before the answer came. A
-    /// steer whose key an earlier steer on the session named stages
-    /// nothing and answers with that steer's id, even after its turn
-    /// ended, so it applies once. The daemon compares only the key, never
-    /// the text. It knows a key while it has the session loaded, and the
-    /// keys of the session's latest turn across unloads and restarts. A
-    /// steer and a prompt naming the same key are unrelated. An empty key
-    /// is [`crate::ErrorCode::InvalidParams`]. Send it only to a daemon that
-    /// names [`crate::methods::DaemonFeature::SteerRetries`]: an earlier one
-    /// ignores it and stages a steer sent again a second time.
+    /// The client's name for this steer, which makes sending it again safe, as
+    /// after a connection that closed before the answer came. A steer whose
+    /// key an earlier steer on the session named stages nothing and answers
+    /// with that steer's id, even after its turn ended, so it applies once.
+    /// The daemon compares only the key, never the text. It knows a key while
+    /// it has the session loaded, and the keys of the session's latest turn
+    /// across unloads and restarts. A steer and a prompt naming the same key
+    /// are unrelated. An empty key is [`crate::ErrorCode::InvalidParams`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<IdempotencyKey>,
     /// Stage only in this turn. A different turn, or none taking input, is
@@ -81,13 +74,11 @@ pub struct SessionSteerQuery {
     /// ignore the guard and may steer a later turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_turn: Option<TurnId>,
-    /// The most permissive mode the session may run in for the steer to
-    /// join its turn, as [`crate::methods::SessionGrant::max_permission_mode`]
+    /// The most permissive mode the session may run in for the steer to join
+    /// its turn, as [`crate::methods::SessionGrant::max_permission_mode`]
     /// holds a prompt: above it, the steer is
     /// [`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any
-    /// mode. Send it only to a daemon that names
-    /// [`crate::methods::DaemonFeature::SteerModeCaps`]: an earlier one
-    /// ignores it.
+    /// mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_permission_mode: Option<PermissionMode>,
 }

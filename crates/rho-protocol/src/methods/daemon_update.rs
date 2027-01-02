@@ -1,10 +1,7 @@
 //! A person's frontend updating the rho on the daemon's machine
-//! ([`DAEMON_UPDATE`]) as `rho update` would, and moving the daemon onto
-//! it. A daemon that serves it names
-//! [`super::DaemonFeature::DaemonUpdate`]. [`DAEMON_UPDATE_CHECK`] asks,
-//! as `rho update --check` would, whether there is a newer rho to update
-//! to, installing nothing; a daemon that serves it names
-//! [`super::DaemonFeature::DaemonUpdateCheck`].
+//! ([`DAEMON_UPDATE`]) as `rho update` would, and moving the daemon onto it.
+//! [`DAEMON_UPDATE_CHECK`] asks, as `rho update --check` would, whether there
+//! is a newer rho to update to, installing nothing.
 //!
 //! [`DAEMON_UPDATE`] answers at once with the stream of the updater's
 //! output, which the client reads while the update runs, and
@@ -39,11 +36,9 @@ pub const DAEMON_UPDATE_CHECK: &str = "rho/daemon/update/check";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct DaemonUpdateCheckParams {
-    /// Looks up what switching this machine to these releases would
-    /// install, which going back to [`ReleaseChannel::Stable`] may be an
-    /// older rho. Absent, the releases it follows. Send it only to a daemon
-    /// that names [`super::DaemonFeature::ReleaseChannels`]: an earlier one
-    /// ignores it.
+    /// Looks up what switching this machine to these releases would install,
+    /// which going back to [`ReleaseChannel::Stable`] may be an older rho.
+    /// Absent, the releases it follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<ReleaseChannel>,
 }
@@ -102,11 +97,10 @@ pub struct DaemonUpdateCheck {
     /// package manager asks for `sudo`'s password: [`DAEMON_UPDATE`] would
     /// answer [`UpdateOutcome::NeedsTerminal`] rather than install it.
     pub needs_terminal: bool,
-    /// The releases `latest` is the newest of: the ones asked for, or the
-    /// ones the machine follows. [`ReleaseChannel::Stable`] to a check that
-    /// asked for another means rho was installed with a `method` that has
-    /// only Stable. Absent from a daemon that does not name
-    /// [`super::DaemonFeature::ReleaseChannels`].
+    /// The releases `latest` is the newest of: the ones asked for, or the ones
+    /// the machine follows. [`ReleaseChannel::Stable`] to a check that asked
+    /// for another means rho was installed with a `method` that has only
+    /// Stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<ReleaseChannel>,
 }
@@ -169,12 +163,10 @@ pub struct DaemonUpdateParams {
     pub restart: UpdateRestart,
     /// Switches the machine to these releases: installs the newest of them,
     /// which going back to [`ReleaseChannel::Stable`] may be an older rho,
-    /// then follows them. Stable is saved before it is installed, so a
-    /// failed switch back follows it too; the beta once it is installed, or
-    /// at once with nothing to install unattended. Absent, the update
-    /// follows the releases the machine does. Send it only to a daemon that
-    /// names [`super::DaemonFeature::ReleaseChannels`]: an earlier one
-    /// ignores it and updates.
+    /// then follows them. Stable is saved before it is installed, so a failed
+    /// switch back follows it too; the beta once it is installed, or at once
+    /// with nothing to install unattended. Absent, the update follows the
+    /// releases the machine does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<ReleaseChannel>,
 }
@@ -338,8 +330,7 @@ impl UpdateOutcome {
 pub enum UpdateRestarting {
     /// It restarts onto the new rho once it has answered, and closes the
     /// connection; one it accepted the hello of hears
-    /// [`super::DAEMON_STOPPING`] first, where the daemon names
-    /// [`super::DaemonFeature::StoppingNotice`].
+    /// [`super::DAEMON_STOPPING`] first.
     Now,
     /// It restarts once the `waiting_for` things in progress finish, as
     /// [`super::DAEMON_STATUS`]'s `upgrade` reports.

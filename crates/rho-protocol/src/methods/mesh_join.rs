@@ -21,8 +21,6 @@
 //! each honours from any linked machine, as removing access is the safe
 //! direction. A machine that is not connected is told once it is, and
 //! [`super::MeshListResponse::removals`] lists what it has not taken yet.
-//!
-//! A daemon serves these once it names [`super::DaemonFeature::JoinOnce`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

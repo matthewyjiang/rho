@@ -15,12 +15,10 @@ use crate::{
 };
 
 /// Reads and removes the messages that wait in a session's queue
-/// ([`SessionPromptQuery::queue`]), and stops a turn without reaching the
-/// next message's. Each method answers
-/// [`ErrorCode::MethodNotFound`] unless overridden; a daemon that queues
-/// messages names [`DaemonFeature::PromptQueue`]. An implementor holds each
-/// call to the messages its caller may reach
-/// ([`SessionQueueMessageParams::from`]).
+/// ([`SessionPromptQuery::queue`]), and stops a turn without reaching the next
+/// message's. Each method answers [`ErrorCode::MethodNotFound`] unless
+/// overridden. An implementor holds each call to the messages its caller may
+/// reach ([`SessionQueueMessageParams::from`]).
 pub trait QueueService: Send + Sync {
     /// Handles `rho/session/queue/read`.
     fn read(

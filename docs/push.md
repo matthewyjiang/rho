@@ -2,7 +2,7 @@
 title: Push notifications
 ---
 
-A device paired with a machine's [bridge](/bridge) can register for push notifications, so it hears when a session needs you while the app isn't open. The daemon sends nothing until push is set up on the machine and a device registers. Its hello names the `push` feature exactly while push is set up, so an app offers push, and registers, only then: a daemon from before push names `devices` but answers the push methods with `MethodNotFound`. This page is the contract between the daemon, which seals and sends, and the app, which opens and shows: the registration, the notification, and how its content is sealed.
+A device paired with a machine's [bridge](/bridge) can register for push notifications, so it hears when a session needs you while the app isn't open. The daemon sends nothing until push is set up on the machine and a device registers. Its hello has `push` exactly while push is set up, so an app offers push, and registers, only then. This page is the contract between the daemon, which seals and sends, and the app, which opens and shows: the registration, the notification, and how its content is sealed.
 
 ## Setting up push
 
@@ -108,7 +108,7 @@ The daemon sends one notification per waiting spell of a session, when it needs 
   | `rho.secret` | A secret an MCP server reads | None: open the app |
   | `rho.surface` | None: something waits on a surface | None: open the app |
 
-  Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. A notification can sit on the lock screen while its request closes and the daemon reloads the session or restarts. A daemon that names the `unique_input_ids` feature never gives a request's number to another request of the session, so such an answer gets `InputNotOpen` rather than approve a different request, and the app opens instead. A daemon that names the `answer_fingerprints` feature also refuses an answer whose `fingerprint` isn't what the open request asks, with `FingerprintMismatch`, and leaves that request open; the app opens instead then too ([answering from a notification](/protocol#answering-from-a-notification)). The app never computes a fingerprint: it echoes the one it got. An earlier daemon ignores `fingerprint`, so the app answers from the lock screen only on a connection whose hello names `answer_fingerprints`, and otherwise opens.
+  Actions that answer from the lock screen are marked to need the device unlocked (`.authenticationRequired`), and answer with `rho/session/answer` through the bridge, with the `session` and `request` the sealed content names, and its `fingerprint` echoed. A notification can sit on the lock screen while its request closes and the daemon reloads the session or restarts. A daemon never gives a request's number to another request of the session, so such an answer gets `InputNotOpen` rather than approve a different request, and the app opens instead. A daemon also refuses an answer whose `fingerprint` isn't what the open request asks, with `FingerprintMismatch`, and leaves that request open; the app opens instead then too ([answering from a notification](/protocol#answering-from-a-notification)). The app never computes a fingerprint: it echoes the one it got.
 - **`thread-id`** groups a session's notifications: the session's id, or its SHA-256 when over 64 bytes. It's opaque, but it is in the clear.
 - **`rho`** is the sealed content, below.
 
@@ -134,8 +134,8 @@ The request carries these headers:
 | --- | --- |
 | `v` | `1`. A device that reads another version shows the clear alert alone. |
 | `session` | The session's id, which tapping opens and an answer names. |
-| `request` | The open request's number, which an answer names. A daemon with the `unique_input_ids` feature never gives it to another of the session's requests; an earlier one starts the numbers over when it restarts or reloads the session. |
-| `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and a daemon with the `answer_fingerprints` feature refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
+| `request` | The open request's number, which an answer names. A daemon never gives it to another of the session's requests. |
+| `fingerprint` | What the request asked, as an opaque 22-character token. An answer echoes it, and the daemon refuses one that no longer matches with `FingerprintMismatch`. Don't compute it. |
 | `title` | The session's title, cut to fit. |
 | `question` | What the request asks, cut to fit: the command a tool would run, followed by the reason in parentheses if it has one and then the text it sends to a session, the plan's summary, or the first question. A reason can end with text an agent wrote, such as the prompt of a trigger with a check, in quotes. |
 | `choices` | The answers the notification offers, in order: a tool approval's Allow once and Deny. Absent for any other request, which is answered in the app. |

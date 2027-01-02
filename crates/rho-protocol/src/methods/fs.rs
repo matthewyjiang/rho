@@ -1,9 +1,7 @@
 //! A person's frontend reading and making folders and files on the daemon's
 //! machine ([`FS_LOOK`], [`FS_FILES`], [`FS_READ`], [`FS_IS_FILE`],
 //! [`FS_MAKE_FOLDER`], [`FS_REMOVE_EMPTY_FOLDER`]), as rho-ui's scripts did
-//! over ssh, and saving a text file there ([`FS_WRITE`]). A daemon that
-//! serves them names [`super::DaemonFeature::HostFs`], and
-//! [`super::DaemonFeature::HostFsWrite`] for [`FS_WRITE`].
+//! over ssh, and saving a text file there ([`FS_WRITE`]).
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], works with the daemon's own

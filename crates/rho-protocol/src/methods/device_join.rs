@@ -4,10 +4,9 @@
 //! request to B or before handing out B's code, a client on A's socket
 //! gets [`crate::ErrorCode::BridgeNotSetUp`].
 //!
-//! On A's own socket, including over ssh, the client needs no pairing
-//! with A. Older daemons with a running bridge return
-//! [`VouchRefusal::UnknownClient`] for an unpaired id. Through A's bridge
-//! the client must have paired with A directly, not by vouch.
+//! On A's own socket, including over ssh, the client needs no pairing with A.
+//! Through A's bridge the client must have paired with A directly, not by
+//! vouch.
 //!
 //! The client drives it, one machine at a time. Connected to A, it
 //! calls [`DEVICE_VOUCH`] on A for each machine A's [`super::MESH_LIST`]
@@ -25,8 +24,6 @@
 //! lowered. B never passes a vouch on. Each refusal is
 //! [`crate::ErrorCode::VouchRefused`], whose `data`,
 //! a [`VouchRefusal`], says which.
-//!
-//! A daemon serves these once it names [`super::DaemonFeature::JoinOnce`].
 
 use std::fmt;
 
@@ -252,8 +249,7 @@ pub enum VouchRefusal {
     /// [`MESH_DEVICE_MINT`] came from a connection other than a linked
     /// machine's own, which mints nothing.
     NotALink,
-    /// The machine's rho does not take vouches: it names no
-    /// [`super::DaemonFeature::JoinOnce`].
+    /// The machine's rho does not take vouches.
     NeedsUpdate,
     /// The two machines are not connected now, as `state` says.
     Unavailable { state: LinkState },

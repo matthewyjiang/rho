@@ -19,14 +19,12 @@ use serde::{Deserialize, Serialize};
 use super::SessionId;
 
 /// Say that a person saw a session: it is on screen in a client they are
-/// looking at. A client calls it when it shows the session, when it gets
-/// the person's attention back with the session showing, and when a turn
-/// of the session ends while it shows, each time and whether or not the
-/// session is Done: it also says that the person came back, after which
-/// the daemon may push what waits on the session's surfaces again
-/// ([`super::JobSummary::waiting`]). A daemon that does not name
-/// [`super::DaemonFeature::SessionSeen`] answers
-/// [`crate::ErrorCode::MethodNotFound`].
+/// looking at. A client calls it when it shows the session, when it gets the
+/// person's attention back with the session showing, and when a turn of the
+/// session ends while it shows, each time and whether or not the session is
+/// Done: it also says that the person came back, after which the daemon may
+/// push what waits on the session's surfaces again
+/// ([`super::JobSummary::waiting`]).
 pub const SESSION_SEEN: &str = "rho/session/seen";
 
 /// When a session's last turn ended and when a person last saw it since,

@@ -47,17 +47,15 @@ pub struct Trigger {
     pub target: TriggerTarget,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
-    /// The most it runs in 24 hours, from 1 to 1440; absent for the normal
-    /// 50. Only a person sets it: a save that names a
+    /// The most it runs in 24 hours, from 1 to 1440; absent for the normal 50.
+    /// Only a person sets it: a save that names a
     /// [`TriggersSaveParams::session`] and this is refused, and one without
-    /// this puts the trigger back to the normal limit. A daemon that does
-    /// not name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.
+    /// this puts the trigger back to the normal limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_limit: Option<u32>,
     /// The agent its new sessions run as; absent for the default one. Like
     /// [`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a
-    /// save with either and another target is refused. A daemon that does not
-    /// name [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.
+    /// save with either and another target is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// The mode its new sessions open in; absent for the one any new session
@@ -96,7 +94,6 @@ pub enum TriggerTime {
     /// Once a day at this time of the machine's, as `09:00`.
     Daily { at: String },
     /// One delivery at a given time or on the first nonempty successful check.
-    /// Requires [`super::DaemonFeature::TriggerOnce`].
     Once {
         /// Unix seconds. Without an interval this is the delivery time;
         /// with one it is the first check. Omit to check at setup.

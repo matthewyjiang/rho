@@ -479,7 +479,6 @@ fn machine_state(view: &View, machine: &LinkedMachine) -> &'static str {
     match view.syncs(&machine.identity.id) {
         Syncs::Yes => "Syncing",
         Syncs::No => "Not syncing",
-        Syncs::NeedsUpdate => "Rho update required",
         Syncs::Unknown if is_near(machine) => "Not known",
         Syncs::Unknown if matches!(machine.state, LinkState::Asleep { .. }) => "Not known, asleep",
         Syncs::Unknown => "Not known, not connected",

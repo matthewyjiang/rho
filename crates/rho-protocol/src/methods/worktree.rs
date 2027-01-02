@@ -7,8 +7,7 @@
 //!
 //! A person deletes the rest with [`WORKTREE_LIST`], which says what deleting
 //! each folder there loses, and [`WORKTREE_DELETE`], which deletes only what
-//! that list showed. A daemon serves both once it names
-//! [`super::DaemonFeature::WorktreeDelete`].
+//! that list showed.
 //!
 //! A folder there may hold worktrees of several repositories, each at a path
 //! of its own in it. It is one thing: removed, deleted and added back whole.

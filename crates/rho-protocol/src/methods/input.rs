@@ -43,10 +43,9 @@ pub const SESSION_ANSWER_QUESTION_BY_AGENT: &str = "rho/session/answer_question_
 /// Stop an open input request's timeout, so it waits for an answer.
 pub const SESSION_HOLD: &str = "rho/session/hold";
 
-/// Identifies one input request among its session's, for as long as the
-/// daemon has the session loaded; for good, never given to another of the
-/// session's requests, from a daemon with
-/// [`super::DaemonFeature::UniqueInputIds`].
+/// Identifies one input request among its session's, and is never given to
+/// another of them, save across a restart those of a session that a session
+/// saving nothing started.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -90,8 +89,7 @@ pub struct InputRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<super::SubagentRef>,
     /// Whether the daemon gave this question to a session, which may answer
-    /// it: set exactly when [`Self::held_by`] is, for clients that predate
-    /// it. Absent from a daemon without [`super::DaemonFeature::ToldStarter`].
+    /// it: set exactly when [`Self::held_by`] is, for clients that predate it.
     ///
     /// # Next major
     ///
@@ -102,17 +100,15 @@ pub struct InputRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub told_starter: bool,
     /// The session the daemon gave this question to, which may answer it
-    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as
-    /// asking that session rather than as needing the user, still
-    /// answerable. First the session that started the asking one; a
-    /// holder that reports to its own starter passes a question it leaves
-    /// unanswered up to that starter as its turn ends. Once a turn of a
-    /// holder that reports to no session ends with the question still open,
-    /// or the holder is gone, the question is the person's: absent.
-    /// [`super::SessionEvent::InputHolderChanged`] tells each move. Absent
-    /// from a daemon without [`super::DaemonFeature::HeldQuestions`], which
-    /// sets only [`Self::told_starter`]. Unrelated to holding a request's
-    /// timeout ([`super::SESSION_HOLD`]).
+    /// ([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as asking
+    /// that session rather than as needing the user, still answerable. First
+    /// the session that started the asking one; a holder that reports to its
+    /// own starter passes a question it leaves unanswered up to that starter
+    /// as its turn ends. Once a turn of a holder that reports to no session
+    /// ends with the question still open, or the holder is gone, the question
+    /// is the person's: absent. [`super::SessionEvent::InputHolderChanged`]
+    /// tells each move. Unrelated to holding a request's timeout
+    /// ([`super::SESSION_HOLD`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_by: Option<SessionId>,
 }
@@ -686,13 +682,10 @@ pub struct SessionAnswerParams {
     /// One of the answers the request's [`Ask`] lists.
     pub answer: InputAnswer,
     /// The fingerprint a push notification carried for the request
-    /// ([`crate::PushContent::fingerprint`]), echoed as it came. The
-    /// daemon refuses the answer as [`crate::ErrorCode::FingerprintMismatch`]
-    /// when the open request asks something else, leaving that request
-    /// open; a request no longer open is still
-    /// [`crate::ErrorCode::InputNotOpen`]. Send it only on a connection
-    /// whose hello named [`super::DaemonFeature::AnswerFingerprints`]: an
-    /// earlier daemon ignores it and takes the answer unchecked.
+    /// ([`crate::PushContent::fingerprint`]), echoed as it came. The daemon
+    /// refuses the answer as [`crate::ErrorCode::FingerprintMismatch`] when
+    /// the open request asks something else, leaving that request open; a
+    /// request no longer open is still [`crate::ErrorCode::InputNotOpen`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<crate::AskFingerprint>,
 }

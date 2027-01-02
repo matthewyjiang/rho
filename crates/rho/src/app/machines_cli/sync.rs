@@ -17,7 +17,7 @@ use crate::cli::SyncCommand;
 use rho_daemon_link::machines_client::labels::{and_list, whose_value, Reader};
 use rho_daemon_link::machines_sync::{
     self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision, Outcome,
-    Setting, Standing, Started, Stop, SyncError, Syncs, Unreadable, View,
+    Setting, Standing, Started, Stop, SyncError, Unreadable, View,
 };
 
 /// Said wherever syncing is turned on.
@@ -197,7 +197,6 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
     }
     ready(before, asks, "--yes")?;
     println!("{EXPERIMENTAL}");
-    print!("{}", say::needs_update(before));
     for line in before.restrictions() {
         println!("{line}");
     }
@@ -231,17 +230,13 @@ async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> an
     }
     before.settings().map_err(|why| failed(this, why.into()))?;
     ready(before, asks, "--keep-separate")?;
-    let may_sync = |machine: &LinkedMachine| {
-        is_near(machine) && before.syncs(&machine.identity.id) != Syncs::NeedsUpdate
-    };
-    if !before.linked().iter().any(may_sync) {
+    if !before.linked().iter().any(is_near) {
         return Err(say::could_not_sync(
             this,
             &say::nobody_to_join(before, &reader.clock),
         ));
     }
     println!("{EXPERIMENTAL}");
-    print!("{}", say::needs_update(before));
     for line in before.restrictions() {
         println!("{line}");
     }

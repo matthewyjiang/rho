@@ -26,8 +26,7 @@ impl BotWatch {
 }
 
 /// Keeps the machine's bot and its connection. Each method answers
-/// [`crate::ErrorCode::MethodNotFound`] unless overridden; a daemon that
-/// serves them all names [`DaemonFeature::Bot`].
+/// [`crate::ErrorCode::MethodNotFound`] unless overridden.
 pub trait BotService: Send + Sync {
     /// Answers `rho/bot/get`, and tells of later changes.
     fn get(&self, params: BotGetParams) -> impl Future<Output = Result<BotWatch, RpcError>> + Send {

@@ -2,7 +2,7 @@
 //! the daemon's notifications.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     future::Future,
     sync::{
         atomic::{AtomicI64, Ordering},
@@ -41,8 +41,10 @@ pub struct Client {
     shared: Arc<Shared>,
     writes: mpsc::UnboundedSender<Write>,
     next_id: AtomicI64,
-    /// What the daemon's hello answer named it does.
-    features: BTreeSet<DaemonFeature>,
+    /// Whether the daemon has a browser, as its hello answer said.
+    browser: bool,
+    /// Whether it had push set up, as its hello answer said.
+    push: bool,
     /// Which daemon answered the hello, as its answer named it.
     identity: Option<DaemonIdentity>,
 }
@@ -315,7 +317,8 @@ impl Client {
             shared,
             writes,
             next_id: AtomicI64::new(1),
-            features: BTreeSet::new(),
+            browser: false,
+            push: false,
             identity: None,
         };
         (this, receiver, io)
@@ -331,7 +334,8 @@ impl Client {
         let hello = match self.request::<crate::methods::Hello>(&hello.into()).await {
             // The reader switched to the codec it names, if any.
             Ok(hello) => {
-                self.features = hello.features.clone();
+                self.browser = hello.browser;
+                self.push = hello.push;
                 self.identity = hello.identity.clone();
                 hello
             }
@@ -359,11 +363,15 @@ impl Client {
         Hello::Accepted(self, notifications, Box::new(hello))
     }
 
-    /// What the daemon said it does in its hello answer, which a daemon of
-    /// an earlier release may not: none from a daemon that predates
-    /// [`HelloResponse::features`].
-    pub fn daemon_features(&self) -> &BTreeSet<DaemonFeature> {
-        &self.features
+    /// Whether sessions there can have a browser ([`HelloResponse::browser`]).
+    pub fn has_browser(&self) -> bool {
+        self.browser
+    }
+
+    /// Whether the machine sent push notifications when this client
+    /// connected ([`HelloResponse::push`]).
+    pub fn has_push(&self) -> bool {
+        self.push
     }
 
     /// Which daemon the client reached, as its hello answer named it

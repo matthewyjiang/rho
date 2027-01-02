@@ -4,9 +4,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Notification: the daemon is closing every connection, and what it does
-/// next ([`DaemonStoppingParams`]). A daemon that names
-/// [`super::DaemonFeature::StoppingNotice`] sends it on every connection whose
+/// Notification: the daemon is closing every connection, and what it does next
+/// ([`DaemonStoppingParams`]). A daemon sends it on every connection whose
 /// hello it accepted.
 pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 

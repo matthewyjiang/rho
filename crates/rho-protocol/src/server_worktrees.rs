@@ -10,8 +10,7 @@ use crate::methods::*;
 use crate::{server_codec::unsupported, RpcError};
 
 /// Lists and deletes the folders in the daemon's worktree directory. Each
-/// method answers [`crate::ErrorCode::MethodNotFound`] unless overridden; a
-/// daemon that serves both names [`DaemonFeature::WorktreeDelete`].
+/// method answers [`crate::ErrorCode::MethodNotFound`] unless overridden.
 pub trait WorktreeService: Send + Sync {
     /// Answers `rho/worktree/list`: each folder, with what deleting it
     /// loses, or why it can't be deleted.

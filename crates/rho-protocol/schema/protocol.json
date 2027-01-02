@@ -1666,7 +1666,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::BotLook`]. When present, the daemon\nderives the face from [`BotLook::face`] instead of using `face`."
+          "description": "When present, the daemon derives the face from [`BotLook::face`]\ninstead of using `face`."
         },
         "name": {
           "type": "string"
@@ -1680,7 +1680,7 @@
               "type": "null"
             }
           ],
-          "description": "PNG of `look` for an empty Discord profile at sign-in. Requires\n`look` and [`super::DaemonFeature::BotDiscordPicture`]."
+          "description": "PNG of `look` for an empty Discord profile at sign-in."
         }
       },
       "required": [
@@ -1906,7 +1906,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -1921,7 +1921,7 @@
               "type": "null"
             }
           ],
-          "description": "The linked machine the folder is on, which has to name\n[`super::DaemonFeature::LinkedBot`]. Absent for the daemon's own."
+          "description": "The linked machine the folder is on. Absent for the daemon's own."
         },
         "path": {
           "description": "An absolute path. A folder of Rho's own is refused, except a lead's.\nOn a linked `machine` it may also start with `~`, its home there.",
@@ -2057,7 +2057,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -2115,7 +2115,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -2214,7 +2214,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         }
       },
       "type": "object"
@@ -2373,7 +2373,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "create_only": {
           "description": "Create only on an empty machine. Mutually exclusive with `bot_id`.",
@@ -2401,7 +2401,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         }
       },
       "type": "object"
@@ -2854,7 +2854,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         }
       },
       "type": "object"
@@ -3003,7 +3003,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "part": {
           "$ref": "#/$defs/BotPart"
@@ -3026,7 +3026,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         }
       },
       "type": "object"
@@ -3059,7 +3059,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+          "description": "Omit only for legacy requests."
         },
         "face": {
           "anyOf": [
@@ -3081,7 +3081,7 @@
               "type": "null"
             }
           ],
-          "description": "Requires [`super::DaemonFeature::BotLook`]. Replaces the look and\nsets the face to [`BotLook::face`], overriding any supplied `face`."
+          "description": "Replaces the look and sets the face to [`BotLook::face`], overriding\nany supplied `face`."
         },
         "name": {
           "type": [
@@ -3102,7 +3102,7 @@
               "type": "null"
             }
           ],
-          "description": "PNG of `look`. Requires `look` and [`super::DaemonFeature::BotDiscordPicture`].\nA new look without a picture discards the previous PNG."
+          "description": "PNG of `look`. A new look without a picture discards the previous PNG."
         },
         "place": {
           "anyOf": [
@@ -3113,7 +3113,7 @@
               "type": "null"
             }
           ],
-          "description": "Where to put it among the bots ([`Bot::place`]). Requires\n[`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it."
+          "description": "Where to put it among the bots ([`Bot::place`])."
         }
       },
       "type": "object"
@@ -3132,7 +3132,7 @@
       "type": "object"
     },
     "BotState": {
-      "description": "With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.\nOtherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
+      "description": "Otherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
       "properties": {
         "bot": {
           "anyOf": [
@@ -5587,7 +5587,7 @@
         },
         {
           "const": "forges",
-          "description": "`[forges]`, by host; each value says what serves the host, such as\n`{\"gh\": \"gh\"}`. Only a daemon that names\n[`super::DaemonFeature::Forges`] knows it.",
+          "description": "`[forges]`, by host; each value says what serves the host, such as\n`{\"gh\": \"gh\"}`.",
           "type": "string"
         },
         {
@@ -6338,431 +6338,6 @@
       ],
       "description": "What a daemon does once it closed its connections. Protocol minors may\nadd endings, and fields to [`Self::Upgrade`], which\n[`Self::upgrade`] builds."
     },
-    "DaemonFeature": {
-      "anyOf": [
-        {
-          "const": "device_limits",
-          "description": "A paired frontend may opt into direct providers on [`super::LIMITS_READ`].",
-          "type": "string"
-        },
-        {
-          "const": "guest_host",
-          "description": "Serves the guest management methods. Check [`super::GUEST_STATUS`] for pack readiness.",
-          "type": "string"
-        },
-        {
-          "const": "prompt_retries",
-          "description": "It knows a [`super::SessionPromptParams::idempotency_key`] for as\nlong as the prompt's message is saved, and answers a prompt sent\nagain with its key with [`super::SessionPromptResponse::sent_again`]\nset and the first prompt's message, and it serves\n[`super::SESSION_PROMPT_SENT`]. An earlier daemon knows only the\nlatest turn's key, and answers a prompt sent again as one that\nstarted that turn.",
-          "type": "string"
-        },
-        {
-          "const": "system_prompts",
-          "description": "It applies a [`super::SessionSetup::system_prompt`]. An earlier\ndaemon ignores the field, so a client sends one only to a daemon\nthat names this.",
-          "type": "string"
-        },
-        {
-          "const": "stopping_notice",
-          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`super::DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`super::DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "job_changes",
-          "description": "It reads [`super::JobListParams`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
-          "type": "string"
-        },
-        {
-          "const": "linked_job_changes",
-          "description": "A linked machine may follow the jobs of sessions it started. Local\njob followers hear [`super::REMOTE_SESSIONS_CHANGED`].",
-          "type": "string"
-        },
-        {
-          "const": "setup_models",
-          "description": "It opens a new session on its [`super::SessionSetup::model`]. An\nearlier daemon ignores the field and opens the session on the\nconversation model, so a client sends the model as a\n[`super::SessionChange::Model`] with `setup` after the open instead.",
-          "type": "string"
-        },
-        {
-          "const": "browser",
-          "description": "It has a browser: it serves the `rho/browser/*` methods, such as\n[`super::BROWSER_WATCH`], and gives its sessions the browser tools.\nA daemon built without one, like a daemon before 3.10, never names\nit, and answers those methods with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "host",
-          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`super::ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
-          "type": "string"
-        },
-        {
-          "const": "host_fs",
-          "description": "It serves the `rho/fs/*` host calls, such as [`super::FS_READ`]. A\ndaemon that does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "entry_cursors",
-          "description": "It marks where a session's saved conversation stands in its stream\n([`super::SessionEventParams::after_entry`]) and resumes an attach\nor observe from such an entry\n([`super::SessionAttachParams::after_entry`]). An earlier daemon\nstamps no event and ignores the field.",
-          "type": "string"
-        },
-        {
-          "const": "replay_windows",
-          "description": "It bounds a reset to the newest saved entries\n([`super::SessionAttachParams::window`]) and serves\n[`super::SESSION_HISTORY`]. An earlier daemon ignores the field,\nreplays whole, and answers [`super::SESSION_HISTORY`] with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "deferred_tool_output",
-          "description": "It leaves the large tool output a subscription or history page asks\nit to out of the events ([`super::ToolOutputDeferral`]) and serves\n[`super::SESSION_TOOL_OUTPUT`]. An earlier daemon ignores the field,\nsends every item whole, and answers [`super::SESSION_TOOL_OUTPUT`]\nwith [`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "steer_attachments",
-          "description": "It reads [`super::SessionSteerQuery`] for [`super::SESSION_STEER`]:\na steer's attachments join its text in the user message, or the\nsteer is refused as a prompt with them would be. An earlier daemon\nignores the field and steers with the text alone, or refuses the\nsteer with [`crate::ErrorCode::InvalidParams`], so a client sends\nattachments only to a daemon that names this.",
-          "type": "string"
-        },
-        {
-          "const": "started_session_runtimes",
-          "description": "It takes [`super::SessionChange::StartedSessionRuntime`] and reports\n[`super::StartedSessionDefaults::runtime`]. An earlier daemon refuses\nthe change as [`crate::ErrorCode::InvalidParams`] and starts every\nsession a `new` names no runtime for on rho's own loop.",
-          "type": "string"
-        },
-        {
-          "const": "host_git",
-          "description": "It serves the `rho/git/*` host calls, such as [`super::GIT_DIFF`]. A\ndaemon that does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "daemon_update",
-          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`super::ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "host_forge",
-          "description": "It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`]\nand [`super::FORGE_FETCH`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "told_starter",
-          "description": "It marks a question it gave the session that started the asking\none, which may answer it, with [`super::InputRequest::told_starter`].\nAn earlier daemon leaves every request a person's.",
-          "type": "string"
-        },
-        {
-          "const": "held_questions",
-          "description": "It names the session that holds a question with\n[`super::InputRequest::held_by`], passes a question up from a holder\nthat reports to its starter to that starter, lets the holder answer\nit, and tells each move with\n[`super::SessionEvent::InputHolderChanged`]. An earlier daemon sets\nonly [`super::InputRequest::told_starter`], and tells no event when\na question returns to the person.",
-          "type": "string"
-        },
-        {
-          "const": "daemon_update_check",
-          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`super::ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
-          "type": "string"
-        },
-        {
-          "const": "host_shell",
-          "description": "It serves the `rho/host/shell/*` host calls, such as\n[`super::HOST_SHELL_OPEN`], and ends a shell's stream\n[`super::HostStreamEnd::Exited`] or [`super::HostStreamEnd::Signaled`].\nA daemon that does not name it answers [`super::HOST_SHELL_OPEN`]\nwith [`crate::ErrorCode::MethodNotFound`], so no shell's input or\nresize reaches it.",
-          "type": "string"
-        },
-        {
-          "const": "host_stream_queued_reads",
-          "description": "It takes [`super::HostStreamReadParams::queue`]: a read of a host\nstream may wait behind another, and every read's answer says its\n[`super::HostStreamReadResponse::offset`]. An earlier daemon refuses\na second read of a stream while one waits.",
-          "type": "string"
-        },
-        {
-          "const": "session_uploads",
-          "description": "It accepts session attachment batches via [`super::HOST_UPLOAD_BEGIN`].",
-          "type": "string"
-        },
-        {
-          "const": "upload_names",
-          "description": "It accepts a suggested basename per uploaded file.\nNEXT_MAJOR(rho-protocol): drop the UploadNames gate once every upload receiver accepts names.",
-          "type": "string"
-        },
-        {
-          "const": "session_export",
-          "description": "Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].",
-          "type": "string"
-        },
-        {
-          "const": "host_shell_foreground",
-          "description": "It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not\nname it answers it with [`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "host_kept_shells",
-          "description": "A paired frontend can keep a shell across connections.",
-          "type": "string"
-        },
-        {
-          "const": "devices",
-          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`super::ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "devices_in_bridge_store",
-          "description": "Its `rho/device/*` act on the credential store the bridge reads its\ntokens from, as the bridge recorded it, so a revoke answers `revoked`\nonly once the bridge no longer has the token. With no bridge's\nrecord, each is refused as [`crate::ErrorCode::BridgeNotSetUp`]. An\nearlier daemon acts on its own store, which may be another, as when\nthe bridge's service sets `RHO_CREDENTIAL_STORE`: its revoke may\nanswer `revoked` while the bridge still accepts the token.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold DevicesInBridgeStore into Devices, which then means the bridge's store.\n\nWhat [`Self::Devices`] means cannot change in a minor, so a client\ntells a daemon whose revoke it can trust by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "message_origins",
-          "description": "It reads [`super::SessionPromptQuery::from`] and\n[`super::SessionSteerQuery::from`], and marks each user message\nanother session sent, or rho wrote, with\n[`super::SessionEventParams::origin`] and\n[`super::HistoryEvent::origin`], live and on replay. An earlier daemon\nignores `from` and marks no message, so every user message looks like\nthe person's.",
-          "type": "string"
-        },
-        {
-          "const": "push",
-          "description": "Push is set up on its machine, so it sends notifications to the\ndevices that registered ([`super::DEVICE_PUSH_REGISTER`]): a client\noffers push only once the daemon names it. A daemon names it from\nthe hello after push is set up, and no longer from the one after it\nis removed; nothing tells a connection already open. A daemon\nbefore this feature answers the push methods with\n[`crate::ErrorCode::MethodNotFound`], though it names\n[`DaemonFeature::Devices`].",
-          "type": "string"
-        },
-        {
-          "const": "unique_input_ids",
-          "description": "It never gives an [`super::InputRequestId`] to two requests of one\nsession, across the session's unloads and reloads and the daemon's\nrestarts, so an answer to the id of a request no longer open, such\nas one a push notification carried, is refused as\n[`crate::ErrorCode::InputNotOpen`] rather than taken by a later\nrequest. It does not count the ids an earlier daemon gave before an\nupgrade, nor, across a restart, those of a session that a session\nsaving nothing started. An earlier daemon numbers a session's requests from 0 each\ntime it loads the session, so an id is unique only while the session\nstays loaded.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): state on InputRequestId that an id is never reused within its session, and remove DaemonFeature::UniqueInputIds.\n\nWhat an [`super::InputRequestId`] promises cannot change in a minor,\nso a client tells a daemon whose ids it can trust by this name until\nthen.",
-          "type": "string"
-        },
-        {
-          "const": "ended_background",
-          "description": "It keeps each session's ended background work, across the session's\nunloads and its own restarts, and serves\n[`super::SESSION_BACKGROUND_ENDED`]. An earlier daemon lists a\npiece of work only until the session's model has its result, and\nanswers the method with [`crate::ErrorCode::MethodNotFound`].",
-          "type": "string"
-        },
-        {
-          "const": "session_seen",
-          "description": "It keeps when each session's last turn ended and when a person last\nsaw it since ([`super::SessionSeen`]), across its restarts: it serves\n[`super::SESSION_SEEN`] and reports them with each session job\n([`super::JobSummary::seen`]) and listed session\n([`super::DetailedSessionSummary::seen`]). An earlier daemon reports\nneither and answers [`super::SESSION_SEEN`] with\n[`crate::ErrorCode::MethodNotFound`], so a client keeps Done itself.",
-          "type": "string"
-        },
-        {
-          "const": "mesh",
-          "description": "It links machines: it serves the `rho/mesh/*` methods, which link it\nto the other rho daemons of the same person, let their sessions\ndrive its own, and tell the sessions that started or prompted each\nof its sessions' turns how the turn ended ([`super::MESH_NOTICES`]).\nIt links only with a machine that speaks its protocol, refusing any\nother with [`crate::ErrorCode::MachineNeedsUpdate`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Mesh feature gate; every daemon is a mesh node.\n\nA daemon of an earlier minor cannot be linked, so a client tells one\nthat can by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "grant_updates",
-          "description": "It serves [`super::MESH_GRANT_UPDATE`], which changes only the parts\nof a linked machine's grant it names. A daemon that names\n[`Self::Mesh`] but not this answers it with\n[`crate::ErrorCode::MethodNotFound`], so a client changes a grant\nthere with [`super::MESH_GRANT_SET`], or shows it read-only where\nit holds a part or a mode the client does not know.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GrantUpdates feature gate with the Mesh one; every daemon serves rho/mesh/grant/update.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "machine_starter",
-          "description": "It takes [`super::SessionNewParams::started_by_machine`] from a\nlinked machine that starts a session with no session of its own, as\nan outside agent's call there does, and reports it as\n[`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]; it lists the\nsessions its own outside agents started on linked machines in\n[`super::SessionListDetailedResponse::remote_by_holder`]. An earlier\ndaemon ignores the field, so a machine sends it only to a daemon\nthat names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the MachineStarter feature gate with the Mesh one; every daemon takes a machine as a session's starter.\n\nA daemon of an earlier minor ignores the field, so a machine tells\none that takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "control_act",
-          "description": "It serves [`super::SESSION_CONTROL_ACT`] on its own socket: it runs\na session-control call for a front end outside any session, as\n`rho mcp serve`, which sends it every call. An earlier daemon\nanswers the method with [`crate::ErrorCode::MethodNotFound`], so a\nfront end that needs it asks for the daemon to be restarted.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ControlAct feature gate; every daemon serves rho/session_control/act.\n\nA daemon of an earlier minor does not serve the method, so a front\nend tells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "mcp_status",
-          "description": "It serves [`super::MCP_GET`]: what it knows about this machine's\n`rho mcp serve`, read-only. An earlier daemon answers the method\nwith [`crate::ErrorCode::MethodNotFound`], so a client shows no MCP\nserver for it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the McpStatus feature gate; every daemon serves rho/mcp/get.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "runtime_options",
-          "description": "It opens a session of another runtime than rho's with the options\n[`super::SessionNewParams::runtime_options`] names, takes\n[`super::SessionChange::RuntimeOptions`], sends\n[`super::SessionEvent::RuntimeOptions`], and lists each runtime's\noptions in [`super::RuntimeInfo::options`]. An earlier daemon\nignores the field, opening the session on the agent's defaults, so a\nclient sends it only to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeOptions feature gate; every daemon takes a session's runtime options.\n\nA daemon of an earlier minor ignores the field, so a client tells\none that takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "started_session_reasoning",
-          "description": "It takes [`super::SessionChange::StartedSessionReasoning`] and\nreports [`super::StartedSessionDefaults::reasoning`]. An earlier\ndaemon refuses the change, so a client offers the choice only to a\ndaemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StartedSessionReasoning feature gate; every daemon takes a reasoning level for the sessions a session starts.\n\nA daemon of an earlier minor refuses the change, so a front end\ntells one that takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "started_sessions_inherit",
-          "description": "Child sessions follow their starter's choice live. Changes apply\nimmediately, including [`super::SESSION_STARTED_INHERIT`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StartedSessionsInherit feature gate.\n\nEarlier daemons copy the choice and defer changes until turn end.",
-          "type": "string"
-        },
-        {
-          "const": "join_once",
-          "description": "It vouches for a person's client to the machines linked with\nit, and takes such a vouch: it serves [`super::DEVICE_VOUCH`],\n[`super::MESH_DEVICE_MINT`] and [`super::MESH_ACCEPT_VOUCHED`],\nlinks a machine with every machine one is linked with and removes one\nfrom every machine ([`super::MESH_LINK_ALL`],\n[`super::MESH_VOUCH_LINK`], [`super::MESH_LINK_MINT`],\n[`super::MESH_REMOVE_EVERYWHERE`], [`super::MESH_UNLINK_PEER`]),\nkeeps the client id a device sends when it redeems its code\n([`crate::PairRequest::client_id`]), and reports\n[`super::LinkedMachine::vouch_accepted`]. It revokes a client's\ndevices everywhere, and takes such a revoke: it serves\n[`super::DEVICE_REVOKE_EVERYWHERE`], [`super::DEVICE_REVOKES`],\n[`super::DEVICE_REVOKES_DISMISS`] and [`super::MESH_DEVICE_REVOKE`],\nand lists [`super::Device::also_on`]. A machine asks a linked\nmachine to mint or revoke only once that machine's link hello names\nthis; an earlier one would refuse the call with\n[`crate::ErrorCode::NotForLinkedMachines`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the JoinOnce feature gate with the Mesh one; every daemon vouches for devices.\n\nA daemon of an earlier minor does not serve the methods, so a client\nand a linked machine tell one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "person_runtime_options",
-          "description": "Its [`super::RuntimeInfo::options`] list only the options a person\nchooses, such as Devin's `platform`; a session may still name the\nagent's others in its runtime options. An earlier daemon lists every\noption the agent offers, so a client shows the options as choices\nonly from a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PersonRuntimeOptions feature gate; every daemon lists only the options a person chooses.\n\nA daemon of an earlier minor lists every option, so a client tells\none that lists only a person's by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "runtime_defaults",
-          "description": "New external sessions inherit [`super::ConfigTable::RuntimeDefaults`].\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeDefaults gate once every daemon supports the table.",
-          "type": "string"
-        },
-        {
-          "const": "new_session_permission_mode",
-          "description": "It opens a session in the permission mode\n[`super::SessionNewParams::permission_mode`] asks for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the NewSessionPermissionMode feature gate; every daemon opens a session in the mode its new asks for.\n\nA daemon of an earlier minor ignores the field and opens the session\nin its config's mode, so a client tells one that takes it by this\nname until then.",
-          "type": "string"
-        },
-        {
-          "const": "answer_fingerprints",
-          "description": "It checks the fingerprint an answer echoes\n([`super::SessionAnswerParams::fingerprint`]) against the open\nrequest, refusing a mismatch as\n[`crate::ErrorCode::FingerprintMismatch`]. An earlier daemon ignores\nthe field and takes the answer unchecked, so a client sends an\nanswer from a push notification only on a connection whose hello\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AnswerFingerprints feature gate; every daemon checks an answer's fingerprint.\n\nA daemon of an earlier minor takes a fingerprinted answer unchecked,\nso a client tells one that checks it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "steer_retries",
-          "description": "It takes [`super::SessionSteerQuery::idempotency_key`]: a steer sent\nagain with the key of an earlier steer on the session stages\nnothing and answers with that steer's id. An earlier daemon ignores\nthe key and stages the steer again, so a client sends a steer again\non its own, as after a dropped connection, only to a daemon that\nnames this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerRetries feature gate; every daemon takes a steer's idempotency key.\n\nA daemon of an earlier minor stages a steer sent again twice, so a\nclient tells one that takes the key by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "prompted_by",
-          "description": "It says who is behind each session's turn\n([`super::JobSummary::prompted_by`]). An earlier daemon never does,\nso a client that alerts a person only for the turns they wait on\ntells one that does by this name.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptedBy feature gate; every daemon says who is behind a session's turn.\n\nThe field is absent from a daemon of an earlier minor, as it is for a\nsession without a turn, so a client tells the two apart by this name\nuntil then.",
-          "type": "string"
-        },
-        {
-          "const": "stored_mcp_secrets",
-          "description": "It copies the secrets MCP servers read from its credential store: it\ntakes [`super::SecretItem::McpStored`] in [`super::SYNC_EXPORT`],\n[`super::SYNC_COMPARE`] and the `sealed` bundle of\n[`super::MCP_CONFIG_SET`]. An earlier daemon refuses the item with\n[`crate::ErrorCode::InvalidParams`], so a client copies stored\nsecrets only when both the source and the target name this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the StoredMcpSecrets feature gate; every daemon copies stored MCP secrets.\n\nA daemon of an earlier minor refuses the item, so a client tells one\nthat takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "forges",
-          "description": "It chooses the forge that serves a pull request's host: it serves\n[`super::FORGE_LIST`] and [`super::FORGE_ACT`], gives\n[`super::PullRequestDetail::actions`], and edits\n[`super::ConfigTable::Forges`]. An earlier daemon answers the methods\nwith [`crate::ErrorCode::MethodNotFound`], so a client that needs\nthem asks for rho to be updated.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Forges and HostForge feature gates; every daemon serves rho/forge/*.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "agent_runtimes",
-          "description": "It runs an agent written for rho's loop, such as `lead`, on another\nruntime: `rho/session/new` takes `runtime` with an `agent` that is\nnot the runtime's own, and [`super::AgentInfo::runtimes`] lists where\neach agent can run. An earlier daemon refuses the pair with\n[`crate::ErrorCode::InvalidParams`], so a client offers it only where\nthe daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentRuntimes feature gate; every daemon runs an agent on each runtime it lists.\n\nA daemon of an earlier minor refuses such a session, so a client\ntells one that opens it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "runtime_sign_in",
-          "description": "It tells whether Claude Code or Antigravity is signed in on its\nmachine and runs their own sign-ins for a client: it serves\n[`super::RUNTIME_SIGN_IN_STATUS`], [`super::RUNTIME_LOGIN`] and\n[`super::RUNTIME_LOGIN_CODE`]. A daemon that does not name it may\nanswer them with [`crate::ErrorCode::MethodNotFound`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RuntimeSignIn feature gate; every daemon signs runtimes' agents in.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "worktree_delete",
-          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`super::ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "host_fs_write",
-          "description": "It serves [`super::FS_WRITE`], which saves a text file on its\nmachine. A daemon that names [`Self::HostFs`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens files\nthere read-only.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the HostFsWrite feature gate; every daemon serves rho/fs/write.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "shared_setup",
-          "description": "A frontend with [`super::ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
-          "type": "string"
-        },
-        {
-          "const": "shared_checks",
-          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n`replaces` of [`super::SharedSetParams::Edit`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
-          "type": "string"
-        },
-        {
-          "const": "forge_diff",
-          "description": "It serves [`super::FORGE_DIFF`], which reads what a pull request\nchanges. A daemon that names [`Self::Forges`] but not this answers it\nwith [`crate::ErrorCode::MethodNotFound`], so a client opens the\nchanges in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeDiff feature gate; every daemon serves rho/forge/diff.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "forge_show",
-          "description": "It serves [`super::FORGE_SHOW`], which reads a pull request that no\nsession has linked. A client opens such a one itself only once the\ndaemon names this, and else in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeShow feature gate; every daemon serves rho/forge/show.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "triggers",
-          "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "prompt_queue",
-          "description": "It keeps a session's queue: it takes [`super::SessionPromptQuery::queue`],\nserves `rho/session/queue/*` and reports the queue\n([`super::SessionEvent::Queue`]). An earlier daemon answers a prompt\nsent during a turn with [`crate::ErrorCode::SessionBusy`], whatever\nit carries.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptQueue feature gate; every daemon keeps sessions' queues.\n\nA daemon of an earlier minor keeps no queue, so a client tells one\nthat does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "send_now",
-          "description": "Serves [`super::SESSION_QUEUE_SEND_NOW`] for staged steers.\n\nNEXT_MAJOR(rho-protocol): drop the SendNow gate once all daemons support manual hand-over.",
-          "type": "string"
-        },
-        {
-          "const": "bot",
-          "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "multiple_bots",
-          "description": "Bot snapshots carry stable machine-local IDs. Send those IDs on\nmanagement requests; older daemons would ignore them.\n\nNEXT_MAJOR(rho-protocol): require bot IDs without a capability check.",
-          "type": "string"
-        },
-        {
-          "const": "bot_look",
-          "description": "Accepts a custom look in `rho/bot/add` and `rho/bot/set`. Earlier\ndaemons silently ignore it, so offer only faces without this feature.",
-          "type": "string"
-        },
-        {
-          "const": "bot_discord_picture",
-          "description": "Accepts a PNG with a bot look and can update its Discord picture.",
-          "type": "string"
-        },
-        {
-          "const": "linked_bot",
-          "description": "It serves `rho/bot/linked/*`, so the bot of a machine it is linked\nwith can use folders here.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.",
-          "type": "string"
-        },
-        {
-          "const": "repo_worktrees",
-          "description": "It adds a worktree for a session whose `cwd` is in no repository but\nholds some: one of each repository named, on one branch, under one\nfolder the session works in\n([`super::SessionNewParams::worktree_repos`]). An\nearlier daemon refuses such a `cwd` with\n[`crate::ErrorCode::SessionOpenFailed`] and ignores\n`worktree_repos`, so a client offers a worktree for a folder of\nrepositories only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktrees feature gate; every daemon adds a worktree of each repository named in a folder of them.\n\nA daemon of an earlier minor refuses the folder, so a client tells\none that takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "guest_pack_install",
-          "description": "It serves [`super::GUEST_INSTALL`], so a client reaching it over a\nbridge too can have it download the pack a guest link serves. An\nearlier daemon only reads a pack something else put there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "trigger_daily_limit",
-          "description": "It takes a trigger's own daily limit ([`super::Trigger::daily_limit`]).\nAn earlier daemon ignores it and keeps the normal one, so a client\nsends it only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerDailyLimit feature gate; every daemon takes a trigger's daily limit.\n\nA daemon of an earlier minor ignores the field, so a client tells one\nthat takes it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "trigger_once",
-          "description": "It accepts [`super::TriggerTime::Once`]. Earlier daemons do not.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerOnce gate when all daemons accept one-time schedules.",
-          "type": "string"
-        },
-        {
-          "const": "steer_mode_caps",
-          "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "trigger_agent_and_mode",
-          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
-          "type": "string"
-        },
-        {
-          "const": "custom_order",
-          "description": "It keeps where the person put a pinned session among the pinned ones\n([`super::SessionMarkParams::place`]) and a bot among the bots\n([`super::BotSetParams::place`]). An earlier daemon ignores both, so a\nclient sends either only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the CustomOrder feature gate; every daemon keeps the person's order.",
-          "type": "string"
-        },
-        {
-          "const": "prompt_steers",
-          "description": "A prompt it keeps can be one for the turn under way to read\n([`super::SessionPromptQuery::steer`]). An earlier daemon runs such a\nprompt as a turn of its own, so a client that wants it read sooner\nsends [`super::SESSION_STEER`] there, which nothing keeps.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptSteers feature gate; every daemon keeps a prompt the turn under way reads.",
-          "type": "string"
-        },
-        {
-          "const": "agent_prompt_steers",
-          "description": "Accepts a session's prompt with both [`super::SessionPromptQuery::queue`]\nand [`super::SessionPromptQuery::steer`] on the local connection.\nAn earlier daemon supports this combination only for a person's prompt.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.",
-          "type": "string"
-        },
-        {
-          "const": "prompt_about",
-          "description": "Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.\nEarlier daemons ignore it, losing the quote or the reaction.\n\nNEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.",
-          "type": "string"
-        },
-        {
-          "const": "switch_keeps_agent",
-          "description": "A `model` change that moves a session of Rho's loop to Claude Code\n([`super::SessionChange::Model`]) keeps the session's agent, such as a\n`lead`, and applies while the sessions it started still work. An\nearlier daemon runs Claude Code's own agent from then on, or refuses\nthe change while they work.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SwitchKeepsAgent feature gate.",
-          "type": "string"
-        },
-        {
-          "const": "agent_done",
-          "description": "Accepts [`super::NewSessionMark::DoneBy`] locally and over a link.\n\nNEXT_MAJOR(rho-protocol): drop the AgentDone gate when all daemons check the starter.",
-          "type": "string"
-        },
-        {
-          "const": "session_place",
-          "description": "It keeps where the person put any session ([`super::SESSION_PLACE`]),\nwhatever mark it has or gets, and lists when each was created\n([`super::DetailedSessionSummary::created_at`]). An earlier daemon\nkeeps the place of a pinned session alone, until its next mark.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SessionPlace feature gate; every daemon keeps every session's place.",
-          "type": "string"
-        },
-        {
-          "const": "release_channels",
-          "description": "[`super::DAEMON_UPDATE`] and [`super::DAEMON_UPDATE_CHECK`] take a\n[`super::ReleaseChannel`], which switches the machine between Stable\nand the beta. An earlier daemon ignores it and updates as usual.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ReleaseChannels feature gate and RefusedConnection::release_channels; every daemon takes a channel.",
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloResponse::features`]. Later releases may add features."
-    },
     "DaemonId": {
       "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
       "type": "string"
@@ -6946,7 +6521,7 @@
               "type": "null"
             }
           ],
-          "description": "The releases `latest` is the newest of: the ones asked for, or the\nones the machine follows. [`ReleaseChannel::Stable`] to a check that\nasked for another means rho was installed with a `method` that has\nonly Stable. Absent from a daemon that does not name\n[`super::DaemonFeature::ReleaseChannels`]."
+          "description": "The releases `latest` is the newest of: the ones asked for, or the ones\nthe machine follows. [`ReleaseChannel::Stable`] to a check that asked\nfor another means rho was installed with a `method` that has only\nStable."
         },
         "command": {
           "description": "The command that installs `latest` for `method`, as `rho update`\nnames it; with `needs_terminal`, a person runs it at a terminal\nthere. Absent without an update, where `rho update --check --json`\nprints `null`.",
@@ -6997,7 +6572,7 @@
               "type": "null"
             }
           ],
-          "description": "Looks up what switching this machine to these releases would\ninstall, which going back to [`ReleaseChannel::Stable`] may be an\nolder rho. Absent, the releases it follows. Send it only to a daemon\nthat names [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it."
+          "description": "Looks up what switching this machine to these releases would install,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho.\nAbsent, the releases it follows."
         }
       },
       "type": "object"
@@ -7014,7 +6589,7 @@
               "type": "null"
             }
           ],
-          "description": "Switches the machine to these releases: installs the newest of them,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho,\nthen follows them. Stable is saved before it is installed, so a\nfailed switch back follows it too; the beta once it is installed, or\nat once with nothing to install unattended. Absent, the update\nfollows the releases the machine does. Send it only to a daemon that\nnames [`super::DaemonFeature::ReleaseChannels`]: an earlier one\nignores it and updates."
+          "description": "Switches the machine to these releases: installs the newest of them,\nwhich going back to [`ReleaseChannel::Stable`] may be an older rho,\nthen follows them. Stable is saved before it is installed, so a failed\nswitch back follows it too; the beta once it is installed, or at once\nwith nothing to install unattended. Absent, the update follows the\nreleases the machine does."
         },
         "restart": {
           "$ref": "#/$defs/UpdateRestart",
@@ -7223,7 +6798,7 @@
           ]
         },
         "created_at": {
-          "description": "Unix time, in seconds, when the session was created, which never\nchanges. Absent from a daemon that does not name\n[`super::DaemonFeature::SessionPlace`].\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.",
+          "description": "Unix time, in seconds, when the session was created, which never\nchanges.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -7302,7 +6877,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the person put the session among the others, whatever its mark,\nthe latest place on top. Absent while they never moved it: a list a\nperson orders then puts it at [`super::Place::since`] it was pinned or\n[created](Self::created_at). A daemon that does not name\n[`super::DaemonFeature::SessionPlace`] has one for a pinned session\nalone, and one that does not name\n[`super::DaemonFeature::CustomOrder`] has none."
+          "description": "Where the person put the session among the others, whatever its mark,\nthe latest place on top. Absent while they never moved it: a list a\nperson orders then puts it at [`super::Place::since`] it was pinned or\n[created](Self::created_at)."
         },
         "seen_at_ms": {
           "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends. The end of a turn of the bot's Rho chat that completed\nand told its person nothing counts as seen at once.",
@@ -7465,7 +7040,7 @@
         },
         {
           "const": "peer",
-          "description": "Another rho daemon, linked to this one as a machine of the same\nperson's (see [`super::DaemonFeature::Mesh`]).",
+          "description": "Another rho daemon, linked to this one as a machine of the same\nperson's.",
           "type": "string"
         },
         {
@@ -10951,7 +10526,7 @@
           "type": "boolean"
         },
         "host_info": {
-          "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`HelloResponse::host_info`], saving that round trip. Only a\nperson's frontend that declares [`super::ClientCapability::Answer`]\ngets it, from a daemon that serves host calls\n([`super::DaemonFeature::Host`]); the answer waits for it as long as\n[`super::HOST_INFO`] would, holding up what the client sent after\nthe hello.",
+          "description": "Asks the daemon to answer with what [`super::HOST_INFO`] would, as\n[`HelloResponse::host_info`], saving that round trip. Only a person's\nfrontend that declares [`super::ClientCapability::Answer`] gets it; the\nanswer waits for it as long as [`super::HOST_INFO`] would, holding up\nwhat the client sent after the hello.",
           "type": "boolean"
         },
         "protocol": {
@@ -10973,6 +10548,10 @@
     "HelloResponse": {
       "description": "Result of [`HELLO`].",
       "properties": {
+        "browser": {
+          "description": "Sessions here can have a browser ([`super::BROWSER_WATCH`]): this rho\nis built with one.",
+          "type": "boolean"
+        },
         "compression": {
           "anyOf": [
             {
@@ -10986,14 +10565,6 @@
         },
         "daemon": {
           "$ref": "#/$defs/DaemonInfo"
-        },
-        "features": {
-          "description": "What the daemon does that one of an earlier release may not; a\nclient relies on one only once the daemon names it.",
-          "items": {
-            "$ref": "#/$defs/DaemonFeature"
-          },
-          "type": "array",
-          "uniqueItems": true
         },
         "host_info": {
           "anyOf": [
@@ -11020,6 +10591,10 @@
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion",
           "description": "The protocol the daemon speaks, which is compatible with the\nclient's."
+        },
+        "push": {
+          "description": "Push is set up on the machine, so it sends notifications to the\ndevices registered with [`super::DEVICE_PUSH_REGISTER`].",
+          "type": "boolean"
         },
         "skew": {
           "anyOf": [
@@ -12462,7 +12037,7 @@
           "type": "integer"
         },
         "queue": {
-          "description": "Wait behind a read of the stream that waits already, rather than be\nrefused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next\nbytes find a read waiting on the daemon instead of one crossing the\nlink: a terminal's echo comes back a round trip sooner. A client\nthat keeps several reads of a stream sets it on every one, the\nfirst included, since reads sent together may start in any order.\nAnswers may cross the link in another order than the reads took\ntheir bytes, so the client places each by its\n[`HostStreamReadResponse::offset`]. A queued read that finds the\nstream gone, as after another read answered its end, answers no\nbytes, [`HostStreamEnd::Closed`] and no `offset`: the stream's own\nending is the one an answer with an `offset` carried, if any. Needs\nthe [`super::DaemonFeature::HostStreamQueuedReads`] feature; an\nearlier daemon ignores it and refuses the read as waiting already.",
+          "description": "Wait behind a read of the stream that waits already, rather than be\nrefused, up to [`HOST_STREAM_READS_WAITING`] reads, so the next bytes\nfind a read waiting on the daemon instead of one crossing the link: a\nterminal's echo comes back a round trip sooner. A client that keeps\nseveral reads of a stream sets it on every one, the first included,\nsince reads sent together may start in any order. Answers may cross the\nlink in another order than the reads took their bytes, so the client\nplaces each by its [`HostStreamReadResponse::offset`]. A queued read\nthat finds the stream gone, as after another read answered its end,\nanswers no bytes, [`HostStreamEnd::Closed`] and no `offset`: the\nstream's own ending is the one an answer with an `offset` carried, if\nany.",
           "type": "boolean"
         },
         "stream": {
@@ -12495,7 +12070,7 @@
           "description": "How the stream ended, on the read that answers its last bytes.\nAfter it, the stream is gone."
         },
         "offset": {
-          "description": "Where in the stream `data` starts. Every answer of a daemon that\nnames [`super::DaemonFeature::HostStreamQueuedReads`] has it, but a\nqueued read's that found the stream gone; an earlier daemon's has\nnot, and starts where the read's `offset` said.",
+          "description": "Where in the stream `data` starts. Every answer has it but a queued\nread's that found the stream gone.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -12794,7 +12369,7 @@
               "type": "null"
             }
           ],
-          "description": "The session the daemon gave this question to, which may answer it\n([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as\nasking that session rather than as needing the user, still\nanswerable. First the session that started the asking one; a\nholder that reports to its own starter passes a question it leaves\nunanswered up to that starter as its turn ends. Once a turn of a\nholder that reports to no session ends with the question still open,\nor the holder is gone, the question is the person's: absent.\n[`super::SessionEvent::InputHolderChanged`] tells each move. Absent\nfrom a daemon without [`super::DaemonFeature::HeldQuestions`], which\nsets only [`Self::told_starter`]. Unrelated to holding a request's\ntimeout ([`super::SESSION_HOLD`])."
+          "description": "The session the daemon gave this question to, which may answer it\n([`SESSION_ANSWER_QUESTION`]) and is woken with it: show it as asking\nthat session rather than as needing the user, still answerable. First\nthe session that started the asking one; a holder that reports to its\nown starter passes a question it leaves unanswered up to that starter\nas its turn ends. Once a turn of a holder that reports to no session\nends with the question still open, or the holder is gone, the question\nis the person's: absent. [`super::SessionEvent::InputHolderChanged`]\ntells each move. Unrelated to holding a request's timeout\n([`super::SESSION_HOLD`])."
         },
         "id": {
           "$ref": "#/$defs/InputRequestId"
@@ -12822,7 +12397,7 @@
           "description": "When the daemon answers the request itself, if it will; absent once\nthe request is held."
         },
         "told_starter": {
-          "description": "Whether the daemon gave this question to a session, which may answer\nit: set exactly when [`Self::held_by`] is, for clients that predate\nit. Absent from a daemon without [`super::DaemonFeature::ToldStarter`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by\n\nThe end state is [`Self::held_by`] alone, which names the session\nthat holds the question; this flag only says that one does.",
+          "description": "Whether the daemon gave this question to a session, which may answer\nit: set exactly when [`Self::held_by`] is, for clients that predate it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop InputRequest.told_starter for held_by\n\nThe end state is [`Self::held_by`] alone, which names the session\nthat holds the question; this flag only says that one does.",
           "type": "boolean"
         },
         "tool_call": {
@@ -12844,7 +12419,7 @@
       "type": "object"
     },
     "InputRequestId": {
-      "description": "Identifies one input request among its session's, for as long as the\ndaemon has the session loaded; for good, never given to another of the\nsession's requests, from a daemon with\n[`super::DaemonFeature::UniqueInputIds`].",
+      "description": "Identifies one input request among its session's, and is never given to\nanother of them, save across a restart those of a session that a session\nsaving nothing started.",
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
@@ -13033,7 +12608,7 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListParams": {
-      "description": "Params of [`JOB_LIST`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.",
+      "description": "Params of [`JOB_LIST`].",
       "properties": {
         "counts_turn_time": {
           "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
@@ -13308,7 +12883,7 @@
               "type": "null"
             }
           ],
-          "description": "Who is behind the turn under way, or the last one, of a\n[`JobKind::Session`] job. It may become [`PromptedBy::Person`] while\nthe turn runs and as it ends, so read it with the end. The turn that\ncontinues one a restart interrupted keeps that one's. Absent before\nthe first turn, for a turn an earlier daemon ran, for other jobs,\nand from a daemon that does not name\n[`super::DaemonFeature::PromptedBy`], which says nothing of who\nprompted."
+          "description": "Who is behind the turn under way, or the last one, of a\n[`JobKind::Session`] job. It may become [`PromptedBy::Person`] while\nthe turn runs and as it ends, so read it with the end. The turn that\ncontinues one a restart interrupted keeps that one's. Absent before the\nfirst turn and for other jobs."
         },
         "queue": {
           "anyOf": [
@@ -13802,7 +13377,7 @@
     "LimitsReadParams": {
       "properties": {
         "include_direct": {
-          "description": "Include this machine's direct providers on a paired connection.\nOnly send to a daemon advertising [`super::DaemonFeature::DeviceLimits`].",
+          "description": "Include this machine's direct providers on a paired connection.",
           "type": "boolean"
         },
         "refresh": {
@@ -16441,7 +16016,7 @@
       "type": "object"
     },
     "MeshGrantUpdateParams": {
-      "description": "Params of [`MESH_GRANT_UPDATE`]: the machine, and each part of its\n[`LinkGrant`] to change. A part not named stays as the daemon keeps it,\na part this client does not know included.\n\nA part absent or `null` stays as it is. Each part named is checked as\n[`super::MESH_GRANT_SET`] checks a grant: each folder must be an\nexisting directory on the daemon's machine, kept canonical, `only` must\nname at least one folder, and a mode the daemon does not know is\n[`crate::ErrorCode::InvalidParams`]. So is a part the daemon does not\nknow, as a newer client's narrowing part must never be dropped:\nprotocol minors may add parts, and a client sends one only to a daemon\nthat names the feature that added it.",
+      "description": "Params of [`MESH_GRANT_UPDATE`]: the machine, and each part of its\n[`LinkGrant`] to change. A part not named stays as the daemon keeps it,\na part this client does not know included.\n\nA part absent or `null` stays as it is. Each part named is checked as\n[`super::MESH_GRANT_SET`] checks a grant: each folder must be an\nexisting directory on the daemon's machine, kept canonical, `only` must\nname at least one folder, and a mode the daemon does not know is\n[`crate::ErrorCode::InvalidParams`]. So is a part the daemon does not\nknow, as a newer client's narrowing part must never be dropped:\nprotocol minors may add parts, and a client sends one only to a daemon\nwhose protocol is at least the minor that added it.",
       "properties": {
         "folders": {
           "anyOf": [
@@ -16622,7 +16197,7 @@
           ]
         },
         "vouch_accepted": {
-          "description": "Whether this machine accepts devices vouched for by the machines\nlinked with it ([`super::MESH_ACCEPT_VOUCHED`]). Absent from a\ndaemon that does not take vouches\n([`super::DaemonFeature::JoinOnce`]).",
+          "description": "Whether this machine accepts devices vouched for by the machines linked\nwith it ([`super::MESH_ACCEPT_VOUCHED`]).",
           "type": [
             "boolean",
             "null"
@@ -17233,7 +16808,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Who wrote a user message, when the person did not. A message without\none is the person's, or comes from a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,\nand fields to each kind: build one with [`Self::session`],\n[`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a\nkind with `..`."
+      "description": "Who wrote a user message, when the person did not. A message without one is\nthe person's. Protocol minors may add kinds, and fields to each kind: build\none with [`Self::session`], [`Self::discord`], [`Self::approved_work`] or\n[`Self::rho`], and match a kind with `..`."
     },
     "MissingHook": {
       "description": "An entry of a hooks file, or a whole file, that does not run because\nsomething in it is wrong. Every other entry and file still does.",
@@ -18277,7 +17852,7 @@
           "type": "object"
         },
         {
-          "description": "Save `Done` only for an inactive descendant of session `by` on the\ncalling machine. Requires [`super::DaemonFeature::AgentDone`].",
+          "description": "Save `Done` only for an inactive descendant of session `by` on the\ncalling machine.",
           "properties": {
             "by": {
               "$ref": "#/$defs/SessionId"
@@ -19434,7 +19009,7 @@
           "type": "object"
         },
         {
-          "description": "Its rho does not take a revoke from another machine, as it names no\n[`super::DaemonFeature::JoinOnce`] or refused the call as one it\ndoesn't know; it is sent once it does. Update rho there.",
+          "description": "Its rho does not take a revoke from another machine: it refused the\ncall as one it doesn't know. It is sent once it does. Update rho there.",
           "properties": {
             "kind": {
               "const": "needs_update",
@@ -21374,7 +20949,7 @@
       "description": "One pull request as the daemon last read it whole.",
       "properties": {
         "actions": {
-          "description": "What the forge that read it can do to it with [`super::FORGE_ACT`],\nso a client offers nothing else. Empty when it can do nothing, and\nfrom a daemon that does not name [`super::DaemonFeature::Forges`].",
+          "description": "What the forge that read it can do to it with [`super::FORGE_ACT`], so\na client offers nothing else. Empty when it can do nothing.",
           "items": {
             "$ref": "#/$defs/PullRequestActionKind"
           },
@@ -22520,7 +22095,7 @@
       "description": "What a connection whose hello was refused for its version still serves\n([`VersionMismatch::connection`]), besides another hello. A daemon serves\nthese methods there in shapes that only ever gain optional fields, so a\nclient of any version can make them.",
       "properties": {
         "release_channels": {
-          "description": "Its update and its check take a [`crate::methods::ReleaseChannel`],\nas [`crate::DaemonFeature::ReleaseChannels`] says of an accepted one.",
+          "description": "Its update and its check take a [`crate::methods::ReleaseChannel`].",
           "type": "boolean"
         },
         "restart": {
@@ -23218,7 +22793,7 @@
               "type": "null"
             }
           ],
-          "description": "The options a person chooses for a session on it\n([`super::SessionNewParams::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still\nname the agent's others. A daemon that\ndoes not name [`super::DaemonFeature::PersonRuntimeOptions`] lists\nevery option its agent offered. Absent for rho's own\nloop, which takes none, and for a runtime no session has shown them\nyet, whose sessions then take any option, which their first turn\nchecks."
+          "description": "The options a person chooses for a session on it\n([`super::SessionNewParams::runtime_options`]), as its agent offered\nthem to the last new session rho opened on it; a session may still name\nthe agent's others. Absent for rho's own loop, which takes none, and\nfor a runtime no session has shown them yet, whose sessions then take\nany option, which their first turn checks."
         },
         "permission_modes": {
           "description": "The permission modes a session a person opens on it takes, with no\n`parent` and no grant that limits it, strictest first, in the order\n[`super::PermissionModeChange`] ranks them: every mode for rho's own\nloop, and for another runtime those its built-in agent takes. Rho's\nleaves out `Auto` while the config names no permission classifier\nmodel: a [`super::SESSION_NEW`] that would run in `Auto` is then\nrefused with [`crate::ErrorCode::SessionOpenFailed`], even when `Auto`\nis the default. A session nobody attends, one another session starts\nor one opened under such a grant may take fewer: Claude Code's takes no\nSupervised. A [`super::SESSION_NEW`] in a mode its runtime does not\ntake is refused with\n[`crate::ErrorCode::PermissionModeUnsupported`]. Empty for a runtime\nthat takes none. Absent for a runtime the daemon cannot tell, as\nwhen its config does not load, and from a daemon of an earlier\nminor.",
@@ -24015,7 +23590,7 @@
           "type": "object"
         },
         {
-          "description": "Secret `name` MCP server `server` reads from the daemon's credential\nstore, as [`super::MCP_SECRET_SET`] stores it and the server's\n`env_from_secret` or `headers_from_secret` lists it. A target saves\nit only with the server that reads it ([`super::MCP_CONFIG_SET`]),\nnever through [`super::SYNC_IMPORT_KEYS`]. A client sends it only to\na daemon that names [`super::DaemonFeature::StoredMcpSecrets`];\nanother refuses it with [`crate::ErrorCode::InvalidParams`]. Built\nwith [`SecretItem::mcp_stored`].",
+          "description": "Secret `name` MCP server `server` reads from the daemon's credential\nstore, as [`super::MCP_SECRET_SET`] stores it and the server's\n`env_from_secret` or `headers_from_secret` lists it. A target saves it\nonly with the server that reads it ([`super::MCP_CONFIG_SET`]), never\nthrough [`super::SYNC_IMPORT_KEYS`]. Built with\n[`SecretItem::mcp_stored`].",
           "properties": {
             "name": {
               "type": "string"
@@ -24206,7 +23781,7 @@
               "type": "null"
             }
           ],
-          "description": "The fingerprint a push notification carried for the request\n([`crate::PushContent::fingerprint`]), echoed as it came. The\ndaemon refuses the answer as [`crate::ErrorCode::FingerprintMismatch`]\nwhen the open request asks something else, leaving that request\nopen; a request no longer open is still\n[`crate::ErrorCode::InputNotOpen`]. Send it only on a connection\nwhose hello named [`super::DaemonFeature::AnswerFingerprints`]: an\nearlier daemon ignores it and takes the answer unchecked."
+          "description": "The fingerprint a push notification carried for the request\n([`crate::PushContent::fingerprint`]), echoed as it came. The daemon\nrefuses the answer as [`crate::ErrorCode::FingerprintMismatch`] when\nthe open request asks something else, leaving that request open; a\nrequest no longer open is still [`crate::ErrorCode::InputNotOpen`]."
         },
         "request": {
           "$ref": "#/$defs/InputRequestId"
@@ -24302,7 +23877,7 @@
               "type": "null"
             }
           ],
-          "description": "The last [`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)\nthe stream sent this client (not one a [`super::SESSION_HISTORY`] page\ncarried), to resume after it when [`Self::after`] cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`super::ReplayStart::AfterEntry`] ([`SessionAttachResponse::start`]). An entry\nthe session's conversation no longer holds, as after a rewind,\nresets. A daemon that does not name\n[`super::DaemonFeature::EntryCursors`] ignores it."
+          "description": "The last\n[`SessionEventParams::after_entry`](super::SessionEventParams::after_entry)\nthe stream sent this client (not one a [`super::SESSION_HISTORY`] page\ncarried), to resume after it when [`Self::after`] cannot: the stream\nchanged, as after an unload or a daemon restart, or no longer buffers\nthat cursor. The daemon then answers with a\n[`super::ReplayStart::AfterEntry`] ([`SessionAttachResponse::start`]).\nAn entry the session's conversation no longer holds, as after a rewind,\nresets."
         },
         "defer_tool_output": {
           "anyOf": [
@@ -24313,7 +23888,7 @@
               "type": "null"
             }
           ],
-          "description": "Leaves large tool output out of the replay and the live events that\nfollow, for [`super::SESSION_TOOL_OUTPUT`] to fetch\n([`super::ToolOutputDeferral`]); absent, every item comes whole. It\nholds until the client attaches or observes the session again. A\ndaemon that does not name [`super::DaemonFeature::DeferredToolOutput`]\nignores it, as does a session an agent runtime ran."
+          "description": "Leaves large tool output out of the replay and the live events that\nfollow, for [`super::SESSION_TOOL_OUTPUT`] to fetch\n([`super::ToolOutputDeferral`]); absent, every item comes whole. It\nholds until the client attaches or observes the session again. A\nsession an agent runtime ran ignores it."
         },
         "environment": {
           "$ref": "#/$defs/ClientEnvironment",
@@ -24350,7 +23925,7 @@
               "type": "null"
             }
           ],
-          "description": "Bounds a reset to the newest entries ([`super::ReplayWindow`]). A resume\nfrom `after_entry` that would send more than such a reset resets this\nway instead; one that would not resumes, even when the newest entry\nalone is past the window. Absent, a reset replays the whole\nconversation. A daemon that does not name\n[`super::DaemonFeature::ReplayWindows`] ignores it, as does a session\nan agent runtime ran, which saves no entries."
+          "description": "Bounds a reset to the newest entries ([`super::ReplayWindow`]). A\nresume from `after_entry` that would send more than such a reset resets\nthis way instead; one that would not resumes, even when the newest\nentry alone is past the window. Absent, a reset replays the whole\nconversation. A session an agent runtime ran ignores it, which saves no\nentries."
         }
       },
       "required": [
@@ -24407,7 +23982,7 @@
               "type": "null"
             }
           ],
-          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`]."
+          "description": "The session's queue; absent when nothing waits."
         },
         "replay": {
           "$ref": "#/$defs/Replay"
@@ -24663,7 +24238,7 @@
               "type": "null"
             }
           ],
-          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way.\n\nA daemon without [`super::DaemonFeature::PromptQueue`] ignores it."
+          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way."
         }
       },
       "required": [
@@ -24913,7 +24488,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had\nset it on each before its first turn; absent, they take the\nconfig's. A person's client sets it; no tool rho gives the model\ndoes. The sessions this session's subagents and workflow nodes start\ntake it too. With [`super::DaemonFeature::StartedSessionsInherit`],\nthe whole choice follows the starter until a person changes any\npart here. [`SESSION_STARTED_INHERIT`] removes that override.\n`Unknown`, or `auto` while the config has\nno permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.",
+          "description": "Open the sessions this session starts through session control (the\n`sessions` tool's `new`, which names it as\n[`super::SessionNewParams::parent`]) in `mode`, as if a person had set\nit on each before its first turn; absent, they take the config's. A\nperson's client sets it; no tool rho gives the model does. The sessions\nthis session's subagents and workflow nodes start take it too. The\nwhole choice follows the starter until a person changes any part here.\n[`SESSION_STARTED_INHERIT`] removes that override. `Unknown`, or `auto`\nwhile the config has no permission-classifier model, is\n[`crate::ErrorCode::InvalidParams`]. The session reports its choice as\n[`super::SessionEvent::StartedSessionDefaults`]. It is kept with the\nsession apart from the session's own settings: setting it leaves the\nsession following the config, or keeping its settings, as before.",
           "properties": {
             "kind": {
               "const": "started_session_permission_mode",
@@ -24959,7 +24534,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`].\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime`\nit names decides the runtime, and a chosen model of another runtime\nthen does not apply; a `model` it names, which is rho's, replaces\nthe chosen model and runtime. Of a `new` that names only an `agent`,\nan agent on its starter's model (`session_model: starter`) runs on\nits starter's runtime where that is rho's loop or Claude Code, one\nthat reports to its starter (`starter_hears: reports`) on `runtime`,\nand any other on rho's loop. An agent the runtime so decided cannot\nrun fails that `new` with [`crate::ErrorCode::SessionOpenFailed`],\nsaying who decided it and why it cannot. A chosen runtime the\nclient starting a session cannot run it on\n([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop. A daemon that does not name\n[`super::DaemonFeature::StartedSessionRuntimes`] refuses the change\nas [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this\nchange, and [`Self::StartedSessionModel`] to a daemon that predates\nit.",
+          "description": "Open the sessions this session starts through session control on\n`runtime`, as its built-in agent when the `new` names no agent, and\non `model`, one of the models [`super::RUNTIME_LIST`] lists for it:\nfor rho's own loop one of [`ModelOptions::available`], for a\n[`super::RuntimeModels::Static`]\nor [`super::RuntimeModels::LastSeen`] list one that list carries,\nthough the runtime may take others, and for an\n[`super::RuntimeModels::Unlisted`] runtime none. Absent, they open on\nthe runtime's own default, which for rho's loop is the config's\nmodel. One change sets both, so no change leaves the runtime of one\nchoice with the model of another, and it is otherwise as\n[`Self::StartedSessionModel`], which `runtime` `rho` is the same as:\ncarried down and kept with the session, reported as\n[`StartedSessionDefaults`].\n`Unknown`, a model whose provider is not the runtime's, or one the\nruntime does not list, is [`crate::ErrorCode::InvalidParams`].\n\nThe `new` call's own choices still win for its session: a `runtime` it\nnames decides the runtime, and a chosen model of another runtime then\ndoes not apply; a `model` it names, which is rho's, replaces the chosen\nmodel and runtime. Of a `new` that names only an `agent`, an agent on\nits starter's model (`session_model: starter`) runs on its starter's\nruntime where that is rho's loop or Claude Code, one that reports to\nits starter (`starter_hears: reports`) on `runtime`, and any other on\nrho's loop. An agent the runtime so decided cannot run fails that `new`\nwith [`crate::ErrorCode::SessionOpenFailed`], saying who decided it and\nwhy it cannot. A chosen runtime the client starting a session cannot\nrun it on ([`super::RuntimeInfo::unavailable`]) fails that `new` with\n[`crate::ErrorCode::SessionOpenFailed`] and the reason, rather than\nopen it on rho's loop.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add an optional `runtime` to SessionChange::StartedSessionModel, absent meaning rho's loop, and remove SessionChange::StartedSessionRuntime.\n\nA shipped variant cannot take a field in a minor, and a daemon that\npredates the field would ignore it and take the model alone, on rho's\nloop, where a new change fails to decode. Until then send this change.",
           "properties": {
             "kind": {
               "const": "started_session_runtime",
@@ -24986,7 +24561,7 @@
           "type": "object"
         },
         {
-          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets\ntheir mode, and carried down and kept as that one is; absent, they\ntake the config's. Each started session on rho's loop runs at the\nlevel its model takes nearest to `level`, as a model switch keeps\nthe session's level, and one whose model has no reasoning to set\nignores it. A session whose agent names its own reasoning level, one\non its starter's model (`session_model: starter`), which reasons as\nits starter does, and one that runs on another runtime keep the\nchoice only for the sessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`], and so\nis any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first. A daemon\nthat does not name [`super::DaemonFeature::StartedSessionReasoning`]\nrefuses it as an unknown change.\n\nThe choice is saved with the session. A rho that predates the level\ncannot read a saved choice that holds one, and refuses to start\nsessions under it until a person sets their permission mode again,\nas with a chosen runtime; a choice with no level reads as before.",
+          "description": "Open the sessions this session starts through session control at\nreasoning `level`, as [`Self::StartedSessionPermissionMode`] sets their\nmode, and carried down and kept as that one is; absent, they take the\nconfig's. Each started session on rho's loop runs at the level its\nmodel takes nearest to `level`, as a model switch keeps the session's\nlevel, and one whose model has no reasoning to set ignores it. A\nsession whose agent names its own reasoning level, one on its starter's\nmodel (`session_model: starter`), which reasons as its starter does,\nand one that runs on another runtime keep the choice only for the\nsessions they start. `Unknown` is [`crate::ErrorCode::InvalidParams`],\nand so is any level while the session keeps a saved choice this daemon\ncannot read: a [`Self::StartedSessionPermissionMode`] replaces that\nchoice first.\n\nThe choice is saved with the session.",
           "properties": {
             "kind": {
               "const": "started_session_reasoning",
@@ -25945,7 +25520,7 @@
           "type": "object"
         },
         {
-          "description": "Question `id` moved to `held_by`, the session that may answer it\nnow, or, absent, to the person ([`super::InputRequest::held_by`],\nwhich [`super::InputRequest::told_starter`] follows). Sent by a\ndaemon with [`super::DaemonFeature::HeldQuestions`].",
+          "description": "Question `id` moved to `held_by`, the session that may answer it now,\nor, absent, to the person ([`super::InputRequest::held_by`], which\n[`super::InputRequest::told_starter`] follows).",
           "properties": {
             "held_by": {
               "anyOf": [
@@ -26208,7 +25783,7 @@
           "type": "object"
         },
         {
-          "description": "The options the session's runtime's agent opens it with\n([`super::SessionNewParams::runtime_options`]), by option id: every\none, an option left out keeping the agent's default. Every reset\nreplay of a session of another runtime than rho's sends it right\nafter [`Self::Engine`], and a\n[`super::SessionChange::RuntimeOptions`] sends it again. A session on\nrho's own loop, or of a daemon that does not name\n[`super::DaemonFeature::RuntimeOptions`], sends none.",
+          "description": "The options the session's runtime's agent opens it with\n([`super::SessionNewParams::runtime_options`]), by option id: every\none, an option left out keeping the agent's default. Every reset replay\nof a session of another runtime than rho's sends it right after\n[`Self::Engine`], and a [`super::SessionChange::RuntimeOptions`] sends\nit again. A session on rho's own loop sends none.",
           "properties": {
             "options": {
               "additionalProperties": {
@@ -26407,7 +25982,7 @@
               "type": "null"
             }
           ],
-          "description": "Set when the events before this one show the session's saved\nconversation up to and including this entry, and nothing saved after\nit: in a replay, on the event after a saved entry once every event\nof it went out (a call's open waits for its result, so an entry\nbetween the two gets none), the newest where several meet, and on\nthe first event of a replay that starts after an entry, with that\nentry or a later one; live, on the first event after the daemon\nsaved, which it does before it sends a turn's\n[`SessionEvent::TurnEnded`]. A client keeps the last one the stream\nsent as a cursor that outlasts the stream\n([`super::SessionAttachParams::after_entry`]). Only a daemon that names\n[`super::DaemonFeature::EntryCursors`] sends it."
+          "description": "Set when the events before this one show the session's saved\nconversation up to and including this entry, and nothing saved after\nit: in a replay, on the event after a saved entry once every event of\nit went out (a call's open waits for its result, so an entry between\nthe two gets none), the newest where several meet, and on the first\nevent of a replay that starts after an entry, with that entry or a\nlater one; live, on the first event after the daemon saved, which it\ndoes before it sends a turn's [`SessionEvent::TurnEnded`]. A client\nkeeps the last one the stream sent as a cursor that outlasts the stream\n([`super::SessionAttachParams::after_entry`])."
         },
         "at": {
           "description": "When the event happened, in unix milliseconds. A replay sends the\ntime the event first had: a buffered event's own, and a saved row's\nas the session file keeps it, to the second, which the rows one step\nsaved share. Absent when the daemon does not know it, as for the\nstate a reset replays ahead of the transcript.",
@@ -26441,7 +26016,7 @@
               "type": "null"
             }
           ],
-          "description": "Who wrote the [`SessionEvent::UserMessage`] beside it, when the\nperson did not: another session ([`super::SessionPromptQuery::from`]), or\nrho itself. Live and replayed alike. Absent beside any other event,\nbeside the person's own message, and from a daemon that does not\nname [`super::DaemonFeature::MessageOrigins`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin.\n\n[`SessionEvent::UserMessage`]'s fields are public and the variant is\nnot `#[non_exhaustive]`, so a field is a major change; until then the\norigin rides beside the event."
+          "description": "Who wrote the [`SessionEvent::UserMessage`] beside it, when the person\ndid not: another session ([`super::SessionPromptQuery::from`]), or rho\nitself. Live and replayed alike. Absent beside any other event and\nbeside the person's own message.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventParams::origin, HistoryEvent::origin and StreamEvent::origin.\n\n[`SessionEvent::UserMessage`]'s fields are public and the variant is\nnot `#[non_exhaustive]`, so a field is a major change; until then the\norigin rides beside the event."
         },
         "seq": {
           "$ref": "#/$defs/Seq",
@@ -26912,14 +26487,14 @@
           ]
         },
         "remote": {
-          "description": "On the first page only: the sessions this daemon's sessions started\non linked machines through session control, as this daemon last\nheard of them, whether or not those machines are reachable now, so a\nclient folds each under the session that started it. Only those\nwhose starting session works in [`SessionListParams::cwd`], when the\nlist names one. Empty from a daemon that does not name\n[`super::DaemonFeature::Mesh`].\n\nNEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.",
+          "description": "On the first page only: the sessions this daemon's sessions started on\nlinked machines through session control, as this daemon last heard of\nthem, whether or not those machines are reachable now, so a client\nfolds each under the session that started it. Only those whose starting\nsession works in [`SessionListParams::cwd`], when the list names one.\n\nNEXT_MAJOR(rho-protocol): list another machine's sessions in SessionListDetailedResponse::sessions, named by SessionAddress, and remove remote.",
           "items": {
             "$ref": "#/$defs/RemoteSessionSummary"
           },
           "type": "array"
         },
         "remote_by_holder": {
-          "description": "On the first page of a list that names no\n[`SessionListParams::cwd`] only: the sessions this daemon's outside\nagents, holding no session here, started on linked machines through\nsession control, as this daemon last heard of them, so a client\nlists each under its holder. Empty from a daemon that does not name\n[`super::DaemonFeature::MachineStarter`].",
+          "description": "On the first page of a list that names no [`SessionListParams::cwd`]\nonly: the sessions this daemon's outside agents, holding no session\nhere, started on linked machines through session control, as this\ndaemon last heard of them, so a client lists each under its holder.",
           "items": {
             "$ref": "#/$defs/HolderRemoteSession"
           },
@@ -27112,7 +26687,7 @@
               "type": "null"
             }
           ],
-          "description": "Where to put the session, as [`super::SESSION_PLACE`] does, with\n[`NewSessionMark::Pinned`] alone: with another mark or none the call\nis [`crate::ErrorCode::InvalidParams`]. With it, a pinned session\nkeeps the time it was pinned. Requires\n[`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.\nWithout it, the session is pinned anew and a place it has stays; a\ndaemon that does not name [`super::DaemonFeature::SessionPlace`] drops\nthat place then, and with every other mark.\n\nNEXT_MAJOR(rho-protocol): remove SessionMarkParams::place and pinned_at; rho/session/place puts a session at its place."
+          "description": "Where to put the session, as [`super::SESSION_PLACE`] does, with\n[`NewSessionMark::Pinned`] alone: with another mark or none the call is\n[`crate::ErrorCode::InvalidParams`]. With it, a pinned session keeps\nthe time it was pinned. Without it, the session is pinned anew and a\nplace it has stays.\n\nNEXT_MAJOR(rho-protocol): remove SessionMarkParams::place and pinned_at; rho/session/place puts a session at its place."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -27778,7 +27353,7 @@
               "type": "null"
             }
           ],
-          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent,\nthat one. Checked as [`super::SessionChange::PermissionMode`] is on\nan open session: a mode its runtime does not take, such as one\nstricter than Bypass on Devin, is\n[`crate::ErrorCode::PermissionModeUnsupported`] naming the modes it\ntakes ([`super::RuntimeInfo::permission_modes`] lists them first),\n[`crate::ErrorCode::SessionOpenFailed`] from a daemon of an earlier\nminor, as is the config's mode when it names none, and one more\npermissive\nthan its grant allows ([`super::SessionGrant::max_permission_mode`],\nas a linked machine's grant caps it) is\n[`crate::ErrorCode::InvalidParams`]. A linked machine, which changes\nno session's mode, opens one only in a mode no more permissive than\nthe session would open in without it; a looser one is\n[`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, nor a worktree added for it.\nA daemon that does not name\n[`super::DaemonFeature::NewSessionPermissionMode`]\nignores it and opens the session in that other mode, which the\nanswer's options show."
+          "description": "The permission mode the session opens in, in place of the one its\nconfig or its starter's choice would give it\n([`super::SessionChange::StartedSessionPermissionMode`]); absent, that\none. Checked as [`super::SessionChange::PermissionMode`] is on an open\nsession: a mode its runtime does not take, such as one stricter than\nBypass on Devin, is [`crate::ErrorCode::PermissionModeUnsupported`]\nnaming the modes it takes ([`super::RuntimeInfo::permission_modes`]\nlists them first), [`crate::ErrorCode::SessionOpenFailed`] from a\ndaemon of an earlier minor, as is the config's mode when it names none,\nand one more permissive than its grant allows\n([`super::SessionGrant::max_permission_mode`], as a linked machine's\ngrant caps it) is [`crate::ErrorCode::InvalidParams`]. A linked\nmachine, which changes no session's mode, opens one only in a mode no\nmore permissive than the session would open in without it; a looser one\nis [`crate::ErrorCode::InvalidParams`], and one the session's runtime\ndoes not take is [`crate::ErrorCode::SessionOpenFailed`], once the\nsession opened in its config's mode, which the runtime must take. A\nrefused open leaves no session, nor a worktree added for it."
         },
         "runtime": {
           "anyOf": [
@@ -27795,7 +27370,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An omitted option inherits the\nagent definition, then the machine’s runtime default, then the program’s. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose\nit with [`super::SessionChange::Model`]), or, once the daemon has seen\nthe runtime's options, one of the agent's model or mode category\n(set the mode with [`super::SessionChange::PermissionMode`]) or an\noption its agent does not offer, are\n[`crate::ErrorCode::InvalidParams`], naming the option. Values are\nthe first turn's to check, against what the agent offers then: a\nturn whose agent does not take an option or its value fails before\nits prompt, naming the values it takes when the value is the\nproblem, and leaves them to change. A\ndaemon that does not name [`super::DaemonFeature::RuntimeOptions`]\nignores them.",
+          "description": "Options the runtime's agent opens the session with, by the id of\none of its ACP select config options, such as Devin's `platform`:\none of [`super::RuntimeInfo::options`]. An omitted option inherits the\nagent definition, then the machine’s runtime default, then the program’s. The session keeps them and sets them as each\nturn starts its agent; [`super::SessionChange::RuntimeOptions`]\nreplaces them until a turn's prompt first reaches its agent.\n\nOptions on rho's own loop, the option the runtime's model is (choose it\nwith [`super::SessionChange::Model`]), or, once the daemon has seen the\nruntime's options, one of the agent's model or mode category (set the\nmode with [`super::SessionChange::PermissionMode`]) or an option its\nagent does not offer, are [`crate::ErrorCode::InvalidParams`], naming\nthe option. Values are the first turn's to check, against what the\nagent offers then: a turn whose agent does not take an option or its\nvalue fails before its prompt, naming the values it takes when the\nvalue is the problem, and leaves them to change.",
           "type": "object"
         },
         "setup": {
@@ -27811,7 +27386,7 @@
               "type": "null"
             }
           ],
-          "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n[`Self::parent`] names for a session of this daemon. The daemon\ntakes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as\nthe new session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`]. A daemon that\ndoes not name [`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewParams::started_by."
+          "description": "The session on another machine whose turn starts this one, for a\nsession a linked machine starts through session control: what\n[`Self::parent`] names for a session of this daemon. The daemon takes\nit only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and records it as the\nnew session's [`super::JobSummary::parent_address`] and\n[`super::DetailedSessionSummary::parent_address`].\n\nNEXT_MAJOR(rho-protocol): fold started_by into SessionNewParams::parent as a SessionAddress and remove SessionNewParams::started_by."
         },
         "started_by_machine": {
           "anyOf": [
@@ -27822,7 +27397,7 @@
               "type": "null"
             }
           ],
-          "description": "The linked machine whose call starts this session with no session\nof its own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent\nwith it. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`]. A daemon that\ndoes not name [`super::DaemonFeature::MachineStarter`] ignores it.\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewParams::started_by_machine."
+          "description": "The linked machine whose call starts this session with no session of\nits own, as an outside agent's call there does: what\n[`Self::started_by`] names for a session's call, and never sent with\nit. The daemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine, or comes with `started_by`, with\n[`crate::ErrorCode::InvalidParams`], and records it as the new\nsession's [`super::JobSummary::started_by_machine`] and\n[`super::DetailedSessionSummary::started_by_machine`].\n\nNEXT_MAJOR(rho-protocol): name a session's starter with one field that is a session address or a machine, and remove SessionNewParams::started_by_machine."
         },
         "unattended": {
           "description": "Whether nobody is there to see a warning as the session opens, as\nfor `rho run --detach`, or the client shows none. The session then\ndoes not open while a hook that blocks tools may be missing\n([`super::MissingHook::may_block`]):\n[`crate::ErrorCode::SessionOpenFailed`], naming the file and the\nentry. A session another session starts follows its starter instead.\nA daemon of an earlier minor ignores it.",
@@ -27833,7 +27408,7 @@
           "type": "boolean"
         },
         "worktree_repos": {
-          "description": "For a [`Self::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "description": "For a [`Self::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`].",
           "items": {
             "type": "string"
           },
@@ -28243,7 +27818,7 @@
               "type": "null"
             }
           ],
-          "description": "The work this prompt starts, which the person approved on the linked\nmachine that sends it, where their bot is: the message is marked\n[`MessageOrigin::approved_work`]. It gives no right. The daemon writes\nthe message itself, from this alone: the prompt's `content` is not\nread. It takes it only from a linked machine, as the first prompt of a\nsession that machine started, and without [`Self::from_address`]: the turn owes no notice, as that\nmachine follows the session. Anyone else's is ignored, as by a daemon\nthat does not name [`super::DaemonFeature::LinkedBot`]."
+          "description": "The work this prompt starts, which the person approved on the linked\nmachine that sends it, where their bot is: the message is marked\n[`MessageOrigin::approved_work`]. It gives no right. The daemon writes\nthe message itself, from this alone: the prompt's `content` is not\nread. It takes it only from a linked machine, as the first prompt of a\nsession that machine started, and without [`Self::from_address`]: the\nturn owes no notice, as that machine follows the session. Anyone else's\nis ignored."
         },
         "from": {
           "anyOf": [
@@ -28254,7 +27829,7 @@
               "type": "null"
             }
           ],
-          "description": "The session whose turn sends the prompt, as session control names\nit. `params.author` still decides whether the daemon saves and shows\nthe prompt as a user message; `from` decides whose message it is.\nThe daemon saves it with the message, marks the message with it\n([`super::SessionEventParams::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on\nit. A prompt from [`super::PromptAuthor::Client`] saves no message,\nand a daemon that does not name\n[`super::DaemonFeature::MessageOrigins`] ignores `from`."
+          "description": "The session whose turn sends the prompt, as session control names it.\n`params.author` still decides whether the daemon saves and shows the\nprompt as a user message; `from` decides whose message it is. The\ndaemon saves it with the message, marks the message with it\n([`super::SessionEventParams::origin`]), and tells the model which\nsession wrote the message. It takes it as said, as it takes\n[`super::SessionNewParams::parent`], so nothing it grants rests on it.\nA prompt from [`super::PromptAuthor::Client`] saves no message."
         },
         "from_address": {
           "anyOf": [
@@ -28265,7 +27840,7 @@
               "type": "null"
             }
           ],
-          "description": "The session on another machine whose turn sends the prompt, as\nsession control names it when it reaches a linked machine. The\ndaemon takes it only from the linked machine it names\n([`crate::Caller::bridge_peer`]), refusing one that names another\nmachine with [`crate::ErrorCode::InvalidParams`], and only from\nsuch a machine: anyone else's is ignored. It then names the\nmessage's sender as `from` does, with\n[`MessageOrigin::Session::address`], and the turn owes that session\nthe notice of its end. A daemon that does not name\n[`super::DaemonFeature::Mesh`] ignores it.\n\nNEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address."
+          "description": "The session on another machine whose turn sends the prompt, as session\ncontrol names it when it reaches a linked machine. The daemon takes it\nonly from the linked machine it names ([`crate::Caller::bridge_peer`]),\nrefusing one that names another machine with\n[`crate::ErrorCode::InvalidParams`], and only from such a machine:\nanyone else's is ignored. It then names the message's sender as `from`\ndoes, with [`MessageOrigin::Session::address`], and the turn owes that\nsession the notice of its end.\n\nNEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address."
         },
         "grant": {
           "anyOf": [
@@ -28290,14 +27865,14 @@
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptResponse::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
         },
         "queue": {
-          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptResponse::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\n[`Self::steer`] says what a major makes of both.",
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves it\nin the session's queue ([`super::SessionQueue`]) before it answers,\nwith [`super::SessionPromptResponse::queued`] set. In a session with no\nturn under way, nor a setting still to apply, its turn starts at once.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\n[`Self::steer`] says what a major makes of both.",
           "type": "boolean"
         },
         "session": {
           "$ref": "#/$defs/SessionId"
         },
         "steer": {
-          "description": "Have the turn under way read the prompt at its next model request, as\na [`super::SESSION_STEER`] is, instead of leaving it for a turn of its\nown. Only with [`Self::queue`]. For agents this requires\n[`super::DaemonFeature::AgentPromptSteers`] and saves the prompt\nbefore opening even an idle session. The message is in\nthe session's queue ([`super::QueuedMessage::steer`]) until the turn\nread it, which shows as a user message with a steer id. A turn that\nends without reading it leaves it in the queue, before the messages\nsent without this. So does a session that takes no steers, or a prompt\nwith a [`super::ContentBlock::Context`] block. A daemon that does not\nname [`super::DaemonFeature::PromptSteers`] ignores it.\n\nNEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.",
+          "description": "Have the turn under way read the prompt at its next model request, as a\n[`super::SESSION_STEER`] is, instead of leaving it for a turn of its\nown. Only with [`Self::queue`]. For agents this saves the prompt before\nopening even an idle session. The message is in the session's queue\n([`super::QueuedMessage::steer`]) until the turn read it, which shows\nas a user message with a steer id. A turn that ends without reading it\nleaves it in the queue, before the messages sent without this. So does\na session that takes no steers, or a prompt with a\n[`super::ContentBlock::Context`] block.\n\nNEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.",
           "type": "boolean"
         },
         "timeout_ms": {
@@ -28354,7 +27929,7 @@
       "type": "object"
     },
     "SessionPromptSentParams": {
-      "description": "Params of [`SESSION_PROMPT_SENT`]: whether an earlier prompt on\n`session` named `idempotency_key`, which a client asks before it holds a\nprompt back, so a prompt sent again is answered at once instead of after\nthe turn under way. Daemons that name\n[`super::DaemonFeature::PromptRetries`] serve it.",
+      "description": "Params of [`SESSION_PROMPT_SENT`]: whether an earlier prompt on `session`\nnamed `idempotency_key`, which a client asks before it holds a prompt back,\nso a prompt sent again is answered at once instead of after the turn under\nway.",
       "properties": {
         "idempotency_key": {
           "$ref": "#/$defs/IdempotencyKey"
@@ -29201,7 +28776,7 @@
               "type": "null"
             }
           ],
-          "description": "The model a new session opens on in place of the conversation model,\nas `rho --model` names one: the session opens as if a\n[`super::SessionChange::Model`] with `setup` had switched it to\n`model` as it opened, so it keeps that model as its own, and a\nmodel that change would refuse fails the open with\n[`crate::ErrorCode::InvalidParams`], while one that cannot be\napplied, as when its prompt file is broken, fails it with\n[`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even while\n[`super::CONVERSATION_MODEL`] is unset, where one without it, on a\nsession that would run on the conversation model, fails with\n[`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`,\na model whose auth has no usable credentials opens signed out, as\nthe conversation model would. Only a new session takes it: a fork\nkeeps the model of the session it forks, and a reopened session runs\non the model it saved, or the conversation model. A daemon applies it only when it names\n[`super::DaemonFeature::SetupModels`]; to another, send the change\nafter the open instead. A session on another runtime than rho's takes\nonly that runtime's own models; rho 3.30 and earlier ignore the model\nthere and open on the runtime's default, as the response's options\nshow, so send the change after the open then too."
+          "description": "The model a new session opens on in place of the conversation model, as\n`rho --model` names one: the session opens as if a\n[`super::SessionChange::Model`] with `setup` had switched it to `model`\nas it opened, so it keeps that model as its own, and a model that\nchange would refuse fails the open with\n[`crate::ErrorCode::InvalidParams`], while one that cannot be applied,\nas when its prompt file is broken, fails it with\n[`crate::ErrorCode::SessionOpenFailed`]. A session opens on it even\nwhile [`super::CONVERSATION_MODEL`] is unset, where one without it, on\na session that would run on the conversation model, fails with\n[`crate::ErrorCode::ModelRequired`]. With [`Self::sign_in`] `later`, a\nmodel whose auth has no usable credentials opens signed out, as the\nconversation model would. Only a new session takes it: a fork keeps the\nmodel of the session it forks, and a reopened session runs on the model\nit saved, or the conversation model. A session on another runtime than\nrho's takes only that runtime's own models; rho 3.30 and earlier ignore\nthe model there and open on the runtime's default, as the response's\noptions show, so send the change after the open then too."
         },
         "secret_asks": {
           "$ref": "#/$defs/SecretAsks",
@@ -29228,7 +28803,7 @@
               "type": "null"
             }
           ],
-          "description": "Instructions the client gives the session's model at system level,\nas an ACP host's `systemPrompt` does: Rho's own prompt alone, when\nabsent. One without text, or in a mode the daemon does not know, is\n[`crate::ErrorCode::InvalidParams`], and the session does not open.\nThe session saves the last one a request brought: a reopen without\none keeps it, and one with another replaces it. Unlike the rest of a\nsetup, the daemon also reads it from an attach to a session it has\nloaded, which takes it from its next turn: a turn under way keeps\nthe prompt it started with. A daemon that names\n[`crate::DaemonFeature::SystemPrompts`] applies it; an earlier one\nignores it."
+          "description": "Instructions the client gives the session's model at system level, as\nan ACP host's `systemPrompt` does: Rho's own prompt alone, when absent.\nOne without text, or in a mode the daemon does not know, is\n[`crate::ErrorCode::InvalidParams`], and the session does not open. The\nsession saves the last one a request brought: a reopen without one\nkeeps it, and one with another replaces it. Unlike the rest of a setup,\nthe daemon also reads it from an attach to a session it has loaded,\nwhich takes it from its next turn: a turn under way keeps the prompt it\nstarted with."
         },
         "without": {
           "description": "Parts of the session left out, as `rho`'s `--no-tools`,\n`--no-system-prompt`, and `--no-subagents` leave them out, and\nquestions a client cannot show. The session saves all but\n[`SessionPart::Questions`] and [`SessionPart::Saving`]; a reopen\nleaves out the saved parts and these, except\n[`SessionPart::Saving`], which only a new session takes.",
@@ -29261,7 +28836,7 @@
       "description": "What [`SESSION_STEER`](super::SESSION_STEER)'s params carry: [`SessionSteerParams`], flat,\nand what that struct cannot take in a protocol minor. A client that\nsends only [`SessionSteerParams`] steers with text alone, as the person;\none that sends this type asks with [`crate::methods::SessionSteerQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.\n\n`SessionSteerParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_STEER`](super::SESSION_STEER)'s params as this type.",
       "properties": {
         "attachments": {
-          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments\nalone. Any other block, or an image a prompt would be refused for,\nis [`crate::ErrorCode::InvalidParams`]. A model without image input\ngets a note in place of each image, as it does a prompt's. Send them\nonly to a daemon that names\n[`crate::methods::DaemonFeature::SteerAttachments`]: an earlier one ignores\nthe field and steers with the text alone, or refuses the steer with\n[`crate::ErrorCode::InvalidParams`].",
+          "description": "Blocks the steer's user message carries after `params.text`, as a\nprompt's `content` carries them: [`ContentBlock::Image`],\n[`ContentBlock::Resource`] and [`ContentBlock::ResourceLink`], each\nchecked and shown to the model as a prompt's is. With attachments,\n`params.text` may be empty, and the message is the attachments alone.\nAny other block, or an image a prompt would be refused for, is\n[`crate::ErrorCode::InvalidParams`]. A model without image input gets a\nnote in place of each image, as it does a prompt's.",
           "items": {
             "$ref": "#/$defs/ContentBlock"
           },
@@ -29309,7 +28884,7 @@
               "type": "null"
             }
           ],
-          "description": "The client's name for this steer, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nsteer whose key an earlier steer on the session named stages\nnothing and answers with that steer's id, even after its turn\nended, so it applies once. The daemon compares only the key, never\nthe text. It knows a key while it has the session loaded, and the\nkeys of the session's latest turn across unloads and restarts. A\nsteer and a prompt naming the same key are unrelated. An empty key\nis [`crate::ErrorCode::InvalidParams`]. Send it only to a daemon that\nnames [`crate::methods::DaemonFeature::SteerRetries`]: an earlier one\nignores it and stages a steer sent again a second time."
+          "description": "The client's name for this steer, which makes sending it again safe, as\nafter a connection that closed before the answer came. A steer whose\nkey an earlier steer on the session named stages nothing and answers\nwith that steer's id, even after its turn ended, so it applies once.\nThe daemon compares only the key, never the text. It knows a key while\nit has the session loaded, and the keys of the session's latest turn\nacross unloads and restarts. A steer and a prompt naming the same key\nare unrelated. An empty key is [`crate::ErrorCode::InvalidParams`]."
         },
         "max_permission_mode": {
           "anyOf": [
@@ -29320,7 +28895,7 @@
               "type": "null"
             }
           ],
-          "description": "The most permissive mode the session may run in for the steer to\njoin its turn, as [`crate::methods::SessionGrant::max_permission_mode`]\nholds a prompt: above it, the steer is\n[`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any\nmode. Send it only to a daemon that names\n[`crate::methods::DaemonFeature::SteerModeCaps`]: an earlier one\nignores it."
+          "description": "The most permissive mode the session may run in for the steer to join\nits turn, as [`crate::methods::SessionGrant::max_permission_mode`]\nholds a prompt: above it, the steer is\n[`crate::ErrorCode::InvalidParams`] and stages nothing. Absent, any\nmode."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -30770,7 +30345,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The value here that the person saw, whatever the edit publishes:\nif this machine's value or its revision is another now, the edit\nis refused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it."
+              "description": "The value here that the person saw, whatever the edit publishes: if\nthis machine's value or its revision is another now, the edit is\nrefused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked."
             },
             "seen": {
               "items": {
@@ -30885,13 +30460,6 @@
           },
           "type": "array"
         },
-        "needs_update": {
-          "description": "Always empty, as every peer can share.\n\nNEXT_MAJOR(rho-protocol): remove this field.",
-          "items": {
-            "$ref": "#/$defs/DaemonId"
-          },
-          "type": "array"
-        },
         "not_syncing": {
           "description": "Peers that said they do not share since connecting.",
           "items": {
@@ -30908,13 +30476,13 @@
               "type": "null"
             }
           ],
-          "description": "What [`SharedStopParams::undo`] would do now. Present, with nothing\nin it, when that would put nothing back. Absent while `can_undo` is\nfalse, which it is from seven days after the start, while the\nsettings can't be read, and from a daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`]."
+          "description": "What [`SharedStopParams::undo`] would do now. Present, with nothing in\nit, when that would put nothing back. Absent while `can_undo` is false,\nwhich it is from seven days after the start and while the settings\ncan't be read."
         },
         "settings": {
           "$ref": "#/$defs/SharedSettings"
         },
         "stopping": {
-          "description": "The starts in `machines` that this machine holds a stop for, also\nafter it stopped itself: each stops once it hears of it, if it lets\nthe stop in. One that is connected and stays listed hasn't answered\nyet, or refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] leaves it out.",
+          "description": "The starts in `machines` that this machine holds a stop for, also after\nit stopped itself: each stops once it hears of it, if it lets the stop\nin. One that is connected and stays listed hasn't answered yet, or\nrefused.",
           "items": {
             "$ref": "#/$defs/SharedWriter"
           },
@@ -30936,7 +30504,6 @@
         "settings",
         "machines",
         "not_syncing",
-        "needs_update",
         "can_undo"
       ],
       "type": "object"
@@ -31068,7 +30635,7 @@
     "SharedStopParams": {
       "properties": {
         "allows": {
-          "description": "With `undo`, what the person was shown that it allows\n([`SharedSetup::restore`]), empty when that was nothing. If it would\nallow anything else now, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:\nnothing is written, and this machine goes on sharing. Absent, as from\nan app that doesn't know the field, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it.",
+          "description": "With `undo`, what the person was shown that it allows\n([`SharedSetup::restore`]), empty when that was nothing. If it would\nallow anything else now, it is refused with\n[`crate::ErrorCode::ConfigConflict`] and [`SharedMoved::Allows`]:\nnothing is written, and this machine goes on sharing. Absent, as from\nan app that doesn't know the field, nothing is checked.",
           "items": {
             "$ref": "#/$defs/SharedEffect"
           },
@@ -31803,7 +31370,7 @@
               "type": "null"
             }
           ],
-          "description": "The reasoning level they run at, each at the nearest its model\ntakes; absent for the config's, as from a daemon that does not name\n[`super::DaemonFeature::StartedSessionReasoning`]."
+          "description": "The reasoning level they run at, each at the nearest its model takes;\nabsent for the config's."
         },
         "runtime": {
           "anyOf": [
@@ -31814,7 +31381,7 @@
               "type": "null"
             }
           ],
-          "description": "The runtime they run on, as its built-in agent or the agent that\nreports to its starter their `new` names; absent for rho's own\nloop, which the daemon never reports as `rho`, as from a daemon that\ndoes not name [`super::DaemonFeature::StartedSessionRuntimes`]. A\nclient reads `rho` as absent, and shows `Unknown`, a runtime a newer\ndaemon knows, as chosen but not one it can offer."
+          "description": "The runtime they run on, as its built-in agent or the agent that\nreports to its starter their `new` names; absent for rho's own loop,\nwhich the daemon never reports as `rho`. A client reads `rho` as\nabsent, and shows `Unknown`, a runtime a newer daemon knows, as chosen\nbut not one it can offer."
         }
       },
       "type": "object"
@@ -33747,7 +33314,7 @@
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
         "agent": {
-          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused.",
           "type": [
             "string",
             "null"
@@ -33761,7 +33328,7 @@
           ]
         },
         "daily_limit": {
-          "description": "The most it runs in 24 hours, from 1 to 1440; absent for the normal\n50. Only a person sets it: a save that names a\n[`TriggersSaveParams::session`] and this is refused, and one without\nthis puts the trigger back to the normal limit. A daemon that does\nnot name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.",
+          "description": "The most it runs in 24 hours, from 1 to 1440; absent for the normal 50.\nOnly a person sets it: a save that names a\n[`TriggersSaveParams::session`] and this is refused, and one without\nthis puts the trigger back to the normal limit.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -34137,7 +33704,7 @@
           "type": "object"
         },
         {
-          "description": "One delivery at a given time or on the first nonempty successful check.\nRequires [`super::DaemonFeature::TriggerOnce`].",
+          "description": "One delivery at a given time or on the first nonempty successful check.",
           "properties": {
             "at": {
               "description": "Unix seconds. Without an interval this is the delivery time;\nwith one it is the first check. Omit to check at setup.",
@@ -34722,7 +34289,7 @@
     "UpdateRestarting": {
       "anyOf": [
         {
-          "description": "It restarts onto the new rho once it has answered, and closes the\nconnection; one it accepted the hello of hears\n[`super::DAEMON_STOPPING`] first, where the daemon names\n[`super::DaemonFeature::StoppingNotice`].",
+          "description": "It restarts onto the new rho once it has answered, and closes the\nconnection; one it accepted the hello of hears\n[`super::DAEMON_STOPPING`] first.",
           "properties": {
             "kind": {
               "const": "now",
@@ -35373,7 +34940,7 @@
           "type": "object"
         },
         {
-          "description": "The machine's rho does not take vouches: it names no\n[`super::DaemonFeature::JoinOnce`].",
+          "description": "The machine's rho does not take vouches.",
           "properties": {
             "kind": {
               "const": "needs_update",

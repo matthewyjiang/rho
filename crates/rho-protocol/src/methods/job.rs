@@ -268,21 +268,16 @@ pub struct JobSummary {
     /// absent for a job with no parent, and for a workflow run's drive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<ChildInfo>,
-    /// When a [`JobKind::Session`] job's last turn ended and a person last
-    /// saw its session since, which say whether it is Done
-    /// ([`super::SessionSeen::ended_unseen`]); empty for other jobs, and
-    /// from a daemon that does not name
-    /// [`super::DaemonFeature::SessionSeen`].
+    /// When a [`JobKind::Session`] job's last turn ended and a person last saw
+    /// its session since, which say whether it is Done
+    /// ([`super::SessionSeen::ended_unseen`]); empty for other jobs.
     #[serde(flatten)]
     pub seen: super::SessionSeen,
     /// Who is behind the turn under way, or the last one, of a
     /// [`JobKind::Session`] job. It may become [`PromptedBy::Person`] while
     /// the turn runs and as it ends, so read it with the end. The turn that
-    /// continues one a restart interrupted keeps that one's. Absent before
-    /// the first turn, for a turn an earlier daemon ran, for other jobs,
-    /// and from a daemon that does not name
-    /// [`super::DaemonFeature::PromptedBy`], which says nothing of who
-    /// prompted.
+    /// continues one a restart interrupted keeps that one's. Absent before the
+    /// first turn and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted_by: Option<PromptedBy>,
     /// What waits for a person on the surfaces of a [`JobKind::Session`]
@@ -562,9 +557,7 @@ pub enum Budget {
     Unknown,
 }
 
-/// Params of [`JOB_LIST`]. A daemon without
-/// [`super::DaemonFeature::JobChanges`] ignores every field and answers
-/// every job once.
+/// Params of [`JOB_LIST`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct JobListParams {

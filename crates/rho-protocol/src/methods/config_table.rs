@@ -37,8 +37,7 @@ pub enum ConfigTable {
     #[serde(rename = "model.favorite_models")]
     FavoriteModels,
     /// `[forges]`, by host; each value says what serves the host, such as
-    /// `{"gh": "gh"}`. Only a daemon that names
-    /// [`super::DaemonFeature::Forges`] knows it.
+    /// `{"gh": "gh"}`.
     #[serde(rename = "forges")]
     Forges,
     /// This machine's model and option defaults by external runtime id.

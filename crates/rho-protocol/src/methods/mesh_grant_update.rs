@@ -16,9 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{LinkGrant, MeshGrantSetParams, PermissionMode};
 
-/// Change only the parts of what a linked machine may do here that the
-/// params name. A daemon serves it once it names
-/// [`super::DaemonFeature::GrantUpdates`].
+/// Change only the parts of what a linked machine may do here that the params
+/// name.
 pub const MESH_GRANT_UPDATE: &str = "rho/mesh/grant/update";
 
 /// Params of [`MESH_GRANT_UPDATE`]: the machine, and each part of its
@@ -32,7 +31,7 @@ pub const MESH_GRANT_UPDATE: &str = "rho/mesh/grant/update";
 /// [`crate::ErrorCode::InvalidParams`]. So is a part the daemon does not
 /// know, as a newer client's narrowing part must never be dropped:
 /// protocol minors may add parts, and a client sends one only to a daemon
-/// that names the feature that added it.
+/// whose protocol is at least the minor that added it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[non_exhaustive]
 pub struct MeshGrantUpdateParams {

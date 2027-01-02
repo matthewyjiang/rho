@@ -2,7 +2,7 @@
 //! protocol method, which [`crate::serve_connection`] calls for each
 //! request a connection reads.
 
-use std::{collections::BTreeSet, future::Future};
+use std::future::Future;
 
 use crate::methods::*;
 use crate::{
@@ -78,12 +78,17 @@ pub trait Service: SettingsService + Send + Sync {
     /// return without waiting.
     fn skewed(&self, client: &ClientInfo, build: &BuildId) -> RestartCost;
 
-    /// What the service does that a daemon of an earlier release may not,
-    /// which every hello's answer names
-    /// ([`crate::HelloResponse::features`]). None by default. It runs in the
+    /// Whether sessions here can have a browser, which every hello's answer
+    /// says ([`crate::HelloResponse::browser`]).
+    fn has_browser(&self) -> bool {
+        false
+    }
+
+    /// Whether the machine sends push notifications now, which every hello's
+    /// answer says ([`crate::HelloResponse::push`]). It runs in the
     /// connection's read loop, so it must return without waiting.
-    fn features(&self) -> BTreeSet<DaemonFeature> {
-        BTreeSet::new()
+    fn has_push(&self) -> bool {
+        false
     }
 
     /// Which daemon this is, which every hello's and status's answer names
@@ -95,12 +100,10 @@ pub trait Service: SettingsService + Send + Sync {
 
     /// How the daemon ends, which each connection whose hello was accepted
     /// tells its client in [`crate::methods::DAEMON_STOPPING`] once the
-    /// `shutdown` future passed to [`crate::serve_connection`] closed it; called
-    /// once per such connection, after its forwarders ended. `None`, the
-    /// default, tells nothing. A service that returns `Some` names
-    /// [`DaemonFeature::StoppingNotice`] in [`Self::features`], so its
-    /// clients know to expect it, and serves [`Self::replace`]. It must
-    /// return without waiting.
+    /// `shutdown` future passed to [`crate::serve_connection`] closed it;
+    /// called once per such connection, after its forwarders ended. `None`,
+    /// the default, tells nothing. A service that returns `Some` serves
+    /// [`Self::replace`]. It must return without waiting.
     fn ending(&self) -> Option<DaemonEnding> {
         None
     }
@@ -127,10 +130,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// Handles `rho/daemon/replace`: begin a graceful shutdown as
     /// [`Self::stop`] does, for a client that has another daemon take this
     /// one's place, which [`Self::ending`] then reports as
-    /// [`DaemonEnding::Replace`]. A service that names
-    /// [`DaemonFeature::StoppingNotice`] must serve it: clients send it only
-    /// to such a daemon. The acknowledgement is written once this resolves,
-    /// and that shutdown does not cancel it.
+    /// [`DaemonEnding::Replace`]. The acknowledgement is written once this
+    /// resolves, and that shutdown does not cancel it.
     fn replace(
         &self,
         params: ReplaceParams,
@@ -171,10 +172,9 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/prompt` as [`Self::prompt_session`] does, sent by
-    /// the session the query names ([`SessionPromptQuery::from`]). By
-    /// default, [`Self::prompt_session`] with the params alone, so the
-    /// prompt's message reads as the person's. A service that marks who
-    /// sent it names [`DaemonFeature::MessageOrigins`] in [`Self::features`].
+    /// the session the query names ([`SessionPromptQuery::from`]). By default,
+    /// [`Self::prompt_session`] with the params alone, so the prompt's message
+    /// reads as the person's.
     ///
     /// # Next major
     ///
@@ -187,9 +187,7 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/prompt_sent`: how `rho/session/prompt` would
-    /// answer a prompt sent again with the key, starting nothing. A service
-    /// that serves it names [`DaemonFeature::PromptRetries`] in
-    /// [`Self::features`].
+    /// answer a prompt sent again with the key, starting nothing.
     fn prompt_sent(
         &self,
         params: SessionPromptSentParams,
@@ -223,11 +221,9 @@ pub trait Service: SettingsService + Send + Sync {
     /// Handles `rho/session/steer` with the full query. By default, refuses
     /// attachments, [`SessionSteerQuery::expected_turn`] and
     /// [`SessionSteerQuery::max_permission_mode`] with
-    /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
-    /// them. Otherwise calls [`Self::steer_session`], ignoring
-    /// [`SessionSteerQuery::from`] and
-    /// [`SessionSteerQuery::idempotency_key`]. A service that takes
-    /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
+    /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping them.
+    /// Otherwise calls [`Self::steer_session`], ignoring
+    /// [`SessionSteerQuery::from`] and [`SessionSteerQuery::idempotency_key`].
     ///
     /// # Next major
     ///
@@ -249,12 +245,10 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_UNSTEER)
     }
 
-    /// Handles `rho/session/answer`: hand the answer to the turn that
-    /// waits for the request, if the request is still open and asks what
-    /// the answer's fingerprint names ([`SessionAnswerParams::fingerprint`]).
-    /// A service that does not check one refuses an answer that carries it,
-    /// and does not name [`DaemonFeature::AnswerFingerprints`] in
-    /// [`Self::features`].
+    /// Handles `rho/session/answer`: hand the answer to the turn that waits
+    /// for the request, if the request is still open and asks what the
+    /// answer's fingerprint names ([`SessionAnswerParams::fingerprint`]). A
+    /// service that does not check one refuses an answer that carries it.
     fn answer_session(
         &self,
         params: SessionAnswerParams,
@@ -518,10 +512,7 @@ pub trait Service: SettingsService + Send + Sync {
     /// the response, then forwards the subscription's events until the
     /// publisher ends it, the client detaches or attaches the session again,
     /// or the connection ends. Events published before this resolves follow
-    /// the response. A service that reads the entry cursor, window or tool
-    /// output deferral names [`DaemonFeature::EntryCursors`],
-    /// [`DaemonFeature::ReplayWindows`] or
-    /// [`DaemonFeature::DeferredToolOutput`] in [`Self::features`].
+    /// the response.
     fn attach_session(
         &self,
         params: SessionAttachParams,
@@ -543,8 +534,7 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Answers `rho/session/history`: a page of the session's saved
-    /// conversation through an entry. A service that serves it names
-    /// [`DaemonFeature::ReplayWindows`] in [`Self::features`].
+    /// conversation through an entry.
     fn session_history(
         &self,
         params: SessionHistoryParams,
@@ -553,9 +543,7 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_HISTORY)
     }
 
-    /// Answers `rho/session/tool_output`: deferred tool output items by ref. A
-    /// service that serves it, and defers tool output where a query asks,
-    /// names [`DaemonFeature::DeferredToolOutput`] in [`Self::features`].
+    /// Answers `rho/session/tool_output`: deferred tool output items by ref.
     fn session_tool_output(
         &self,
         params: SessionToolOutputParams,
@@ -626,8 +614,7 @@ pub trait Service: SettingsService + Send + Sync {
         unsupported(SESSION_MARK)
     }
 
-    /// Handles `rho/session/seen`: a person saw the session. A service that
-    /// serves it names [`DaemonFeature::SessionSeen`] in [`Self::features`].
+    /// Handles `rho/session/seen`: a person saw the session.
     fn see_session(
         &self,
         params: SessionSeenParams,
@@ -652,9 +639,8 @@ pub trait Service: SettingsService + Send + Sync {
     /// Answers a `rho/job/list` that follows the list: every job, published
     /// whole again each time one changes. The connection answers with the
     /// current list, then sends what changed as `rho/job/changed` until it
-    /// lists with `follow` again or ends. `None`, the default, answers
-    /// with [`Self::list_jobs`] once; a service that returns a watch names
-    /// [`DaemonFeature::JobChanges`] in [`Self::features`].
+    /// lists with `follow` again or ends. `None`, the default, answers with
+    /// [`Self::list_jobs`] once.
     fn watch_jobs(&self) -> impl Future<Output = Option<JobWatch>> + Send {
         std::future::ready(None)
     }

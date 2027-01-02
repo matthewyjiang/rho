@@ -362,13 +362,10 @@ pub struct RuntimeInfo {
     pub models: RuntimeModels,
     /// The options a person chooses for a session on it
     /// ([`super::SessionNewParams::runtime_options`]), as its agent offered
-    /// them to the last new session rho opened on it; a session may still
-    /// name the agent's others. A daemon that
-    /// does not name [`super::DaemonFeature::PersonRuntimeOptions`] lists
-    /// every option its agent offered. Absent for rho's own
-    /// loop, which takes none, and for a runtime no session has shown them
-    /// yet, whose sessions then take any option, which their first turn
-    /// checks.
+    /// them to the last new session rho opened on it; a session may still name
+    /// the agent's others. Absent for rho's own loop, which takes none, and
+    /// for a runtime no session has shown them yet, whose sessions then take
+    /// any option, which their first turn checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<SeenRuntimeOptions>,
     /// Whether the runtime ships as a preview: offered like any other, but

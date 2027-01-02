@@ -517,7 +517,7 @@ pub trait HostService: Send + Sync {
         &NoHost
     }
 
-    /// Answers [`GUEST_CREATE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    /// Answers [`GUEST_CREATE`] for a person's frontend.
     fn guest_create(
         &self,
         caller: Caller,
@@ -527,7 +527,7 @@ pub trait HostService: Send + Sync {
         unsupported(GUEST_CREATE)
     }
 
-    /// Answers [`GUEST_STATUS`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    /// Answers [`GUEST_STATUS`] for a person's frontend.
     fn guest_status(
         &self,
         caller: Caller,
@@ -537,7 +537,7 @@ pub trait HostService: Send + Sync {
         unsupported(GUEST_STATUS)
     }
 
-    /// Answers [`GUEST_REVOKE`] for a person's frontend. Requires [`DaemonFeature::GuestHost`].
+    /// Answers [`GUEST_REVOKE`] for a person's frontend.
     fn guest_revoke(
         &self,
         caller: Caller,
@@ -549,8 +549,7 @@ pub trait HostService: Send + Sync {
 
     /// Answers [`GUEST_INSTALL`] for a person's frontend, once the pack is
     /// there and readable, or could not be installed
-    /// ([`ErrorCode::HostCallFailed`]). Requires
-    /// [`DaemonFeature::GuestPackInstall`].
+    /// ([`ErrorCode::HostCallFailed`]).
     fn guest_install(
         &self,
         caller: Caller,

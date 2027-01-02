@@ -1,7 +1,6 @@
 //! A person's frontend reading git repositories on the daemon's machine
 //! ([`GIT_REPOS`], [`GIT_DIFF`]) and cloning one there ([`GIT_CLONE`]), as
-//! rho-ui's scripts did over ssh. A daemon that serves them names
-//! [`super::DaemonFeature::HostGit`].
+//! rho-ui's scripts did over ssh.
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`], runs `git` with the daemon's

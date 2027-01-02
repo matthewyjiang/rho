@@ -2,32 +2,26 @@
 //! replay and live event.
 //!
 //! A client that attaches, observes, or pages history with
-//! [`ToolOutputDeferral`] gets each large `text`, `image`, or `diff` item of
-//! a finished tool call's [`ToolContent`] as a [`ToolContent::Deferred`] in
-//! its place, which names the item by a [`ToolOutputRef`]. It reads the
-//! items it shows with [`SESSION_TOOL_OUTPUT`], as when the user expands the
-//! call. The call's [`super::ToolCallUpdate::display`] and `raw_input` come
-//! as before, so a client draws the call without fetching. A daemon does
-//! this once it names [`super::DaemonFeature::DeferredToolOutput`]; one that
-//! does not ignores the opt-in and sends every item whole.
+//! [`ToolOutputDeferral`] gets each large `text`, `image`, or `diff` item of a
+//! finished tool call's [`ToolContent`] as a [`ToolContent::Deferred`] in its
+//! place, which names the item by a [`ToolOutputRef`]. It reads the items it
+//! shows with [`SESSION_TOOL_OUTPUT`], as when the user expands the call. The
+//! call's [`super::ToolCallUpdate::display`] and `raw_input` come as before,
+//! so a client draws the call without fetching.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{SessionId, ToolContent, ToolOutputRef};
 
-/// Read deferred tool output items by their [`ToolOutputRef`]s, as the
-/// events that deferred them would have carried them. The daemon reads a
-/// session as it follows it: one it has loaded, or one a subagent run under
-/// way writes, from its stream; a saved one from its file, without loading
-/// it, as [`super::SESSION_HISTORY`] does. Before it sends any item, it
-/// looks up every ref asked: one it no longer holds, or does not know, as
-/// from another session, fails the call with
-/// [`crate::ErrorCode::ToolOutputGone`], naming every such ref. Empty
-/// `items` is [`crate::ErrorCode::InvalidParams`]. A daemon that does not
-/// name
-/// [`super::DaemonFeature::DeferredToolOutput`] answers
-/// [`crate::ErrorCode::MethodNotFound`].
+/// Read deferred tool output items by their [`ToolOutputRef`]s, as the events
+/// that deferred them would have carried them. The daemon reads a session as
+/// it follows it: one it has loaded, or one a subagent run under way writes,
+/// from its stream; a saved one from its file, without loading it, as
+/// [`super::SESSION_HISTORY`] does. Before it sends any item, it looks up
+/// every ref asked: one it no longer holds, or does not know, as from another
+/// session, fails the call with [`crate::ErrorCode::ToolOutputGone`], naming
+/// every such ref. Empty `items` is [`crate::ErrorCode::InvalidParams`].
 pub const SESSION_TOOL_OUTPUT: &str = "rho/session/tool_output";
 
 /// Which tool output a subscription or history page leaves for

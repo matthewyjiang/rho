@@ -175,7 +175,6 @@ pub use crate::methods::CredentialStoreKind;
 pub use crate::methods::CredentialStoreStatus;
 pub use crate::methods::Cursor;
 pub use crate::methods::DaemonEnding;
-pub use crate::methods::DaemonFeature;
 pub use crate::methods::DaemonId;
 pub use crate::methods::DaemonIdentity;
 pub use crate::methods::DaemonInfo;

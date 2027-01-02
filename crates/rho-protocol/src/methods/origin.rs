@@ -11,12 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{SessionId, SessionPromptParams};
 
-/// Who wrote a user message, when the person did not. A message without
-/// one is the person's, or comes from a daemon that does not name
-/// [`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,
-/// and fields to each kind: build one with [`Self::session`],
-/// [`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a
-/// kind with `..`.
+/// Who wrote a user message, when the person did not. A message without one is
+/// the person's. Protocol minors may add kinds, and fields to each kind: build
+/// one with [`Self::session`], [`Self::discord`], [`Self::approved_work`] or
+/// [`Self::rho`], and match a kind with `..`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -214,39 +212,33 @@ pub struct SessionPromptQuery {
     pub(crate) role: Option<super::ClientRole>,
     #[serde(flatten)]
     pub params: SessionPromptParams,
-    /// The session whose turn sends the prompt, as session control names
-    /// it. `params.author` still decides whether the daemon saves and shows
-    /// the prompt as a user message; `from` decides whose message it is.
-    /// The daemon saves it with the message, marks the message with it
+    /// The session whose turn sends the prompt, as session control names it.
+    /// `params.author` still decides whether the daemon saves and shows the
+    /// prompt as a user message; `from` decides whose message it is. The
+    /// daemon saves it with the message, marks the message with it
     /// ([`super::SessionEventParams::origin`]), and tells the model which
     /// session wrote the message. It takes it as said, as it takes
-    /// [`super::SessionNewParams::parent`], so nothing it grants rests on
-    /// it. A prompt from [`super::PromptAuthor::Client`] saves no message,
-    /// and a daemon that does not name
-    /// [`super::DaemonFeature::MessageOrigins`] ignores `from`.
+    /// [`super::SessionNewParams::parent`], so nothing it grants rests on it.
+    /// A prompt from [`super::PromptAuthor::Client`] saves no message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<SessionId>,
-    /// The session on another machine whose turn sends the prompt, as
-    /// session control names it when it reaches a linked machine. The
-    /// daemon takes it only from the linked machine it names
-    /// ([`crate::Caller::bridge_peer`]), refusing one that names another
-    /// machine with [`crate::ErrorCode::InvalidParams`], and only from
-    /// such a machine: anyone else's is ignored. It then names the
-    /// message's sender as `from` does, with
-    /// [`MessageOrigin::Session::address`], and the turn owes that session
-    /// the notice of its end. A daemon that does not name
-    /// [`super::DaemonFeature::Mesh`] ignores it.
+    /// The session on another machine whose turn sends the prompt, as session
+    /// control names it when it reaches a linked machine. The daemon takes it
+    /// only from the linked machine it names ([`crate::Caller::bridge_peer`]),
+    /// refusing one that names another machine with
+    /// [`crate::ErrorCode::InvalidParams`], and only from such a machine:
+    /// anyone else's is ignored. It then names the message's sender as `from`
+    /// does, with [`MessageOrigin::Session::address`], and the turn owes that
+    /// session the notice of its end.
     ///
     /// NEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<super::SessionAddress>,
     /// Keep the prompt when the session has a turn under way, instead of
-    /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
-    /// it in the session's queue ([`super::SessionQueue`]) before it
-    /// answers, with [`super::SessionPromptResponse::queued`] set. In a
-    /// session with no turn under way, nor a setting still to apply, its
-    /// turn starts at once. A daemon that does not name
-    /// [`super::DaemonFeature::PromptQueue`] ignores it.
+    /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves it
+    /// in the session's queue ([`super::SessionQueue`]) before it answers,
+    /// with [`super::SessionPromptResponse::queued`] set. In a session with no
+    /// turn under way, nor a setting still to apply, its turn starts at once.
     ///
     /// A prompt that starts with a [`super::CommandKind::Slash`] command the
     /// session lists ([`super::SessionOptions::commands`]) is never kept:
@@ -256,17 +248,15 @@ pub struct SessionPromptQuery {
     /// [`Self::steer`] says what a major makes of both.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
-    /// Have the turn under way read the prompt at its next model request, as
-    /// a [`super::SESSION_STEER`] is, instead of leaving it for a turn of its
-    /// own. Only with [`Self::queue`]. For agents this requires
-    /// [`super::DaemonFeature::AgentPromptSteers`] and saves the prompt
-    /// before opening even an idle session. The message is in
-    /// the session's queue ([`super::QueuedMessage::steer`]) until the turn
-    /// read it, which shows as a user message with a steer id. A turn that
-    /// ends without reading it leaves it in the queue, before the messages
-    /// sent without this. So does a session that takes no steers, or a prompt
-    /// with a [`super::ContentBlock::Context`] block. A daemon that does not
-    /// name [`super::DaemonFeature::PromptSteers`] ignores it.
+    /// Have the turn under way read the prompt at its next model request, as a
+    /// [`super::SESSION_STEER`] is, instead of leaving it for a turn of its
+    /// own. Only with [`Self::queue`]. For agents this saves the prompt before
+    /// opening even an idle session. The message is in the session's queue
+    /// ([`super::QueuedMessage::steer`]) until the turn read it, which shows
+    /// as a user message with a steer id. A turn that ends without reading it
+    /// leaves it in the queue, before the messages sent without this. So does
+    /// a session that takes no steers, or a prompt with a
+    /// [`super::ContentBlock::Context`] block.
     ///
     /// NEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -281,9 +271,9 @@ pub struct SessionPromptQuery {
     /// [`MessageOrigin::approved_work`]. It gives no right. The daemon writes
     /// the message itself, from this alone: the prompt's `content` is not
     /// read. It takes it only from a linked machine, as the first prompt of a
-    /// session that machine started, and without [`Self::from_address`]: the turn owes no notice, as that
-    /// machine follows the session. Anyone else's is ignored, as by a daemon
-    /// that does not name [`super::DaemonFeature::LinkedBot`].
+    /// session that machine started, and without [`Self::from_address`]: the
+    /// turn owes no notice, as that machine follows the session. Anyone else's
+    /// is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_bot: Option<Box<super::BotWorkFor>>,
     /// What the person replied or reacted to in a bot’s private chat.
@@ -324,7 +314,6 @@ impl SessionPromptQuery {
         }
     }
 
-    /// Send only to a daemon naming [`super::DaemonFeature::PromptAbout`].
     /// For a reaction the daemon supplies the text, ignoring `content`.
     #[must_use]
     pub fn about(mut self, about: super::PromptAbout) -> Self {

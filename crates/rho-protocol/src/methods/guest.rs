@@ -1,4 +1,4 @@
-//! One temporary share per daemon. Requires `answer` and [`super::DaemonFeature::GuestHost`].
+//! One temporary share per daemon. Requires `answer`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -9,8 +9,7 @@ use super::SessionId;
 pub const GUEST_CREATE: &str = "rho/host/guest/create";
 /// Inspect the installed pack and any current grant, without its secret.
 pub const GUEST_STATUS: &str = "rho/host/guest/status";
-/// Install the pack a share serves, from a Rho UI release. Requires
-/// [`super::DaemonFeature::GuestPackInstall`].
+/// Install the pack a share serves, from a Rho UI release.
 pub const GUEST_INSTALL: &str = "rho/host/guest/install";
 /// End only the named grant, even if called again after another was issued.
 pub const GUEST_REVOKE: &str = "rho/host/guest/revoke";

@@ -10,10 +10,10 @@ use crate::methods::*;
 use crate::{server_codec::unsupported, RpcError};
 
 /// The daemon's answer to [`SESSION_CONTROL_ACT`]. It answers
-/// [`crate::ErrorCode::MethodNotFound`] unless overridden; a daemon that answers
-/// it names [`DaemonFeature::ControlAct`]. An implementor holds the call
-/// to the holder, grant and limits it names, and counts each holder's
-/// sessions across every call it answers, whichever connection made it.
+/// [`crate::ErrorCode::MethodNotFound`] unless overridden. An implementor
+/// holds the call to the holder, grant and limits it names, and counts each
+/// holder's sessions across every call it answers, whichever connection made
+/// it.
 pub trait ControlService: Send + Sync {
     /// Answers `rho/session_control/act`: runs, or with
     /// [`SessionControlActParams::check_only`] only checks, one

@@ -819,27 +819,19 @@ fn a_mode_chosen_for_all_machines_is_agreed_to_here() {
 }
 
 // Covers: turning syncing on waits for a connected machine that hasn't said
-// whether it syncs, not for one whose rho can't, which isn't one to set up
-// next either.
+// whether it syncs, not for one that said it doesn't.
 // Owner: who may sync, as every client reads it.
 #[test]
-fn a_connected_machine_whose_rho_cannot_sync_is_not_waited_for() {
+fn a_connected_machine_is_waited_for_until_it_says_whether_it_syncs() {
     let mut view = view(Vec::new());
     let mac = &mut view.machines.as_mut().unwrap()[0];
     mac.state = LinkState::Online {
         since: 0,
         rtt_ms: None,
     };
-    let next = |view: &View| view.could_join().count();
-    assert_eq!(
-        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
-        (true, 1)
-    );
-    view.setup.needs_update = vec![DaemonId::new(MAC).unwrap()];
-    assert_eq!(
-        (may_yet_tell(&view, /*connecting*/ false), next(&view)),
-        (false, 0)
-    );
+    assert!(may_yet_tell(&view, /*connecting*/ false));
+    view.setup.not_syncing = vec![DaemonId::new(MAC).unwrap()];
+    assert!(!may_yet_tell(&view, /*connecting*/ false));
 }
 
 /// `view` in the seven days in which it can be restored.

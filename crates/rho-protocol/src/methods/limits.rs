@@ -45,7 +45,6 @@ pub struct LimitsReadParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<LimitsSectionId>,
     /// Include this machine's direct providers on a paired connection.
-    /// Only send to a daemon advertising [`super::DaemonFeature::DeviceLimits`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_direct: bool,
 }
