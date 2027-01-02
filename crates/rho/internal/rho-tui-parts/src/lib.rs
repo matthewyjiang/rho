@@ -1,5 +1,9 @@
 //! Terminal parts shared by built-in views. Input targets belong to the paint pass.
-use ratatui::layout::{Position, Rect};
+use ratatui::{
+    layout::{Position, Rect},
+    style::{Color, Style},
+    text::Line,
+};
 
 /// A clickable action must also be reachable from the keyboard. The host
 /// supplies its own shortcut type, including any context needed to reach it.
@@ -38,6 +42,28 @@ impl<T: Action> Hits<T> {
             .rev()
             .find(|(area, _)| area.contains(position))
             .map(|(_, target)| target)
+    }
+}
+
+/// How a selected or hovered row looks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RowFill {
+    pub style: Style,
+    /// The color of dim text, and the one it takes to be read on the fill.
+    pub dim: Option<(Color, Color)>,
+}
+
+impl RowFill {
+    fn recolor(self, line: &mut Line<'_>) {
+        let Some((dim, readable)) = self.dim else {
+            return;
+        };
+        let spans = line.spans.iter_mut().map(|span| &mut span.style);
+        for style in std::iter::once(&mut line.style).chain(spans) {
+            if style.fg == Some(dim) {
+                style.fg = Some(readable);
+            }
+        }
     }
 }
 

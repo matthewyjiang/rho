@@ -3,14 +3,24 @@ use super::{
     active_ansi_color, AnsiColor, BlockColor, Color, Palette, Rgb, Style, Theme, TERMINAL_SAMPLE,
     USER_BACKGROUND_ALPHA,
 };
+use rho_tui_parts::RowFill;
 
 impl Theme {
-    pub(in crate::tui) fn list_selection() -> Style {
-        Style::default().bg(Palette::current().neutral_tool_background.color)
+    pub(in crate::tui) fn list_selection() -> RowFill {
+        Self::row_fill(Palette::current().neutral_tool_background.color)
     }
 
-    /// Half the contrast of the keyboard selection, without changing text ink.
-    pub(in crate::tui) fn list_hover() -> Style {
+    /// The surface's dim ink can be as dark as a fill, or the same color.
+    fn row_fill(background: Color) -> RowFill {
+        let palette = Palette::current();
+        RowFill {
+            style: Style::default().bg(background),
+            dim: Some((palette.dim, palette.panel_dim)),
+        }
+    }
+
+    /// Half the contrast of the keyboard selection.
+    pub(in crate::tui) fn list_hover() -> RowFill {
         let palette = Palette::current();
         let surface = match palette.surface {
             Some(Color::Rgb(r, g, b)) => Some(Rgb::new(r, g, b)),
@@ -21,7 +31,7 @@ impl Theme {
             // The same dark fallback as terminal mode, softened to xterm grey19.
             _ => Color::Indexed(236),
         };
-        Style::default().bg(fill)
+        Self::row_fill(fill)
     }
 
     pub(in crate::tui) fn user_message() -> Style {

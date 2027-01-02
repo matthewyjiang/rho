@@ -71,7 +71,43 @@ impl Rgb {
             blend_channel(self.blue, overlay.blue, alpha),
         )
     }
+
+    /// WCAG's contrast ratio, from 1 to 21.
+    pub(super) fn contrast(self, other: Self) -> f64 {
+        let light = |rgb: Self| {
+            let linear = |channel: u8| {
+                let value = f64::from(channel) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(rgb.red) + 0.7152 * linear(rgb.green) + 0.0722 * linear(rgb.blue) + 0.05
+        };
+        let (one, two) = (light(self), light(other));
+        one.max(two) / one.min(two)
+    }
+
+    /// This ink, moved toward black or white only as far as text on `ground`
+    /// needs to be read.
+    pub(super) fn legible_on(self, ground: Self) -> Self {
+        let (black, white) = (Self::new(0, 0, 0), Self::new(255, 255, 255));
+        let target = if ground.contrast(black) > ground.contrast(white) {
+            black
+        } else {
+            white
+        };
+        // One step is at most eight sRGB levels.
+        (0..=32_u8)
+            .map(|step| self.blend_toward(target, f32::from(step) / 32.0))
+            .find(|ink| ink.contrast(ground) >= TEXT_CONTRAST)
+            .unwrap_or(target)
+    }
 }
+
+/// What WCAG asks of text.
+pub(super) const TEXT_CONTRAST: f64 = 4.5;
 
 fn blend_channel(base: u8, overlay: u8, alpha: f32) -> u8 {
     (base as f32 + (overlay as f32 - base as f32) * alpha).round() as u8
