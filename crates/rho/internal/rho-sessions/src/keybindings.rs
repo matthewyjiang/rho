@@ -123,11 +123,10 @@ impl Default for Keybindings {
 impl Keybindings {
     /// The keys `[keybindings]` takes.
     pub fn names() -> Vec<String> {
-        // Unset by default, and two former names.
-        let unsaved = ["reset_conversation", "open_background", "open_sessions"];
         let saved = toml::Table::try_from(Self::default()).unwrap_or_default();
         let saved = saved.into_iter().map(|(name, _)| name);
-        saved.chain(unsaved.map(str::to_owned)).collect()
+        // Unset by default.
+        saved.chain(["reset_conversation".to_owned()]).collect()
     }
 
     /// Ctrl+Enter fallback for terminals that steal Alt+Enter (Windows Terminal,
@@ -166,8 +165,6 @@ const NEXT_MESSAGE: &str = "next_message";
 
 #[derive(Deserialize, Default)]
 struct PartialKeybindings {
-    // NEXT_MAJOR(config): drop the two aliases, the names `toggle_right_panel`
-    // and `toggle_left_panel` had when each opened one panel.
     reset_conversation: Option<KeyBinding>,
     search_prompt_history: Option<KeyBinding>,
     search_transcript: Option<KeyBinding>,
@@ -179,10 +176,8 @@ struct PartialKeybindings {
     select_card: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
-    #[serde(alias = "open_background")]
     toggle_right_panel: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
-    #[serde(alias = "open_sessions")]
     toggle_left_panel: Option<KeyBinding>,
     narrow_panel: Option<KeyBinding>,
     widen_panel: Option<KeyBinding>,
