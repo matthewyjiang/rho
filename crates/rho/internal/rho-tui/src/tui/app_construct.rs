@@ -94,6 +94,7 @@ impl App {
             credential_store,
             available_auths,
             window: super::window::Window::new(super::host_view::View::Session),
+            panels: Default::default(),
             tasks,
             info_tree_deferred: false,
             spend: Default::default(),

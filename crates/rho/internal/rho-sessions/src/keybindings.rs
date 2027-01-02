@@ -36,21 +36,26 @@ pub struct Keybindings {
     pub toggle_tool_output: KeyBinding,
     /// Cycles cosmetic text streaming while idle or during a turn.
     pub cycle_streaming_mode: KeyBinding,
-    /// Opens the session's background work. Unbound when omitted and the
+    /// Opens the right panel on its last tab, goes to it, or from inside
+    /// closes it. Unbound when omitted and the
     /// Alt+J default is already taken by another binding, so existing
     /// configs keep loading.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub open_background: Option<KeyBinding>,
+    pub toggle_right_panel: Option<KeyBinding>,
     /// Cycles permission modes until Rho exits, queueing during a turn.
     /// Unbound when omitted and the Alt+M default is already taken by
     /// another binding, so existing configs keep loading.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle_permission_mode: Option<KeyBinding>,
-    /// Opens the list of all sessions, and closes it again. Unbound when
+    /// The same for the left panel. Unbound when
     /// omitted and the Ctrl+T default is already taken by another binding,
     /// so existing configs keep loading.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub open_sessions: Option<KeyBinding>,
+    pub toggle_left_panel: Option<KeyBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub narrow_panel: Option<KeyBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widen_panel: Option<KeyBinding>,
     pub insert_newline: KeyBinding,
     /// Queues the composer contents as a follow-up while a turn is running.
     /// Ctrl+Enter is always accepted as a fallback because Windows Terminal,
@@ -97,9 +102,11 @@ impl Default for Keybindings {
             select_card: Some(KeyBinding::alt(KeyCode::Char('o'))),
             toggle_tool_output: KeyBinding::control('o'),
             cycle_streaming_mode: KeyBinding::alt(KeyCode::Char('s')),
-            open_background: Some(KeyBinding::alt(KeyCode::Char('j'))),
+            toggle_right_panel: Some(KeyBinding::alt(KeyCode::Char('j'))),
             cycle_permission_mode: Some(KeyBinding::alt(KeyCode::Char('m'))),
-            open_sessions: Some(KeyBinding::control('t')),
+            toggle_left_panel: Some(KeyBinding::control('t')),
+            narrow_panel: Some(KeyBinding::alt(KeyCode::Char('-'))),
+            widen_panel: Some(KeyBinding::alt(KeyCode::Char('='))),
             insert_newline: KeyBinding::control('j'),
             queue_prompt: KeyBinding::alt(KeyCode::Enter),
             paste_image: KeyBinding::control('v'),
@@ -133,20 +140,8 @@ impl Keybindings {
             .is_some_and(|binding| binding.matches(event))
     }
 
-    pub fn open_background_matches(&self, event: KeyEvent) -> bool {
-        self.open_background
-            .as_ref()
-            .is_some_and(|binding| binding.matches(event))
-    }
-
     pub fn select_card_matches(&self, event: KeyEvent) -> bool {
         self.select_card
-            .as_ref()
-            .is_some_and(|binding| binding.matches(event))
-    }
-
-    pub fn open_sessions_matches(&self, event: KeyEvent) -> bool {
-        self.open_sessions
             .as_ref()
             .is_some_and(|binding| binding.matches(event))
     }
@@ -163,6 +158,8 @@ const NEXT_MESSAGE: &str = "next_message";
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct PartialKeybindings {
+    // NEXT_MAJOR(config): drop the two aliases, the names `toggle_right_panel`
+    // and `toggle_left_panel` had when each opened one panel.
     reset_conversation: Option<KeyBinding>,
     search_prompt_history: Option<KeyBinding>,
     search_transcript: Option<KeyBinding>,
@@ -174,9 +171,13 @@ struct PartialKeybindings {
     select_card: Option<KeyBinding>,
     toggle_tool_output: Option<KeyBinding>,
     cycle_streaming_mode: Option<KeyBinding>,
-    open_background: Option<KeyBinding>,
+    #[serde(alias = "open_background")]
+    toggle_right_panel: Option<KeyBinding>,
     cycle_permission_mode: Option<KeyBinding>,
-    open_sessions: Option<KeyBinding>,
+    #[serde(alias = "open_sessions")]
+    toggle_left_panel: Option<KeyBinding>,
+    narrow_panel: Option<KeyBinding>,
+    widen_panel: Option<KeyBinding>,
     insert_newline: Option<KeyBinding>,
     queue_prompt: Option<KeyBinding>,
     paste_image: Option<KeyBinding>,
@@ -215,14 +216,24 @@ impl<'de> Deserialize<'de> for Keybindings {
                     .or(defaults.cycle_permission_mode),
             ),
             (
-                "open_background",
-                partial.open_background.is_some(),
-                partial.open_background.or(defaults.open_background),
+                "toggle_right_panel",
+                partial.toggle_right_panel.is_some(),
+                partial.toggle_right_panel.or(defaults.toggle_right_panel),
             ),
             (
-                "open_sessions",
-                partial.open_sessions.is_some(),
-                partial.open_sessions.or(defaults.open_sessions),
+                "toggle_left_panel",
+                partial.toggle_left_panel.is_some(),
+                partial.toggle_left_panel.or(defaults.toggle_left_panel),
+            ),
+            (
+                "narrow_panel",
+                partial.narrow_panel.is_some(),
+                partial.narrow_panel.or(defaults.narrow_panel),
+            ),
+            (
+                "widen_panel",
+                partial.widen_panel.is_some(),
+                partial.widen_panel.or(defaults.widen_panel),
             ),
             (
                 "jump_to_top",
@@ -270,9 +281,11 @@ impl<'de> Deserialize<'de> for Keybindings {
             cycle_streaming_mode: partial
                 .cycle_streaming_mode
                 .unwrap_or(defaults.cycle_streaming_mode),
-            open_background: None,
+            toggle_right_panel: None,
             cycle_permission_mode: None,
-            open_sessions: None,
+            toggle_left_panel: None,
+            narrow_panel: None,
+            widen_panel: None,
             insert_newline: partial.insert_newline.unwrap_or(defaults.insert_newline),
             queue_prompt: partial.queue_prompt.unwrap_or(defaults.queue_prompt),
             paste_image: partial.paste_image.unwrap_or(defaults.paste_image),
@@ -325,11 +338,13 @@ impl<'de> Deserialize<'de> for Keybindings {
             newer[at].2 = resolve_optional(name, binding.clone(), explicit, taken_by)
                 .map_err(serde::de::Error::custom)?;
         }
-        let [(.., cycle), (.., background), (.., sessions), (.., top), (.., previous), (.., next), (.., card)] =
+        let [(.., cycle), (.., right_panel), (.., left_panel), (.., narrow_panel), (.., widen_panel), (.., top), (.., previous), (.., next), (.., card)] =
             newer;
         keybindings.cycle_permission_mode = cycle;
-        keybindings.open_background = background;
-        keybindings.open_sessions = sessions;
+        keybindings.toggle_right_panel = right_panel;
+        keybindings.toggle_left_panel = left_panel;
+        keybindings.narrow_panel = narrow_panel;
+        keybindings.widen_panel = widen_panel;
         keybindings.jump_to_top = top;
         keybindings.previous_message = previous;
         keybindings.next_message = next;

@@ -1,10 +1,12 @@
 //! A checklist only wraps again when its content or its width changes.
 use super::{
     panel_text::indented_wrapped_lines,
+    panels::{docked, Kind, Offered, Paint, Panel, Row, Section, Then, View},
     render::wrap_text_lines,
-    right_dock::{Dock, Tab},
+    window::Side,
     App, Theme,
 };
+use crossterm::event::KeyCode;
 use ratatui::{
     style::Modifier,
     text::{Line, Span},
@@ -12,21 +14,91 @@ use ratatui::{
 };
 use rho_sessions::tools::todo::{TodoList, TodoStatus};
 use rho_tui_parts::{Pane, Scroll};
+use std::{borrow::Cow, sync::LazyLock};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Do {
+    Scroll(isize),
+    Page(isize),
+}
+
+static SECTIONS: LazyLock<Vec<Section<Do>>> = LazyLock::new(|| {
+    use Do::*;
+    use KeyCode::*;
+    vec![Section::new(
+        "Todo",
+        [
+            Row::new(
+                [
+                    (Up, Scroll(-1)),
+                    (Down, Scroll(1)),
+                    (Char('j'), Scroll(1)),
+                    (Char('k'), Scroll(-1)),
+                ],
+                "Scroll",
+            ),
+            Row::new([(PageUp, Page(-1)), (PageDown, Page(1))], "Scroll a page"),
+            Row::new(
+                [(Home, Scroll(isize::MIN)), (End, Scroll(isize::MAX))],
+                "Top or bottom",
+            ),
+        ],
+    )]
+});
+
+const NAME: &str = "Todo";
+
+pub(super) const KIND: Kind = Kind {
+    name: Cow::Borrowed(NAME),
+    side: Side::Right,
+    open: |app| {
+        docked(TodoView {
+            list: app.todo_list.clone(),
+            ..TodoView::default()
+        })
+    },
+};
 
 #[derive(Default)]
 pub(super) struct TodoView {
+    list: Option<TodoList>,
     width: usize,
     lines: Vec<Line<'static>>,
-    pub(super) scroll: Scroll,
+    scroll: Scroll,
 }
 
-impl TodoView {
-    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, list: Option<&TodoList>) {
+impl View for TodoView {
+    fn scroll(&mut self) -> &mut Scroll {
+        &mut self.scroll
+    }
+}
+
+impl Panel for TodoView {
+    type Action = Do;
+    type Row = ();
+
+    fn sections(&self) -> &[Section<Do>] {
+        &SECTIONS
+    }
+
+    fn offers(&self, _action: Do) -> bool {
+        true
+    }
+
+    fn act(&mut self, action: Offered<Do>) -> Then {
+        match action.action() {
+            Do::Scroll(by) => self.scroll.by(by),
+            Do::Page(pages) => self.scroll.page(pages),
+        }
+        None
+    }
+
+    fn draw(&mut self, frame: &mut Frame<'_>, pane: &mut Pane, _paint: Paint<'_, Self>) {
         let width = usize::from(pane.body.width);
         let height = usize::from(pane.body.height);
         let mut reveal = None;
         if width != self.width {
-            let (lines, current) = Self::rows(list, width);
+            let (lines, current) = Self::rows(self.list.as_ref(), width);
             self.width = width;
             if self.lines.is_empty() {
                 reveal = current.map(|row| row..row + 1);
@@ -36,7 +108,9 @@ impl TodoView {
         let visible = self.scroll.visible(self.lines.len(), height, reveal);
         pane.lines(frame, &self.lines[visible]);
     }
+}
 
+impl TodoView {
     /// Return the wrapped rows and the first in-progress item's first row for initial focus.
     fn rows(list: Option<&TodoList>, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let Some(list) = list.filter(|list| !list.todos.is_empty()) else {
@@ -86,7 +160,7 @@ impl TodoView {
 
 impl App {
     pub(super) fn execute_todo_command(&mut self) -> anyhow::Result<()> {
-        self.toggle_right(Tab::Todo);
+        self.toggle_panel(NAME);
         Ok(())
     }
 
@@ -95,7 +169,8 @@ impl App {
             return false;
         }
         self.todo_list = list;
-        if let Some(Dock::Todo(view)) = self.window.right_mut() {
+        if let Some(view) = self.window.docked_mut::<TodoView>() {
+            view.list.clone_from(&self.todo_list);
             view.width = 0;
             return true;
         }

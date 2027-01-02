@@ -337,15 +337,7 @@ fn api_key(
                 })?;
             Ok(Some(SecretString::new(key)))
         }
-        ProviderAuthKind::CodexOAuth { .. }
-        | ProviderAuthKind::GithubCopilotDevice { .. }
-        | ProviderAuthKind::XaiOAuth { .. }
-        | ProviderAuthKind::BearerCredential { .. }
-        | ProviderAuthKind::KimiOAuth { .. }
-        | ProviderAuthKind::MetaOAuth { .. }
-        | ProviderAuthKind::OllamaDeviceKey { .. }
-        | ProviderAuthKind::AwsCli { .. }
-        | ProviderAuthKind::Command { .. } => Err(unsupported().into()),
+        _ => Err(unsupported().into()),
     }
 }
 

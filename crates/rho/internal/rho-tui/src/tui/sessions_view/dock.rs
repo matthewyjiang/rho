@@ -1,23 +1,21 @@
 use super::{
+    keys::Do,
     pane::{about_lines, scrolled},
-    Letters, Node, Row, SessionsView,
+    Node, Row, SessionsView,
 };
 use crate::tui::{
+    panels::{Click, Paint, Panel},
     render::{display_width, truncate_one_line},
     session_states::SessionState,
     Theme,
 };
-use crossterm::event::{MouseButton, MouseEventKind};
-use ratatui::{
-    layout::Position,
-    style::{Modifier, Style},
-};
+use ratatui::style::Style;
 use ratatui::{
     layout::Rect,
     text::{Line, Span},
     Frame,
 };
-use rho_tui_parts::{Hits, Pane, Viewport};
+use rho_tui_parts::{Pane, Viewport};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,52 +127,7 @@ impl Node {
     }
 }
 
-#[derive(Debug)]
-pub(in crate::tui) struct DockHits {
-    pub(in crate::tui) area: Rect,
-    targets: Hits<Target>,
-}
-
-#[derive(Debug)]
-enum Target {
-    New,
-    Filter,
-    Row(String),
-}
-
 impl SessionsView {
-    pub(in crate::tui) fn pointer(
-        &mut self,
-        hits: &DockHits,
-        at: Position,
-        kind: MouseEventKind,
-    ) -> bool {
-        let step = crate::tui::HISTORY_MOUSE_SCROLL_LINES as isize;
-        match kind {
-            MouseEventKind::ScrollUp => self.scroll.list.by(-step),
-            MouseEventKind::ScrollDown => self.scroll.list.by(step),
-            MouseEventKind::Down(MouseButton::Left) if self.dialog.is_none() => {
-                match hits.targets.at(at) {
-                    Some(Target::New) => self.begin_new(),
-                    Some(Target::Filter) => self.letters = Letters::Filter,
-                    Some(Target::Row(key)) => {
-                        if let Some(index) = self
-                            .rows
-                            .iter()
-                            .position(|row| self.nodes[row.node].key == *key)
-                        {
-                            self.select_row(index);
-                            return self.open_selected();
-                        }
-                    }
-                    None => {}
-                }
-            }
-            _ => {}
-        }
-        false
-    }
-
     pub(super) fn list_frame(
         &mut self,
         area: Rect,
@@ -206,50 +159,34 @@ impl SessionsView {
         (viewport, detail)
     }
 
-    pub(in crate::tui) fn draw_dock(
+    pub(super) fn draw_list(
         &mut self,
         frame: &mut Frame<'_>,
-        area: Rect,
-        focus: crate::tui::window::Focus,
-        pointer: Option<Position>,
-        now: Instant,
-    ) -> DockHits {
-        let focused = focus == crate::tui::window::Focus::Left;
-        let mut targets = Hits::default();
-        let mut pane = Pane::draw(
-            frame,
-            area,
-            Theme::surface(),
-            Theme::dim().add_modifier(Modifier::DIM),
+        pane: &mut Pane,
+        paint: Paint<'_, Self>,
+    ) {
+        let Paint {
+            focused,
             pointer,
-        );
+            now,
+            clicks,
+        } = paint;
         let width = usize::from(pane.body.width);
-        let title = truncate_one_line(&self.title, width.saturating_sub(8));
-        pane.header(
-            frame,
-            Span::styled(title, Theme::text_strong()),
-            Span::styled("+ New", Theme::warning()),
-            self.dialog.is_none().then_some((&mut targets, Target::New)),
-        );
         let (filter, caret) = if self.dialog.is_none() && self.filter.is_empty() {
             (Line::styled(" / Filter", Theme::dim()), None)
         } else {
             self.top_line(width)
         };
+        let back = self.offers(Do::Back).then_some(Click {
+            row: None,
+            action: Do::Back,
+        });
         pane.field(
             frame,
             filter,
             caret.filter(|_| focused),
-            self.dialog
-                .is_none()
-                .then_some((&mut targets, Target::Filter)),
+            back.map(|back| (&mut *clicks, back)),
         );
-        let mut notice = self.notice_lines(width);
-        if focused {
-            let hint = crate::tui::key_hints::fit(&self.hints(), width.saturating_sub(2));
-            notice.push(Line::styled(format!(" {hint}"), Theme::dim()));
-        }
-        pane.footer(frame, notice);
         if self.rows.is_empty() {
             pane.empty(frame, self.empty_line());
         }
@@ -258,6 +195,7 @@ impl SessionsView {
             self.mark_ask(/*on_screen*/ false, now);
         }
         let selected = self.selected_row();
+        let open = self.dialog.is_none();
         for at in viewport.items.clone() {
             let row = self.rows[at];
             let node = &self.nodes[row.node];
@@ -274,7 +212,7 @@ impl SessionsView {
                     Group::Working => " Working",
                     Group::Recent => " Recent",
                 };
-                viewport.paint::<Target>(
+                viewport.paint::<Click<Self>>(
                     frame,
                     start - 1,
                     vec![Line::styled(label, Theme::dim())],
@@ -299,9 +237,12 @@ impl SessionsView {
                 start,
                 lines,
                 style,
-                Some((&mut targets, Target::Row(node.key.clone()))),
+                open.then(|| {
+                    let row = Some(node.key.clone());
+                    let action = Do::Open;
+                    (&mut *clicks, Click { row, action })
+                }),
             );
         }
-        DockHits { area, targets }
     }
 }

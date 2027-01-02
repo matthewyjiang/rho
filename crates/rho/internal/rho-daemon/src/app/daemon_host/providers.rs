@@ -114,7 +114,7 @@ fn method(descriptor: &ProviderDescriptor, mode: AuthMode) -> (bool, SignInMetho
     // when none is set, as the provider table holds it.
     let method = match (
         descriptor.collects_login_endpoint(),
-        descriptor.runtime.default_api_base(),
+        descriptor.default_api_base(),
     ) {
         (true, Some(endpoint)) => method.with_needs_endpoint().with_default_endpoint(endpoint),
         (true, None) => method.with_needs_endpoint(),
@@ -147,9 +147,7 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
         ProviderAuthKind::MetaOAuth { .. } => ("Subscription", false),
         // Picks a profile of the AWS CLI, signing in to it when needed.
         ProviderAuthKind::AwsCli { .. } => ("AWS login", true),
-        ProviderAuthKind::XaiOAuth { .. }
-        | ProviderAuthKind::KimiOAuth { .. }
-        | ProviderAuthKind::BearerCredential { .. } => ("Account", false),
+        _ => ("Account", false),
     };
     Offer { label, leads }
 }

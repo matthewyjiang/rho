@@ -83,7 +83,7 @@ async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
     let mut app = test_app();
     app.pending.set_queue(queue(&["queued"]));
     app.handle_pending_input_key(key(KeyCode::Char('q'), KeyModifiers::ALT));
-    assert!(app.handle_sessions_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL)));
+    assert!(app.handle_dock_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL)));
 
     assert!(!app.handle_pending_input_key(key(KeyCode::Delete, KeyModifiers::NONE)));
 

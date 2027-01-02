@@ -15,7 +15,7 @@ rho-local-ipc = { path = "../rho-local-ipc" }
 rho-other-agents = { path = "../rho-other-agents" }
 rho-sessions = { path = "../rho-sessions", default-features = false }
 rho-protocol = { version = "1.40.0", path = "../../../rho-protocol" }
-rho-providers = { version = "3.23.1", path = "../../../rho-providers", default-features = false }
+rho-providers = { path = "../../../rho-providers", default-features = false }
 rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
 rho-tools = { version = "2.39.0", path = "../../../rho-tools", package = "rho-agent-tools" }
 anyhow = "1"

@@ -12,7 +12,7 @@ use crate::{
         load_github_copilot_tokens, save_refreshed_tokens, CredentialStore, GitHubCopilotTokens,
     },
     model::ModelError,
-    provider::{self, ProviderId},
+    provider,
 };
 
 pub(crate) const COPILOT_TOKEN_URL: &str = "https://api.github.com/copilot_internal/v2/token";
@@ -429,7 +429,8 @@ fn now_unix_seconds() -> i64 {
 }
 
 fn nonempty_env_copilot_token(store: &dyn CredentialStore) -> Option<String> {
-    let env_var = provider::provider_descriptor_by_id(ProviderId::GithubCopilot)
+    let env_var = provider::provider_descriptor("github-copilot")
+        .expect("GitHub Copilot is built in")
         .default_auth()
         .auth_kind
         .env_var()

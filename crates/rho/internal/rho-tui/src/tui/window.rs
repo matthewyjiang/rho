@@ -99,6 +99,7 @@ impl<V> Window<V> {
 
 use crossterm::event::{MouseButton, MouseEventKind};
 use ratatui::{layout::Rect, style::Style, Frame};
+use rho_sessions::keybindings::{KeyBinding, Keybindings};
 
 // Margins, padding, marker and gap, a 20-cell title, gap, six-cell badge and rule.
 const DEFAULT_LEFT: u16 = 34;
@@ -112,10 +113,36 @@ const MIN_RIGHT: u16 = 44;
 const MIN_CHAT: u16 = 100 - MIN_RIGHT;
 const MIN_MAIN: u16 = 2 * 32 + 2;
 
-#[derive(Clone, Copy)]
-enum Side {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
     Left,
     Right,
+}
+
+impl Side {
+    pub(super) fn focus(self) -> Focus {
+        match self {
+            Self::Left => Focus::Left,
+            Self::Right => Focus::Right,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Resize {
+    Narrow,
+    Widen,
+}
+
+impl Resize {
+    pub(super) fn bindings(keys: &Keybindings) -> impl Iterator<Item = (&KeyBinding, Self)> {
+        [
+            (&keys.narrow_panel, Self::Narrow),
+            (&keys.widen_panel, Self::Widen),
+        ]
+        .into_iter()
+        .filter_map(|(binding, change)| Some((binding.as_ref()?, change)))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -193,12 +220,68 @@ impl<V> Window<V> {
         cols
     }
 
-    pub(super) fn close_left(&mut self) -> Option<V> {
-        if self.focus == Focus::Left {
+    pub(super) fn side_mut(&mut self, side: Side) -> &mut Option<V> {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    pub(super) fn close(&mut self, side: Side) -> Option<V> {
+        if self.focus == side.focus() {
             self.focus = Focus::Main;
         }
         self.capture = None;
-        self.left.take()
+        self.side_mut(side).take()
+    }
+
+    pub(super) fn resize_focused(&mut self, area: Rect, change: Resize) {
+        let cols = self.columns(area);
+        if cols.covers_main() || self.capture.is_some() {
+            return;
+        }
+        let side = match self.focus {
+            Focus::Left => Side::Left,
+            Focus::Right => Side::Right,
+            Focus::Main => return,
+        };
+        let Some((pane, limits, saved)) = self.width_limits(&cols, side) else {
+            return;
+        };
+        let step = match change {
+            Resize::Narrow => -4,
+            Resize::Widen => 4,
+        };
+        let width = pane
+            .width
+            .saturating_add_signed(step)
+            .clamp(*limits.start(), *limits.end());
+        if width != pane.width {
+            *saved = width;
+        }
+    }
+
+    fn width_limits(
+        &mut self,
+        cols: &Columns,
+        side: Side,
+    ) -> Option<(Rect, std::ops::RangeInclusive<u16>, &mut u16)> {
+        match side {
+            Side::Left if !cols.left.is_empty() => {
+                let min = if cols.right.is_empty() {
+                    MIN_MAIN
+                } else {
+                    MIN_CHAT
+                };
+                let max = cols.right.x - cols.left.x - min;
+                Some((cols.left, MIN_LEFT..=max, &mut self.left_width))
+            }
+            Side::Right if !cols.right.is_empty() => {
+                let max = cols.right.right() - cols.left.right() - MIN_CHAT;
+                Some((cols.right, MIN_RIGHT..=max, &mut self.right_width))
+            }
+            Side::Left | Side::Right => None,
+        }
     }
 
     /// Docks act on press. Chat and divider drags own every event through release.
@@ -238,36 +321,23 @@ impl<V> Window<V> {
             }
             _ => return Route::HitTest,
         };
-        let (width, guide, saved) = match side {
-            Side::Left if !cols.left.is_empty() => {
-                let min = if cols.right.is_empty() {
-                    MIN_MAIN
-                } else {
-                    MIN_CHAT
-                };
-                let max = cols.right.x - cols.left.x - min;
-                let width = column
-                    .saturating_sub(cols.left.x)
-                    .saturating_add(1)
-                    .clamp(MIN_LEFT, max);
-                (width, cols.left.x + width - 1, &mut self.left_width)
-            }
-            Side::Right if !cols.right.is_empty() => {
-                let max = cols.right.right() - cols.left.right() - MIN_CHAT;
-                let width = cols
-                    .right
-                    .right()
-                    .saturating_sub(column)
-                    .clamp(MIN_RIGHT, max);
-                (width, cols.right.right() - width, &mut self.right_width)
-            }
-            Side::Left | Side::Right => {
-                self.capture = None;
-                return Route::HitTest;
-            }
+        let Some((pane, limits, saved)) = self.width_limits(cols, side) else {
+            self.capture = None;
+            return Route::HitTest;
+        };
+        let width = match side {
+            Side::Left => column.saturating_sub(pane.x).saturating_add(1),
+            Side::Right => pane.right().saturating_sub(column),
+        }
+        .clamp(*limits.start(), *limits.end());
+        let guide = match side {
+            Side::Left => pane.x + width - 1,
+            Side::Right => pane.right() - width,
         };
         if kind == MouseEventKind::Up(MouseButton::Left) {
-            *saved = width;
+            if width != pane.width {
+                *saved = width;
+            }
             self.capture = None;
         } else {
             self.capture = Some(Capture::Divider(side, guide));

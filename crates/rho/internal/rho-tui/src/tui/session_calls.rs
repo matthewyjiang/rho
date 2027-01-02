@@ -316,14 +316,10 @@ impl App {
             .session_calls
             .count_but(self.info.session.daemon.id())?;
         let label = count.label();
-        let with_key = self.sessions_key().map(|key| format!("{label} · {key}"));
+        let with_key = self
+            .panel_key(super::sessions_view::NAME)
+            .map(|key| format!("{label} · {key}"));
         DividerCaption::new(with_key.into_iter().chain([label]), count.style())
-    }
-
-    /// The key that opens the sessions list, as a person reads it.
-    fn sessions_key(&self) -> Option<String> {
-        let key = self.info.runtime.keybindings.open_sessions.as_ref()?;
-        Some(key.chrome_label())
     }
 }
 

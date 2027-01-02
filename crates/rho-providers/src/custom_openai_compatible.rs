@@ -29,9 +29,8 @@ use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 use super::{
     AuthMode, CatalogConstruction, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec,
-    OpenAiCompatibleApi, ProviderAuthKind, ProviderDescriptor, ProviderId,
-    ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, OPENAI_COMPATIBLE_API_BASE,
-    PROVIDERS,
+    OpenAiCompatibleApi, ProviderAuthKind, ProviderDescriptor, ProviderModelRefreshKind,
+    ProviderModelSource, ProviderRuntime, OPENAI_COMPATIBLE_API_BASE, PROVIDERS,
 };
 
 const CUSTOM_NONE_AUTH: AuthMode = AuthMode {
@@ -84,13 +83,9 @@ fn leak_str(value: String) -> &'static str {
 /// it borrows nothing and its own name is the metadata slug. [`Self::new`]
 /// defaults lookup to slug and the wire API to Chat Completions.
 ///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-providers): mark CustomProviderSpec #[non_exhaustive].
-///
-/// Without it, a field added in a minor breaks a struct literal; build it with
-/// [`Self::new`] and the `with_*` methods until then.
+/// Build it with [`Self::new`] and the `with_*` methods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CustomProviderSpec<'a> {
     pub name: &'a str,
     pub catalog: Option<&'a str>,
@@ -473,7 +468,6 @@ fn intern(
         }])),
     };
     let descriptor = Box::leak(Box::new(ProviderDescriptor {
-        id: ProviderId::OpenAiCompatible,
         runtime: ProviderRuntime::OpenAiCompatible {
             dialect: OpenAiCompatibleDialect::Custom,
             default_api_base: OPENAI_COMPATIBLE_API_BASE,

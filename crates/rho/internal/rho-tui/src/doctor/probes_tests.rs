@@ -39,7 +39,7 @@ fn plan_follows_gate_and_selected_or_configured_hosts() {
     let mut configured = Config::default();
     configured
         .providers
-        .set_endpoint("ollama", rho_providers::provider::OLLAMA_API_BASE)
+        .set_endpoint("ollama", "http://127.0.0.1:11434/v1")
         .unwrap();
     assert_endpoint_then_binaries(&configured, /*active_provider*/ "", "ollama");
 
@@ -117,7 +117,7 @@ fn placeholders_and_results_cover_the_same_rows() {
 fn ollama_endpoint_id() -> DoctorProbeId {
     DoctorProbeId::ProviderEndpoint {
         provider: "ollama".into(),
-        endpoint: rho_providers::provider::OLLAMA_API_BASE.parse().unwrap(),
+        endpoint: "http://127.0.0.1:11434/v1".parse().unwrap(),
     }
 }
 

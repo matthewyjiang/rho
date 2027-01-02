@@ -1,14 +1,17 @@
 use rho_sessions::keybindings::{EditingMode, Keybindings};
 
 use super::{
-    picker::OverlayChrome, App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem,
-    PickerLayout, UiPicker,
+    picker::{OverlayChrome, OverlayShape},
+    window::{Resize, Side},
+    App, ComposerMode, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
 };
 
 pub(super) fn help_picker(keybindings: &Keybindings) -> UiPicker {
     let items = help_items(keybindings);
     UiPicker::dismiss("Keyboard shortcuts", items)
         .with_layout(PickerLayout::Overlay)
+        // Room for a key and its name.
+        .with_overlay_shape(OverlayShape::Viewer)
         .with_overlay_chrome(OverlayChrome {
             nav_label: " KEYS".into(),
             detail_label: Some(" DETAILS".into()),
@@ -77,7 +80,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         ),
         entry(
             cycle_pinned.clone(),
-            "Cycle pinned models",
+            "Next pinned model",
             format!(
                 "Switch to the next pinned model. {cycle_pinned_back} goes backward, where the terminal reports it. Does nothing when no models are pinned. In a model picker, {cycle_pinned} pins or unpins the highlighted model."
             ),
@@ -142,7 +145,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             ),
             (
                 &keybindings.previous_message,
-                "Previous message",
+                "Prior message",
                 "Go to the message you sent before the one at the top of the screen.",
             ),
             (
@@ -234,24 +237,36 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             "Leave insert mode. Normal mode moves with h j k l, w b e, 0 ^ $, f t, gg G; edits with x, d c y plus a motion or iw/aw, dd cc yy, p P, r; and returns to insert with i a I A o O. u undoes. Enter still sends. In normal mode, press Esc twice to stop a running turn.",
         ));
     }
-    if let Some(background) = &keybindings.open_background {
+    for side in Side::BOTH {
+        let Some(toggle) = side.toggle(keybindings) else {
+            continue;
+        };
+        let side_name = match side {
+            Side::Left => "left",
+            Side::Right => "right",
+        };
         items.push(entry(
-            background.chrome_label(),
-            "Background",
-            "Open or close the panel. ← → switch tabs, Esc returns to chat, q closes. Enter opens a process, agent or workflow; s stops it.",
+            toggle.chrome_label(),
+            side.toggle_title(),
+            format!(
+                "Open the {side_name} panel on the tab you used last. Press again to close it. In a panel, ? shows its keys."
+            ),
         ));
     }
-    if let Some(sessions) = &keybindings.open_sessions {
+    let resize: Vec<_> = Resize::bindings(keybindings)
+        .map(|(key, _)| key.chrome_label())
+        .collect();
+    if !resize.is_empty() {
         items.push(entry(
-            sessions.chrome_label(),
-            "Sessions",
-            "Open or close the list of all sessions with their state. Type to filter; Tab, then a letter acts on the selected session.",
+            resize.join("/"),
+            "Resize panel",
+            "Make the focused panel narrower or wider.",
         ));
     }
     if let Some(cycle_permission) = &keybindings.cycle_permission_mode {
         items.push(entry(
             cycle_permission.chrome_label(),
-            "Cycle permission mode",
+            "Permission mode",
             "Cycle Plan → Supervised → Allow edits → Auto → Bypass → Plan until Rho exits. Skip Auto without a configured classifier. During a turn, queue the change for the next turn; repeated presses advance the queued mode. Does not save config.",
         ));
     }
@@ -286,3 +301,7 @@ impl App {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "help_picker_tests.rs"]
+mod tests;

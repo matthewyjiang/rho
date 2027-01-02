@@ -240,8 +240,7 @@ impl App {
 
     /// Keys while the keyboard is on the cards. Scrolling keys are routed
     /// earlier, and no other key does anything, so none edits the message
-    /// or answers a request that waits. Returns false in any other mode, and
-    /// for the key that opens the background list.
+    /// or answers a request that waits. Returns false in any other mode.
     pub(super) fn handle_card_key<B: Backend>(
         &mut self,
         key: KeyEvent,
@@ -254,11 +253,6 @@ impl App {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let keys = &self.info.runtime.keybindings;
-        if keys.open_background_matches(key) {
-            // The message box's own handler opens it.
-            self.leave_cards();
-            return Ok(false);
-        }
         if keys.toggle_tool_output.matches(key) || (plain && key.code == KeyCode::Enter) {
             self.toggle_selected_card();
         } else if keys.select_card_matches(key)

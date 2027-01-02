@@ -300,7 +300,7 @@ pub(super) fn run_stopped(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text("/jobs")?;
         harness.wait_for_text("Needs you", STREAM)?;
         harness.inject_key(&Key::Tab)?;
-        harness.wait_for_text("y once", SETTLE)?;
+        harness.wait_for_text("y allow once", SETTLE)?;
         harness.inject_key(&Key::Char('y'))?;
         harness.wait_for_text_gone("Needs you", STREAM)?;
         harness.inject_key(&Key::Ctrl('t'))?;

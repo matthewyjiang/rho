@@ -252,7 +252,7 @@ impl App {
             BackgroundUpdate::Work(work) => {
                 background.update(work);
                 // What ended may have grown.
-                if self.background_view_mut().is_some() {
+                if self.background_view_open() {
                     self.read_ended_background();
                 }
             }
@@ -265,7 +265,7 @@ impl App {
                 if let Some(id) = WorkId::of(&item) {
                     background.stopping.remove(&id);
                 }
-                if self.background_view_mut().is_some() {
+                if self.background_view_open() {
                     self.say_in_background_view(error);
                 } else {
                     self.notify_status(error);
