@@ -6,9 +6,9 @@
 //! keys. A process or a subagent opens over the list, which is there again
 //! once the person leaves it.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::LazyLock};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -20,22 +20,73 @@ use super::{
     daemon_background::{WorkId, WorkKind, WorkRow, WorkState},
     display_width,
     panel_text::indented_wrapped_lines,
+    panels::{docked, then, Click, Kind, Offered, Paint, Panel, Row, Section, Then, Typing, View},
     process_panel::command_identity,
     process_peek::Listed,
     render::truncate_one_line,
-    right_dock::{Dock, Target},
+    window::Side,
     App, Theme,
 };
 use ratatui::Frame;
 use rho_other_agents::subagent::format_elapsed_secs;
-use rho_tui_parts::{Hits, Pane, Scroll};
+use rho_tui_parts::{Pane, Scroll};
 
-/// What the last key asked of the app, which the view cannot do itself.
-#[derive(Debug)]
-enum Action {
-    Open(WorkRow),
-    Stop(WorkId),
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Do {
+    Step(isize),
+    First,
+    Last,
+    Page(isize),
+    Open,
+    AskToStop,
+    Stop,
+    KeepRunning,
 }
+
+static SECTIONS: LazyLock<Vec<Section<Do>>> = LazyLock::new(|| {
+    use Do::*;
+    use KeyCode::*;
+    vec![
+        Section::new(
+            "Background",
+            [
+                Row::new(
+                    [
+                        (Up, Step(-1)),
+                        (Down, Step(1)),
+                        (Char('j'), Step(1)),
+                        (Char('k'), Step(-1)),
+                    ],
+                    "Select",
+                ),
+                Row::new([(Home, First), (End, Last)], "First or last"),
+                Row::new([(PageUp, Page(-1)), (PageDown, Page(1))], "Scroll a page"),
+                Row::new([(Enter, Open)], "Open").in_footer(2),
+                Row::new([(Char('s'), AskToStop)], "Stop").in_footer(5),
+            ],
+        ),
+        Section::prompts([
+            Row::new([(Enter, Stop)], "Stop").in_footer(5),
+            Row::new([(Esc, KeepRunning)], "Keep running").in_footer(4),
+        ]),
+    ]
+});
+
+const NAME: &str = "Background";
+
+pub(super) const KIND: Kind = Kind {
+    name: Cow::Borrowed(NAME),
+    side: Side::Right,
+    open: |app| {
+        app.read_ended_background();
+        let mut view = BackgroundView::default();
+        view.show(
+            app.background_rows(),
+            app.daemon_rail.background.ended_unread(),
+        );
+        docked(view)
+    },
+};
 
 #[derive(Default)]
 pub(super) struct BackgroundView {
@@ -47,8 +98,7 @@ pub(super) struct BackgroundView {
     confirming: Option<WorkRow>,
     /// Why the last key did nothing, until the next.
     notice: Option<String>,
-    action: Option<Action>,
-    pub(super) scroll: Scroll,
+    scroll: Scroll,
 }
 
 impl BackgroundView {
@@ -92,60 +142,97 @@ impl BackgroundView {
             .filter(|row| row.state.is_running() && row.state != WorkState::Stopping)
     }
 
-    fn select(&mut self, index: usize) {
+    fn select_index(&mut self, index: usize) {
         let last = self.rows.len().saturating_sub(1);
         self.selected = self.rows.get(index.min(last)).map(|row| row.id.clone());
     }
+}
 
-    fn confirm_key(&mut self, key: KeyEvent) -> bool {
-        match (key.modifiers, key.code) {
-            (KeyModifiers::CONTROL, KeyCode::Char('c')) => return false,
-            (_, KeyCode::Enter) => {
-                self.action = self.confirming.take().map(|row| Action::Stop(row.id));
-            }
-            (_, KeyCode::Esc) => self.confirming = None,
-            _ => {}
-        }
-        true
+impl View for BackgroundView {
+    fn scroll(&mut self) -> &mut Scroll {
+        &mut self.scroll
     }
 
-    fn browse_key(&mut self, key: KeyEvent) -> bool {
-        let at = self.selected_index().unwrap_or_default();
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Up | KeyCode::Char('k')) => {
-                self.select(at.saturating_sub(1));
-            }
-            (KeyModifiers::NONE, KeyCode::Down | KeyCode::Char('j')) => self.select(at + 1),
-            (_, KeyCode::Home) => self.select(0),
-            (_, KeyCode::End) => self.select(usize::MAX),
-            (KeyModifiers::NONE, KeyCode::Char('s')) => {
-                self.confirming = self.stoppable().cloned();
-            }
-            (KeyModifiers::NONE, KeyCode::Enter) => {
-                self.action = self.selected_row().cloned().map(Action::Open);
-            }
-            // Close and page keys.
-            _ => return false,
+    fn typing(&self) -> Typing {
+        match self.confirming {
+            Some(_) => Typing::Everything,
+            None => Typing::Nothing,
         }
-        true
+    }
+
+    fn text(&mut self, _key: KeyEvent) {
+        self.notice = None;
+    }
+
+    fn pinned(&self, width: usize) -> Vec<Line<'static>> {
+        if let Some(row) = &self.confirming {
+            let title = truncate_one_line(work_title(row), width.saturating_sub(7));
+            return vec![
+                Line::default(),
+                Line::styled(format!(" Stop {title}?"), Theme::text()),
+            ];
+        }
+        self.notice.as_ref().map_or_else(Vec::new, |notice| {
+            indented_wrapped_lines(notice, 1, width, Theme::warning())
+        })
     }
 }
 
-impl BackgroundView {
-    pub(super) fn footer(&self) -> String {
-        use super::right_dock::TAB_HINTS;
+impl Panel for BackgroundView {
+    type Action = Do;
+    type Row = WorkId;
+
+    fn sections(&self) -> &[Section<Do>] {
+        &SECTIONS
+    }
+
+    fn offers(&self, action: Do) -> bool {
         if self.confirming.is_some() {
-            "Enter stop · Esc cancel · q close".to_owned()
-        } else if self.stoppable().is_some() {
-            format!("s stop  {TAB_HINTS}")
-        } else if self.selected_row().is_some() {
-            format!("Enter open  {TAB_HINTS}")
-        } else {
-            TAB_HINTS.to_owned()
+            return matches!(action, Do::Stop | Do::KeepRunning);
+        }
+        match action {
+            Do::Step(_) | Do::First | Do::Last | Do::Page(_) => true,
+            Do::Open => self.selected_row().is_some(),
+            Do::AskToStop => self.stoppable().is_some(),
+            Do::Stop | Do::KeepRunning => false,
         }
     }
 
-    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, hits: &mut Hits<Target>) {
+    fn act(&mut self, action: Offered<Do>) -> Then {
+        self.notice = None;
+        let at = self.selected_index().unwrap_or_default();
+        match action.action() {
+            Do::Page(pages) => {
+                self.scroll.page(pages);
+                return None;
+            }
+            Do::Step(by) => self.select_index(at.saturating_add_signed(by)),
+            Do::First => self.select_index(0),
+            Do::Last => self.select_index(usize::MAX),
+            Do::Open => {
+                let row = self.selected_row()?.clone();
+                return then(move |app| app.open_background_work(&row));
+            }
+            Do::AskToStop => self.confirming = self.stoppable().cloned(),
+            Do::KeepRunning => self.confirming = None,
+            Do::Stop => {
+                let id = self.confirming.take()?.id;
+                return then(move |app| {
+                    app.stop_background(id);
+                    app.refresh_background_view();
+                });
+            }
+        }
+        self.scroll.follow();
+        None
+    }
+
+    fn select(&mut self, row: WorkId) -> bool {
+        self.selected = Some(row);
+        self.selected_row().is_some()
+    }
+
+    fn draw(&mut self, frame: &mut Frame<'_>, pane: &mut Pane, paint: Paint<'_, Self>) {
         let width = usize::from(pane.body.width);
         if self.rows.is_empty() {
             let empty = if self.loading {
@@ -167,37 +254,15 @@ impl BackgroundView {
             let line = row_line(row, selected == Some(index), width);
             let target = self.confirming.is_none().then(|| {
                 (
-                    &mut *hits,
-                    Target::Work(row.id.clone()),
+                    &mut *paint.clicks,
+                    Click {
+                        row: Some(row.id.clone()),
+                        action: Do::Open,
+                    },
                     Theme::list_hover(),
                 )
             });
             pane.row(frame, y, line, target);
-        }
-    }
-
-    pub(super) fn pinned_lines(&self, width: usize) -> Vec<Line<'static>> {
-        if let Some(row) = &self.confirming {
-            let title = truncate_one_line(work_title(row), width.saturating_sub(7));
-            return vec![
-                Line::default(),
-                Line::styled(format!(" Stop {title}?"), Theme::text()),
-            ];
-        }
-        self.notice.as_ref().map_or_else(Vec::new, |notice| {
-            indented_wrapped_lines(notice, 1, width, Theme::warning())
-        })
-    }
-
-    pub(super) fn key(&mut self, key: KeyEvent) -> bool {
-        self.notice = None;
-        if self.confirming.is_some() {
-            self.confirm_key(key)
-        } else if self.browse_key(key) {
-            self.scroll.follow();
-            true
-        } else {
-            false
         }
     }
 }
@@ -268,15 +333,8 @@ impl WorkRow {
 
 impl App {
     pub(super) fn execute_background_command(&mut self) -> anyhow::Result<()> {
-        self.toggle_right(super::right_dock::Tab::Background);
+        self.toggle_panel(NAME);
         Ok(())
-    }
-
-    pub(super) fn background_view_mut(&mut self) -> Option<&mut BackgroundView> {
-        match self.window.right_mut()? {
-            Dock::Background(view) => Some(view),
-            Dock::Todo(_) => None,
-        }
     }
 
     pub(super) fn refresh_background_view(&mut self) -> bool {
@@ -285,54 +343,28 @@ impl App {
         }
         let rows = self.background_rows();
         let loading = self.daemon_rail.background.ended_unread();
-        self.background_view_mut()
+        self.window
+            .docked_mut::<BackgroundView>()
             .is_some_and(|view| view.show(rows, loading))
     }
 
     pub(super) fn background_view_open(&self) -> bool {
-        matches!(self.window.right(), Some(Dock::Background(_)))
+        self.window.docked::<BackgroundView>().is_some()
     }
 
-    pub(super) fn click_work(&mut self, id: &WorkId) {
-        let Some(view) = self.background_view_mut() else {
-            return;
-        };
-        if view.confirming.is_some() {
-            return;
-        }
-        if let Some(row) = view.rows.iter().find(|row| row.id == *id).cloned() {
-            view.selected = Some(id.clone());
-            self.open_background_work(&row);
-        }
-    }
-
-    /// The key that opens `/background`, as a hint names it.
+    /// What opens `/background`, as a hint names it: the command, while the
+    /// key would open another panel.
     pub(super) fn background_hint(&self) -> Option<String> {
-        let key = self.info.runtime.keybindings.open_background.as_ref()?;
-        Some(key.hint())
+        Some(
+            self.panel_key(NAME)
+                .unwrap_or_else(|| "/background".to_owned()),
+        )
     }
 
     /// Says `notice` in an open `/background`, until its next key.
     pub(super) fn say_in_background_view(&mut self, notice: String) {
-        if let Some(view) = self.background_view_mut() {
+        if let Some(view) = self.window.docked_mut::<BackgroundView>() {
             view.notice = Some(notice);
-        }
-    }
-
-    /// Does what the last key in `/background` asked for.
-    pub(super) fn act_on_background_view(&mut self) {
-        let Some(action) = self
-            .background_view_mut()
-            .and_then(|view| view.action.take())
-        else {
-            return;
-        };
-        match action {
-            Action::Open(row) => self.open_background_work(&row),
-            Action::Stop(id) => {
-                self.stop_background(id);
-                self.refresh_background_view();
-            }
         }
     }
 
@@ -366,9 +398,13 @@ impl App {
                 "could not open workflow: a model turn is running".to_owned(),
             ),
             WorkKind::Workflow => {
-                self.close_right();
+                self.close_side(Side::Right);
                 self.workflow_panel.request_watch(row.id.id.clone());
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "background_view_tests.rs"]
+mod tests;

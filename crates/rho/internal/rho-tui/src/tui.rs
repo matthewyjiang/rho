@@ -100,6 +100,7 @@ mod handoff_need;
 mod line_editor;
 mod line_editor_view;
 mod listed_pull_requests;
+mod panel_host;
 mod panel_overlay;
 mod text_input;
 mod text_links;
@@ -196,6 +197,7 @@ mod palette;
 mod palette_pointer;
 mod panel_pointer;
 mod panel_text;
+mod panels;
 mod paste_burst;
 mod path_links;
 mod pending_input;
@@ -226,7 +228,6 @@ mod render;
 mod rendered_entry;
 mod request_band;
 mod request_focus;
-mod right_dock;
 mod run_lifecycle;
 mod screen_layout;
 mod screen_model;
@@ -631,6 +632,7 @@ struct App {
     credential_store: Arc<dyn CredentialStore>,
     available_auths: Vec<String>,
     window: window::Window<host_view::View>,
+    panels: panels::Panels,
     /// Background task handles; see `background_tasks`.
     tasks: background_tasks::BackgroundTasks,
     /// `/info` opened while a turn was still writing the tree. Start the read

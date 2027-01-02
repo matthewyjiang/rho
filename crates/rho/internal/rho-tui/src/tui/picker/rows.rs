@@ -19,7 +19,7 @@ use crate::tui::{
 /// Widest label column an aligned list row reserves before badge and preview.
 const MAX_LABEL_COLUMN: usize = 60;
 const MIN_LABEL_COLUMN: usize = 12;
-/// Longest badge text a pane-filling nav row shows before truncation.
+/// Longest badge text that a pane-filling nav row shows at its label's cost.
 const NAV_BADGE_CAP: usize = 16;
 
 pub(in crate::tui) fn picker_badge_style(tone: PickerBadgeTone) -> Style {
@@ -285,8 +285,9 @@ fn fill_pane_line(
         .then_some(item.badge.as_ref())
         .flatten()
         .and_then(|badge| {
+            let free = available.saturating_sub(display_width(&item.label) + 1);
             let budget = display_width(&badge.text)
-                .min(NAV_BADGE_CAP)
+                .min(free.max(NAV_BADGE_CAP))
                 .min(available.saturating_sub(2));
             (budget > 0).then(|| (truncate_one_line(&badge.text, budget), badge.tone))
         });

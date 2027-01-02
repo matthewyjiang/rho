@@ -120,7 +120,7 @@ fn what_waits_on_a_surface_calls_once_until_it_is_gone() {
     here.inject_key(&Key::Ctrl('t')).unwrap();
     here.wait_for_text("1 waiting", WAIT).unwrap();
     here.inject_key(&Key::Tab).unwrap();
-    here.wait_for_text("m message", WAIT).unwrap();
+    here.wait_for_text("m send message", WAIT).unwrap();
     here.inject_key(&Key::Char('m')).unwrap();
     here.wait_for_text("Message >", WAIT).unwrap();
     here.inject_key(&Key::Esc).unwrap();

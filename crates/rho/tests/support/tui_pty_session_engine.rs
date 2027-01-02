@@ -111,7 +111,7 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.inject_key(&Key::Ctrl('t')).unwrap();
     tui.wait_for_text("Working", WAIT).unwrap();
     tui.inject_key(&Key::Tab).unwrap();
-    tui.wait_for_text("s stop", WAIT).unwrap();
+    tui.wait_for_text("m send message", WAIT).unwrap();
     tui.type_text("m").unwrap();
     tui.wait_for_text("Enter send", WAIT).unwrap();
     tui.submit_text("/compact please").unwrap();
@@ -132,15 +132,15 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.type_text("m").unwrap();
     tui.wait_for_text("/compact please", WAIT).unwrap();
     tui.inject_key(&Key::Esc).unwrap();
-    tui.wait_for_text("s stop", WAIT).unwrap();
+    tui.wait_for_text("m send message", WAIT).unwrap();
     tui.type_text("r").unwrap();
-    tui.wait_for_text("Enter rename", WAIT).unwrap();
+    tui.wait_for_text("Enter save title", WAIT).unwrap();
     tui.inject_key(&Key::Home).unwrap();
     tui.type_into_field("renamed:").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_screen("the new title in the list", WAIT, |screen| {
         let screen = screen.contents();
-        screen.contains("renamed:") && !screen.contains("Enter rename")
+        screen.contains("renamed:") && !screen.contains("Enter save title")
     })
     .unwrap();
 
@@ -149,7 +149,7 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.inject_key(&Key::Enter).unwrap();
     // Out of the letters, then out of the list.
     tui.inject_key(&Key::Esc).unwrap();
-    tui.wait_for_text("Tab actions", WAIT).unwrap();
+    tui.wait_for_text("Tab more actions", WAIT).unwrap();
     tui.inject_key(&Key::Ctrl('t')).unwrap();
     // The closed list leaves what was not sent in the message box.
     tui.wait_for_text("> /compact please", WAIT).unwrap();

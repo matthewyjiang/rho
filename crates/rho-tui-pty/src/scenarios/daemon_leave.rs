@@ -53,7 +53,7 @@ fn pick(harness: &mut PtyHarness, filter: &str, working: bool) -> Result<()> {
             && !text.contains(if working { "Recent" } else { "Working" })
     })?;
     harness.inject_key(&Key::Enter)?;
-    harness.wait_for_text_gone("Tab actions", SETTLE)
+    harness.wait_for_text_gone("Tab more actions", SETTLE)
 }
 
 /// Kills the TUI once `draft` is on disk, as a crash would.

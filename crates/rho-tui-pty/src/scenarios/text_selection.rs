@@ -250,6 +250,12 @@ pub(super) const TEXT_SELECTION_DRAG_STEPS: &[Step] = &[
         timeout: SETTLE,
     },
     Step::Custom(assert_drag_copy_skips_gutters),
+    // The drag left the keyboard with the chat.
+    Step::Key(crate::keys::Key::Alt('j')),
+    Step::WaitText {
+        text: "? all keys",
+        timeout: SETTLE,
+    },
     Step::Key(crate::keys::Key::Alt('j')),
     Step::WaitTextGone {
         text: "Nothing in the background",

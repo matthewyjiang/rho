@@ -101,11 +101,11 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `tab` | Complete the selected command, skill, or file path, or complete a workspace path in shell mode. When the empty message box suggests your next message in gray, put it in the box to edit or send; the suggestion is never sent by itself |
 | `shift-tab` | Cycle the active model's reasoning levels and save the choice |
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
-| `Ctrl+T` | Open, focus, or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
+| `Ctrl+T` / `Alt+J` | Toggle the left or right [side panel](#side-panels), also during a turn. Configurable as `toggle_left_panel` and `toggle_right_panel` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
 | `Alt+U` | Go to the next part that needs you, then the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui). If none do, go straight to the latest. `tab` and the arrow keys move between controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
-| `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
+| `Alt+-` / `Alt+=` | Make the focused side panel narrower or wider. Configurable as `narrow_panel` and `widen_panel` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
 | `alt-enter` | [Queue](#queue-messages) the composer contents as a message that runs after the current turn; while idle, insert a newline. A [command](#commands) is never queued. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
@@ -251,7 +251,14 @@ Short confirmations and some credential prompts use an inline list instead of a 
 
 `/side` (and `/btw`) uses that same overlay chrome with its own transcript and prompt. `Enter` sends to the aside. `Esc` closes the overlay without cancelling its reply, so you can keep using the main chat while the aside runs in the background. Use `/side` or `/btw` again to return to its transcript and any unsent draft. The aside's prompt edits like the main composer: `Shift+Enter` (or the newline binding) adds lines, word and arrow keys move the caret, Up and Down recall the aside's own earlier prompts, large pastes collapse into a marker, the external editor binding opens the draft, and clicking or dragging places the caret and selects text. The prompt stays pinned below the aside's transcript while the transcript scrolls. `Ctrl+C` clears the aside's prompt first; with an empty prompt, it cancels only the running aside and does nothing when the aside is idle. Up and Down scroll the aside's transcript when the prompt is empty and there is no earlier prompt to recall.
 
-`/background` (or `Alt+J`) and `/todo` open as tabs in a right-hand panel, including while a turn runs or while you have a draft in the message box. On wide terminals the panel docks beside the chat; on narrower layouts only the focused pane shows. Use `←` and `→` (or click a tab) to switch between **Background** and **Todo**. Press `Esc` to return to the chat (keeping the panel open on wide terminals and closing it on narrower ones), or press `q` or click `×` to close the panel. `Alt+J` closes either tab even from the chat, without clearing your draft.
+## Side panels {#side-panels}
+
+The left panel holds [**Sessions**](#all-sessions), the right one [**Background**](/interactive-tui/activity#background-work) and **Todo** as tabs. Both work while a turn runs and while you have a draft in the message box. On wide terminals a panel docks beside the chat; on narrower ones only the focused pane shows.
+
+- `Ctrl+T` toggles the left panel and `Alt+J` the right one. A closed panel opens on the tab you used last. An open one gets the keyboard, or closes if it already has it. `/sessions`, `/background`, and `/todo` go straight to their tab.
+- `?` in a panel shows that panel's keys in its place; `Esc` or `?` goes back. Only in a text field, such as a new session's prompt, does `?` type itself. To filter Sessions by a question mark, paste it.
+- `←` and `→` switch tabs on the right, as does a click on a tab.
+- `Esc` returns to the chat. It keeps the panel open where both fit and closes it where they don't. `q` or a click on `×` closes the panel.
 
 ## Login and models
 
@@ -379,7 +386,7 @@ another question or an approval then gets its whole timeout.
 
 ## All sessions {#all-sessions}
 
-`Ctrl+T` opens or focuses **Sessions** from the chat, and closes it from the list. `/sessions` and `/jobs` toggle it with every session on this machine, in any folder, and `/resume` toggles it with only the sessions of this folder and of the worktrees Rho made from it. It works during a turn too. At 100 columns or wider, the list and chat show side by side; in a narrower window, only the focused pane shows. Rows group into **Bots** (including their channels), **Needs you**, **Working** (with queued sessions after active ones), and **Recent** (newest first).
+**Sessions** opens in the left [side panel](#side-panels). `/sessions` and `/jobs` toggle it with every session on this machine, in any folder, and `/resume` toggles it with only the sessions of this folder and of the worktrees Rho made from it. It works during a turn too. At 100 columns or wider, the list and chat show side by side; in a narrower window, only the focused pane shows. Rows group into **Bots** (including their channels), **Needs you**, **Working** (with queued sessions after active ones), and **Recent** (newest first).
 
 | State | Meaning |
 | --- | --- |
@@ -398,7 +405,7 @@ After the title come the project, the pull request, and how long the turn has ru
 | `Right` / `Left` | Unfold or fold what a session started |
 | `Enter` | Open the session and focus the chat (keeping the list docked in a wide window). The TUI moves to its folder. A subagent's run opens read-only in place |
 | `Del` | Delete the session, after `Enter` |
-| `Tab` | Make letters act on the selected session, as below; the footer shows them. `Tab` again selects the next one that needs you |
+| `Tab` | Make letters act on the selected session, as below; the footer shows them. `Tab` again selects the next one that needs you, if there is one |
 | `Esc` | Back out, clear the filter, then return to the chat (keeping the list docked in a wide window; closing it in a narrow one) |
 | `Ctrl+C` | Back out of a field or confirmation, then return to the chat without clearing the filter (keeping the list docked in a wide window; closing it in a narrow one) |
 
@@ -412,7 +419,7 @@ What you were typing [stays with the session you leave](/sessions#leave-a-sessio
 
 ## Activity rail
 
-Live turns, background agents, workflows, and processes hang off a spinner at the bottom of the transcript. Click a row to open it, or press `Alt+J` to list, read, and stop them. Details: [Activity rail](/interactive-tui/activity).
+Live turns, background agents, workflows, and processes hang off a spinner at the bottom of the transcript. Click a row to open it, or run `/background` to list, read, and stop them. Details: [Activity rail](/interactive-tui/activity).
 
 ## Attachments
 

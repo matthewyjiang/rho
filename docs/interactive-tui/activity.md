@@ -12,7 +12,7 @@ While a turn waits to ask a failing provider again, it counts down, as in `rate 
 
 While tools run, the line says what they do, such as `reading 3 files`, `editing files`, or `running a command`; calls of several kinds are only counted, as in `running 2 tools`.
 
-The spinner aggregates parent work and background counts, for example `running a command · 2 agents · 1 process · 1m 12s · Alt+J`. When the parent turn is idle but background work remains, it stays up as `1 process running`, `2 agents working`, or `2 agents · 1 process`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops the key hint first, then elapsed time, then compresses; how many need input goes last.
+The spinner aggregates parent work and background counts, for example `running a command · 2 agents · 1 process · 1m 12s · Alt+J`. The key is the one that opens [Background](#background-work); while that key would open **Todo**, the line names `/background` instead. When the parent turn is idle but background work remains, it stays up as `1 process running`, `2 agents working`, or `2 agents · 1 process`, with no time of its own: each row shows how long its work ran. Once nothing runs, the spinner stops, even while a finished row stays. Agents that wait are counted apart from those that work, such as `1 needs input · 2 agents working · 1 queued`. On narrow widths the label drops the key hint first, then elapsed time, then compresses; how many need input goes last.
 
 The rail shows at most two agent rows and two process rows. An agent that needs an answer gets a row before one that doesn't. In a [daemon](/daemon) session, the agents are its subagents and the sessions it started with the `sessions` tool; both count in `N agents`.
 
@@ -30,11 +30,11 @@ Finished rows show until their result reaches the transcript. The row leaves in 
 
 ## Background work
 
-`Alt+J` or `/background` lists the processes, subagents, and workflow runs of the open session: what runs first, then what ended, newest first, with how it ended (`done`, `exit 3`, `exited` without a code, as after a crash, `failed`, `stopped`, or `ended` when Rho didn't see how). It works during a turn, and also when nothing runs any more. Change the key with [`open_background`](/configuration/full-example). If your `[keybindings]` already use `Alt+J` for something else, that keeps the key.
+`/background` lists the processes, subagents, and workflow runs of the open session: what runs first, then what ended, newest first, with how it ended (`done`, `exit 3`, `exited` without a code, as after a crash, `failed`, `stopped`, or `ended` when Rho didn't see how). It works during a turn, and also when nothing runs any more. It is a tab of the right [side panel](/interactive-tui#side-panels), which `Alt+J` opens on the tab you used last. Change that key with [`toggle_right_panel`](/configuration/full-example). If your `[keybindings]` already use `Alt+J` for something else, that keeps the key.
 
 - `Enter` opens the selected one: a process's output, a subagent's [read-only view](#watch-a-subagent), or a workflow run. A workflow run opens only between turns.
 - `s` asks whether to stop the selected one; `Enter` stops it.
-- `Esc` returns to the chat. `q` closes the panel. `Alt+J` also closes it from the chat.
+- `Esc` returns to the chat. `q` closes the panel. `?` shows all its keys.
 
 A process's output replaces the session until you press `Esc`, and follows new lines while you are at the end. The parent session keeps running. Up, Down, Page Up, Page Down, Home, and End scroll, and `c` copies all of it. Rho can drop a process's output 30 minutes after it ended, sooner once the session has run more than 64 processes, and when the daemon stops; the view then says `output no longer kept`.
 

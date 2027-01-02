@@ -4,18 +4,24 @@ use std::ops::Range;
 
 use ratatui::{layout::Rect, style::Style, text::Line, widgets::Paragraph, Frame};
 
-use crate::Hits;
+use crate::{Action, Hits};
 
 #[derive(Default, Debug)]
 pub struct Scroll {
     top: usize,
     detached: bool,
+    /// The last frame's height.
+    page: usize,
 }
 
 impl Scroll {
     pub fn by(&mut self, lines: isize) {
         self.top = self.top.saturating_add_signed(lines);
         self.detached = true;
+    }
+
+    pub fn page(&mut self, pages: isize) {
+        self.by(pages * self.page.max(1) as isize);
     }
 
     pub fn follow(&mut self) {
@@ -28,6 +34,7 @@ impl Scroll {
         height: usize,
         reveal: Option<Range<usize>>,
     ) -> Range<usize> {
+        self.page = height;
         if let Some(rows) = reveal.filter(|_| !self.detached) {
             self.top = self
                 .top
@@ -107,7 +114,7 @@ impl Viewport {
     }
 
     /// Paint the visible slice and register its actual cells, not the unclipped row.
-    pub fn paint<T>(
+    pub fn paint<T: Action>(
         &self,
         frame: &mut Frame<'_>,
         start: usize,

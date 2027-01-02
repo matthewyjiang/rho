@@ -52,7 +52,7 @@ const ACTIONS_STEPS: &[Step] = &[
     Step::Phase("start"),
     Step::Key(Key::Tab),
     Step::WaitText {
-        text: "n new",
+        text: "n new session",
         timeout: SETTLE,
     },
     Step::Key(Key::Char('n')),
@@ -318,7 +318,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_screen("the turn still running beside the list", SETTLE, |screen| {
             screen.contains_text("+ New")
                 && screen.contains_text("Esc twice to stop")
-                && !screen.contains_text("Tab answer")
+                && !screen.contains_text("Tab answer request")
         })?;
         harness.resize_and_wait_full_repaint(28, 80)?;
         harness.wait_for_text_gone("+ New", SETTLE)?;
@@ -326,12 +326,12 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.resize_and_wait_full_repaint(DEFAULT_SIZE.rows, DEFAULT_SIZE.cols)?;
         harness.wait_for_text("+ New", SETTLE)?;
         harness.inject_key(&Key::Ctrl('t'))?;
-        harness.wait_for_text("Tab answer", SETTLE)?;
+        harness.wait_for_text("Tab answer request", SETTLE)?;
         harness.set_phase("letters_filter_until_tab");
         harness.inject_key(&Key::Char('y'))?;
         harness.wait_for_text("/ y", SETTLE)?;
         harness.inject_key(&Key::Esc)?;
-        harness.wait_for_text("Tab answer", SETTLE)?;
+        harness.wait_for_text("Tab answer request", SETTLE)?;
         ensure!(
             asking(&harness.screen().contents()) == 2,
             "a letter answered an ask before Tab"
@@ -340,11 +340,11 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("answer_one_ask_once");
         harness.inject_key(&Key::Tab)?;
         // The answers show once the ask takes keys.
-        harness.wait_for_text("y once", SETTLE)?;
+        harness.wait_for_text("y allow once", SETTLE)?;
         harness.resize(24, 60)?;
         harness.wait_for_screen("the answers in a narrow footer", SETTLE, |screen| {
             let text = screen.contents();
-            ["y once", "a session", "d deny"]
+            ["y allow once", "a allow for session", "d deny"]
                 .into_iter()
                 .all(|hint| text.contains(hint))
                 // Without room for a pane, the ask is under its row.
@@ -366,7 +366,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         )?;
         harness.inject_key(&Key::Tab)?;
         harness.wait_for_text(ASK, SETTLE)?;
-        harness.wait_for_text("y once", SETTLE)?;
+        harness.wait_for_text("y allow once", SETTLE)?;
         harness.inject_key(&Key::Char('y'))?;
         harness.wait_for_text_gone("Needs you", STREAM)?;
 
@@ -396,7 +396,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_screen("the other project's session", STREAM, |screen| {
             let text = screen.contents();
             text.contains("+ New")
-                && !text.contains("Tab actions")
+                && !text.contains("Tab more actions")
                 && text.contains("fixture tool")
                 && text.contains(OTHER_PROJECT)
         })?;

@@ -9,6 +9,7 @@
 //! waiting, and one the daemon refuses shows as a notice.
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -16,19 +17,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::KeyEvent;
 use rho_protocol::{DetailedSessionSummary, InputRequestId, JobKind, JobSummary, SessionId};
 use tokio::sync::mpsc;
 
 use super::{
-    agent_rail::ChildTarget, daemon_launch::DaemonLaunch, host_view::View,
-    listed_pull_requests::ListedPullRequests, overlay_panel::PanelKeyOutcome,
-    request_focus::KeyHold, session_states::SessionState, App, DefaultTerminal,
+    daemon_launch::DaemonLaunch,
+    listed_pull_requests::ListedPullRequests,
+    panels::{docked, then, Kind, Then},
+    request_focus::KeyHold,
+    session_states::SessionState,
+    window::Side,
+    App, DefaultTerminal,
 };
 use rho_daemon_link::daemon_client::Daemon;
 
 mod dock;
-pub(super) use dock::DockHits;
 mod draw;
 mod keys;
 mod leftovers;
@@ -47,6 +50,14 @@ use nodes::{Node, Sources};
 use reads::{Update, Updates};
 use rows::Row;
 pub(super) use scope::Scope;
+
+pub(super) const NAME: &str = "Sessions";
+
+pub(super) const KIND: Kind = Kind {
+    name: Cow::Borrowed(NAME),
+    side: Side::Left,
+    open: |app| docked(app.list_sessions(Scope::All)),
+};
 
 /// How often the list asks for a session's pull requests: half of the ten
 /// minutes the daemon keeps reading them for, so one late request does not
@@ -128,8 +139,6 @@ pub(super) struct SessionsView {
     /// What the last key could not do, until the next.
     notice: Option<String>,
     scroll: Scroll,
-    /// What the host opens when the keyboard returns to the conversation.
-    opens: Option<ChildTarget>,
     updates: Updates,
     arrived: mpsc::UnboundedReceiver<Update>,
     outlet: Outlet,
@@ -194,7 +203,6 @@ impl SessionsView {
             new_draft: None,
             notice: None,
             scroll: Scroll::default(),
-            opens: None,
             updates,
             arrived,
             outlet,
@@ -585,30 +593,24 @@ impl SessionsView {
             .find(|&at| self.nodes[self.rows[at].node].state == SessionState::NeedsYou)
     }
 
-    fn next_ask(&mut self) {
-        match self.ask_after_selected() {
-            Some(at) => self.select_row(at),
-            None => self.letters = Letters::Filter,
-        }
-    }
-
-    /// Notes what closing the list opens. `false` when the row is of nothing
-    /// that can be opened.
-    fn open_selected(&mut self) -> bool {
-        self.opens = None;
-        let Some(node) = self.selected_node() else {
-            return false;
-        };
-        // Open already: closing the list shows it.
+    /// Opens the selected row's session, once the chat has the keyboard.
+    fn open_selected(&mut self) -> Then {
+        let node = self.selected_node()?;
+        // Open already: the chat shows it.
         if node.here {
-            return true;
+            return then(|app| app.return_to_chat());
         }
         let Some(opens) = node.opens.clone() else {
             self.say("the session that started it is gone");
-            return false;
+            return None;
         };
-        self.opens = Some(opens);
-        true
+        self.leave_drafts();
+        self.filter.clear();
+        self.order();
+        then(|app| {
+            app.sessions_view_opens = Some(opens);
+            app.return_to_chat();
+        })
     }
 }
 
@@ -630,117 +632,39 @@ fn sessions_mark(jobs: &[JobSummary]) -> u64 {
 }
 
 impl App {
+    /// `/sessions` and `/resume`: opens the list, or closes it.
     pub(super) fn open_sessions_view(&mut self, scope: Scope) {
         if self.sessions_view_open() {
-            self.close_sessions();
+            self.toggle_panel(NAME);
             return;
         }
+        let view = self.list_sessions(scope);
+        self.open_panel_as(NAME, view);
+    }
+
+    fn list_sessions(&mut self, scope: Scope) -> SessionsView {
+        // The first list is owed now, not at the rail's next poll.
+        self.owe_daemon_jobs();
         let session = &self.info.session.daemon;
         // One that was stopped stays so: only opening a session starts it.
         let daemon = Arc::new(Daemon::for_frontend_if_running());
-        let view = SessionsView::new(
+        SessionsView::new(
             scope,
             daemon,
             session.id().map(SessionId::new),
             session.launch().clone(),
             self.sessions_leftovers.outlet(),
-        );
-        self.window.show(View::Sessions(Box::new(view)));
-        // The first list is owed now, not at the rail's next poll.
-        self.owe_daemon_jobs();
-    }
-
-    pub(super) fn return_to_chat(&mut self) {
-        if matches!(
-            self.input_ui.pointer_map(),
-            Some(super::pointer_map::PointerMap::Sessions(_))
-        ) {
-            self.close_sessions();
-            return;
-        }
-        if let Some(view) = self.window.sessions_mut() {
-            self.sessions_view_opens = view.opens.take();
-            if self.sessions_view_opens.is_some() {
-                view.leave_drafts();
-                view.filter.clear();
-                view.order();
-            }
-            view.letters = Letters::Filter;
-            view.mark_ask(/*on_screen*/ false, Instant::now());
-        }
-        self.window.focus = super::window::Focus::Main;
-        self.resume_after_sessions();
-    }
-
-    fn close_sessions(&mut self) {
-        let Some(View::Sessions(mut view)) = self.window.close_left() else {
-            return;
-        };
-        self.input_ui.clear_pointer_map();
-        self.sessions_view_opens = view.opens.take();
-        self.resume_after_sessions();
-        if self.sessions_view_opens.is_none() {
-            self.gate_unstarted_session();
-        }
+        )
     }
 
     pub(super) fn sessions_view_open(&self) -> bool {
-        self.window.left.is_some()
-    }
-
-    /// The key that opens the list from the message box or the cards, and
-    /// closes it.
-    pub(super) fn handle_sessions_key(&mut self, key: KeyEvent) -> bool {
-        if self.window.panel().is_some() {
-            return false;
-        }
-        if self.info.runtime.keybindings.open_sessions_matches(key) {
-            if let View::Sessions(view) = self.window.focused_mut() {
-                if view.holds_text() {
-                    view.say("Enter sends it, Esc goes back");
-                } else {
-                    self.close_sessions();
-                }
-                return true;
-            }
-            if self.input_ui.composer().is_request() {
-                self.put_request_aside();
-            }
-            self.leave_cards();
-            if !self.message_focused() && !matches!(self.window.focused(), View::Right(_)) {
-                return false;
-            }
-            self.flush_pending_paste_burst();
-            if self.sessions_view_open() {
-                self.window.focus = super::window::Focus::Left;
-            } else {
-                self.open_sessions_view(Scope::All);
-            }
-            return true;
-        }
-        let View::Sessions(view) = self.window.focused_mut() else {
-            return false;
-        };
-        match view.key(key) {
-            PanelKeyOutcome::Handled => {}
-            PanelKeyOutcome::Close => self.return_to_chat(),
-            PanelKeyOutcome::Unhandled => {
-                if let Some(id) = view
-                    .selected_node()
-                    .and_then(|node| node.session.as_ref())
-                    .map(ToString::to_string)
-                {
-                    self.copy_text(&id, Instant::now());
-                }
-            }
-        }
-        true
+        self.window.docked::<SessionsView>().is_some()
     }
 
     /// Shows the daemon's `jobs`, or why they could not be read, in an open
     /// list.
     pub(super) fn show_sessions_view(&mut self, jobs: &Result<Vec<JobSummary>, String>) {
-        if let Some(view) = self.window.sessions_mut() {
+        if let Some(view) = self.window.docked_mut::<SessionsView>() {
             let session = &self.info.session.daemon;
             if view.followed.as_ref().map(SessionId::as_str) != session.id() {
                 view.followed = session.id().map(SessionId::new);
