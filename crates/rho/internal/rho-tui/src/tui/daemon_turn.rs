@@ -16,7 +16,7 @@ use std::time::Instant;
 use rho_protocol::{ErrorCode, PromptAuthor, TurnErrorKind, TurnOutcome};
 
 use super::{
-    daemon_failure::DaemonFailure,
+    daemon_failure::{failed, DaemonFailure},
     daemon_prompt,
     daemon_session::{CameBack, PromptNotSent},
     drafts,
@@ -100,7 +100,7 @@ impl App {
         };
         self.show_taken_daemon_views(terminal).await?;
         if let Err(error) = &opened {
-            self.insert_entry(&Entry::Error(format!("{failure}: {error:#}")));
+            self.insert_error_once(failed(failure, error));
         }
         Ok(opened.ok())
     }

@@ -19,6 +19,7 @@ use super::{
 };
 use crate::tui::{
     daemon_events::{DaemonView, LoginUpdate, Rest, TurnState},
+    daemon_failure::failed,
     daemon_requests::DaemonRequests,
     turn_end::TurnEnd,
 };
@@ -204,7 +205,7 @@ impl DaemonSession {
             Ok(reattached) => self.take_back(reattached).views,
             Err(error) => {
                 let row =
-                    DaemonView::Error(format!("could not reattach the daemon session: {error:#}"));
+                    DaemonView::Error(failed("could not reattach the daemon session", &error));
                 self.unfollow(EndedLink::not_reattached(&error, Some(row)))
             }
         }

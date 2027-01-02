@@ -263,6 +263,13 @@ impl App {
         }
     }
 
+    /// Inserts `error`, unless it is the last thing shown.
+    pub(super) fn insert_error_once(&mut self, error: String) {
+        if !matches!(self.chat.last(), Some(Entry::Error(last)) if *last == error) {
+            self.insert_entry(&Entry::Error(error));
+        }
+    }
+
     /// Show ephemeral status feedback.
     ///
     /// Always records the latest status text. Actionable feedback also opens a
