@@ -172,8 +172,8 @@ pub(super) fn kimi_code() -> &'static ProviderLimits {
 // Owner: provider limits conversion
 #[test]
 fn a_files_words_are_one_short_line() {
-    let bar = LimitBar {
-        window: LimitBarWindow::Named("a\nb".into()),
+    let bar = Bar {
+        window: BarWindow::Named("a\nb".into()),
         left: 1.5,
         resets: None,
         note: Some("x".repeat(500)),

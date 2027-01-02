@@ -358,6 +358,15 @@ npm run docs:build    # writes docs/dist and checks old URLs still resolve
 
 It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and each one needs a `title` in its frontmatter. Add a page to the sidebar in `docs/src/nav.ts`. `docs/url-parity.txt` lists every URL the site has served; `docs:build` fails if one stops resolving, so when you move or rename a page, leave a redirect at the old path. Never delete a line from it. Astro caches rendered pages in `docs/node_modules/.astro`; the changelog pages include `crates/*/CHANGELOG.md`, so delete that folder if they look stale after a changelog edit.
 
+### Change what an extension file can say
+
+The types in `crates/rho-script/src/language.rs` describe everything a provider's file can say. Their comments are the text of the [extension reference](/integrations/extension-reference), so write them for extension authors. After a change, write the JSON and the page again; a test fails while they're stale:
+
+```bash
+cargo run -p rho-script --example extension_reference > crates/rho-script/reference/extensions.json
+cargo run -p rho-script --example extension_reference page > docs/integrations/extension-reference.md
+```
+
 ### Regenerate the docs TUI proof plate
 
 Dark and light proof plates are captured from matrix-mode PTY sessions (not

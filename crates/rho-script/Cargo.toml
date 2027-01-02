@@ -9,7 +9,7 @@ repository = "https://github.com/matthewyjiang/rho"
 readme = "README.md"
 keywords = ["agent", "extensions", "rho", "scripting", "starlark"]
 categories = ["development-tools"]
-include = ["/src/**", "/CHANGELOG.md", "/README.md", "/LICENSE"]
+include = ["/src/**", "/reference/**", "/CHANGELOG.md", "/README.md", "/LICENSE"]
 
 # It knows no provider, Git host or command, so of rho's crates it depends only
 # on rho-sdk. scripts/architecture.json enforces that boundary.
@@ -18,6 +18,8 @@ anyhow = "1"
 futures-util = "0.3"
 percent-encoding = "2"
 rho-sdk = { version = "6.17.0", path = "../rho-sdk" }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
 # Scripts build requests, whose fields keep the order they are written in.
 serde_json = { version = "1", features = ["preserve_order"] }
 starlark = "=0.14.3"

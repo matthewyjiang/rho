@@ -1,18 +1,17 @@
 //! What `/limits` shows for a provider whose file reads it: the file says what
 //! to ask the provider and turns its answer into bars. The request is signed
 //! in as a model request is, so the file never sees the key.
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use anyhow::bail;
 use reqwest::{header::ACCEPT, StatusCode};
-use serde::Deserialize;
+use rho_script::Call;
 use serde_json::Value as Json;
-use starlark::{
-    collections::SmallMap,
-    environment::{Globals, GlobalsBuilder},
-    starlark_module,
-    values::{dict::AllocDict, AllocValue, Heap, Value},
-};
+
+pub use rho_script::language::{Bar, BarWindow};
 
 use crate::{
     auth::{
@@ -25,8 +24,8 @@ use crate::{
     providers::{builder::ProviderCredential, openai_compatible::CompatibleAuth},
 };
 
-static GLOBALS: std::sync::LazyLock<Globals> =
-    std::sync::LazyLock::new(|| rho_script::globals(api));
+static GLOBALS: LazyLock<rho_script::Globals> =
+    LazyLock::new(|| rho_script::globals(rho_script::provider));
 
 /// A tripwire, as for the functions of command extensions.
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -40,26 +39,6 @@ pub struct ProviderLimits {
     pub(crate) read: &'static str,
     /// The file's name and text.
     pub(crate) file: (&'static str, &'static str),
-}
-
-/// One bar, in the order the function gave them. It says nothing about looks.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct LimitBar {
-    pub window: LimitBarWindow,
-    /// The share that is left, from 0 to 1.
-    pub left: f64,
-    /// When it starts again, in RFC 3339.
-    pub resets: Option<String>,
-    /// A few words, such as `rate-limited`.
-    pub note: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(untagged)]
-pub enum LimitBarWindow {
-    Seconds(i64),
-    Named(String),
 }
 
 /// A provider's sign-in, for its limits.
@@ -130,7 +109,7 @@ impl ProviderLimits {
 
     /// What the file's function makes of the provider's answer. `None` is a bar
     /// it couldn't read.
-    pub async fn bars(&self, answer: Json) -> anyhow::Result<Vec<Option<LimitBar>>> {
+    pub async fn bars(&self, answer: Json) -> anyhow::Result<Vec<Option<Bar>>> {
         let (name, source) = self.file;
         let ast = rho_script::parse(name, source.to_owned())?;
         let script = Arc::new(rho_script::Script::load_with(ast, &GLOBALS)?);
@@ -140,7 +119,10 @@ impl ProviderLimits {
             Arc::new(|_| Box::pin(async { bail!("a provider's file can't run programs") })),
         );
         match script.ask(question, DEADLINE).await {
-            Ok(bars) => Ok(serde_json::from_str(&bars)?),
+            Ok(bars) => {
+                let bars: Vec<Option<Call<Bar>>> = serde_json::from_str(&bars)?;
+                Ok(bars.into_iter().map(|bar| Some(bar?.0)).collect())
+            }
             Err(rho_script::Unanswered::Broken(error)) => Err(error),
             Err(other) => bail!("{}: {other:?}", self.read),
         }
@@ -158,17 +140,6 @@ impl LimitsLogin {
             | CompatibleAuth::OllamaDevice(_)
             | CompatibleAuth::Command(_) => Json::Null,
         }
-    }
-}
-
-#[starlark_module]
-fn api(builder: &mut GlobalsBuilder) {
-    /// Its fields are checked as [`LimitBar`].
-    fn bar<'v>(
-        #[starlark(kwargs)] fields: SmallMap<String, Value<'v>>,
-        heap: Heap<'v>,
-    ) -> anyhow::Result<Value<'v>> {
-        Ok(AllocDict(fields).alloc_value(heap))
     }
 }
 

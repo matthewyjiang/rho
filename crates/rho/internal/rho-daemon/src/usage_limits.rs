@@ -21,7 +21,7 @@ use {
         CodexTokens, CredentialStore, XaiTokens,
     },
     rho_providers::provider::XAI_TOKENS_ACCOUNT,
-    rho_providers::provider_limits::{LimitBar, LimitBarWindow, LimitsLogin, ProviderLimits},
+    rho_providers::provider_limits::{Bar, BarWindow, LimitsLogin, ProviderLimits},
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
 
@@ -44,7 +44,7 @@ const WORDS_MAX_CHARS: usize = 40;
 
 impl ProviderUsageLimits {
     /// The bars that a provider's file read.
-    fn from_bars(bars: Vec<Option<LimitBar>>) -> Self {
+    fn from_bars(bars: Vec<Option<Bar>>) -> Self {
         let words = |text: String| -> String {
             let clean = text.chars().map(|c| if c.is_control() { ' ' } else { c });
             clean.take(WORDS_MAX_CHARS).collect()
@@ -57,8 +57,8 @@ impl ProviderUsageLimits {
             };
             Some(UsageLimitWindow {
                 label: match bar.window {
-                    LimitBarWindow::Seconds(seconds) => window_label(seconds),
-                    LimitBarWindow::Named(name) => words(name),
+                    BarWindow::Seconds(seconds) => window_label(seconds),
+                    BarWindow::Named(name) => words(name),
                 },
                 remaining_percent: Some((bar.left * 100.0).clamp(0.0, 100.0)),
                 resets_at_unix,

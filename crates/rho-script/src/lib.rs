@@ -1,6 +1,7 @@
 //! Asks a `.star` file's functions something and reads what they return.
 //!
-//! - [`declaration`]: what a file says about itself, read without running it.
+//! - [`read`]: what a file says about itself, without running it. [`language`]
+//!   describes everything it can say.
 //! - [`json`]: JSON in and out of a script, within its limits.
 //! - [`Script`]: a loaded file, whose functions take and return JSON.
 //!
@@ -10,7 +11,11 @@
 pub mod declaration;
 mod functions;
 pub mod json;
+pub mod language;
 mod limits;
+mod reader;
+pub mod reference;
+mod things;
 
 use std::{
     any::Any,
@@ -23,25 +28,27 @@ use futures_util::future::BoxFuture;
 use rho_sdk::CancellationToken;
 use serde_json::{Map, Value as Json};
 use starlark::{
-    environment::{FrozenModule, Globals, GlobalsBuilder, Module},
+    environment::{FrozenModule, GlobalsBuilder, Module},
     eval::Evaluator,
     syntax::Dialect,
     values::structs::AllocStruct,
 };
 
-pub use functions::state;
-use functions::Call;
+pub use functions::{provider, state};
 pub use limits::EngineLimits;
-pub use starlark::syntax::AstModule;
+pub use reader::read;
+pub use starlark::{environment::Globals, syntax::AstModule};
+pub use things::{Call, Function};
 
 static GLOBALS: LazyLock<Globals> = LazyLock::new(|| globals(functions::asked));
 
-/// The functions of a kind of script: Starlark's own, `run` and `json`, and what
-/// `kind` adds.
+/// What a kind of script can use: Starlark's own functions, `run` and `json`,
+/// the fixed choices of [`language`], and what `kind` adds.
 pub fn globals(kind: impl FnOnce(&mut GlobalsBuilder)) -> Globals {
     GlobalsBuilder::standard()
         .with(functions::shared)
         .with(functions::json_api)
+        .with(|builder| language::CHOICES.iter().for_each(|it| it.add_to(builder)))
         .with(kind)
         .build()
 }
@@ -149,6 +156,7 @@ impl Script {
 
     /// [`Self::load`] for a kind of script with functions of its own.
     pub fn load_with(ast: AstModule, globals: &Globals) -> Result<Self> {
+        things::Choice::check(&language::CHOICES, &ast)?;
         let ast = declaration::without(ast)?;
         let until = Instant::now() + LOAD_DEADLINE;
         Module::with_temp_heap(|module| {
@@ -197,7 +205,8 @@ impl Script {
         question: Question,
         cancelled: CancellationToken,
     ) -> Result<String, Unanswered> {
-        let call = Call::new(question.runner, question.state, &question.limits, cancelled);
+        let call =
+            functions::Call::new(question.runner, question.state, &question.limits, cancelled);
         let answer = Module::with_temp_heap(|module| {
             let limits = &question.limits;
             let function = self.0.get(question.function)?;

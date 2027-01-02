@@ -13,12 +13,13 @@ use starlark::{
         list::UnpackList,
         none::{NoneOr, NoneType},
         structs::AllocStruct,
-        Value,
+        Heap, Value,
     },
 };
 
 use crate::{
     json::{from_json_text, to_json_text},
+    things::Thing,
     End, EngineLimits, Ran, Run, Runner, Unanswered,
 };
 
@@ -187,4 +188,22 @@ fn json_members(builder: &mut GlobalsBuilder) {
 
 pub(crate) fn json_api(builder: &mut GlobalsBuilder) {
     builder.namespace("json", json_members);
+}
+
+/// What the functions of a provider's file can call.
+#[starlark_module]
+pub fn provider(builder: &mut GlobalsBuilder) {
+    fn bar<'v>(#[starlark(kwargs)] fields: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        made::<crate::language::Bar>(fields, heap)
+    }
+}
+
+/// A thing that a script makes, once its fields are right.
+fn made<'v, T: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    fields: Value<'v>,
+    heap: Heap<'v>,
+) -> anyhow::Result<Value<'v>> {
+    let most = EngineLimits::default().max_heap_bytes;
+    let fields = serde_json::from_str(&to_json_text(fields, most, None)?)?;
+    Ok(heap.alloc(Thing::of::<T>().call(fields)?))
 }

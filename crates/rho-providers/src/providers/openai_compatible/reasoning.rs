@@ -1,10 +1,12 @@
+use rho_script::language::{Effort, EffortField};
+
 use crate::{
     model::{
         models_dev::ReasoningControl, ModelMetadata, ReasoningCapabilities, ReasoningLevelSet,
         ReasoningRequestSource,
     },
     protocol::openai_chat::{HiddenReasoningRisk, OpenAiReasoning},
-    provider::{DeclaredThinking, Effort, EffortField, ThinkingLevels, UnknownEffortPolicy},
+    provider::{DeclaredThinking, ThinkingLevels, UnknownEffortPolicy},
     reasoning::ReasoningLevel,
 };
 

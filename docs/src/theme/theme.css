@@ -264,6 +264,21 @@ h1#_top:not(.hero__title) {
   color: var(--fg);
   font-weight: 600;
 }
+/* The extension reference: its tables share their column widths, and no name
+   in them breaks. */
+.sl-markdown-content .reference table {
+  table-layout: fixed;
+  min-width: 38rem;
+}
+.sl-markdown-content .reference th:not(:last-child) {
+  width: 26%;
+}
+.sl-markdown-content .reference th:first-child:nth-last-child(2) {
+  width: 40%;
+}
+.sl-markdown-content .reference code {
+  white-space: nowrap;
+}
 .sl-markdown-content pre.mermaid {
   overflow-x: auto;
   display: flex;

@@ -5,7 +5,7 @@ extension(
     description = "Use TypeSafe's Jev decision models with an API key",
     providers = [provider(
         id = "typesafe",
-        format = "system-one",
+        format = Format.SYSTEM_ONE,
         url = "https://api.typesafe.ai/v1",
         catalog = "typesafe",
         logins = [api_key(env = "TYPESAFE_API_KEY")],
