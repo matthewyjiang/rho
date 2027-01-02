@@ -34,7 +34,7 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 static DECLARED: LazyLock<Vec<Declared>> = LazyLock::new(|| {
-    let read = |(name, source): &(&str, &str)| {
+    let read = |(name, source): &(&'static str, &'static str)| {
         read(name, source).unwrap_or_else(|error| panic!("{name}: {error:#}"))
     };
     FILES.iter().flat_map(read).collect()
