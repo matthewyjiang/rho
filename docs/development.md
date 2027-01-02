@@ -224,39 +224,32 @@ each library crate. The app, `rho-coding-agent`, is not published on crates.io
 (`publish = false`), so it may depend on workspace crates that aren't either. A
 published crate may not.
 
-Internal path dependencies use this registry-boundary rule:
+Each crate is built the same way crates.io will build it:
 
-- If every internal dependency's exact workspace version already exists on
-  crates.io (including yanked releases), verify against the registry. Do not
-  path-patch any dependency.
-- If any internal dependency version is not on crates.io yet, path-patch all of
-  them. Path-source crates keep `path =` edges to siblings; patching only the
-  unpublished one could load a second copy of a shared crate such as `rho-sdk`
-  and break type identity. One graph lets a coordinated same-PR version cut
-  package before dependencies are published.
-- crates.io transport or HTTP failures fail the check. A timeout or 500 is not
-  treated as "unpublished".
+- A dependency on another workspace crate comes from crates.io whenever that
+  version already exists there (yanked or not), even if your checkout has newer
+  code under the same version.
+- A dependency whose version is not on crates.io yet comes from your checkout,
+  packaged by Cargo.
+- A failed crates.io lookup fails the check; timeouts and 500 responses are
+  never treated as "unpublished".
 
-This catches the failure mode where a `refactor` moves public symbols into a
-dependency without cutting that dependency's version: local workspace builds
-still pass, but `cargo publish` verification against crates.io does not.
+Because of this, a pull request that uses new APIs from another workspace crate
+must also bump that crate's version and update the version required by its
+dependents. Otherwise the workspace builds locally, but this check fails just as
+a release would. After a major version bump on a crate, its already-published
+dependents still require the old major version, so bump each dependent crate
+that another crate uses alongside it.
 
-`scripts/publish_workspace_crates.sh --dry-run` uses the same patch selector.
-Real publishes never path-patch; they wait for each dependency version to index
-on crates.io first.
+`scripts/publish_workspace_crates.sh --dry-run` resolves dependencies the same
+way. A real publish pulls every dependency from crates.io and waits for each
+crate to appear there before publishing its dependents.
 
-Local checks:
+To run the check:
 
 ```bash
-python3 scripts/crate_publish_prep.py --self-test
 ./scripts/check_crate_publish_prep.sh
 ```
-
-The self-test uses `fixtures/publish-boundary`, where a consumer imports a
-symbol that exists only on the workspace copy of a dependency. Without a
-workspace path patch, verification fails the same way a real crates.io publish
-would.
-
 
 ### Publishing a new crate
 

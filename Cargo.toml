@@ -10,7 +10,7 @@ members = [
     "crates/rho-tools",
     "crates/rho-tui-pty",
 ]
-exclude = ["fixtures/downstream", "fixtures/publish-boundary"]
+exclude = ["fixtures/downstream"]
 resolver = "2"
 
 [workspace.dependencies]

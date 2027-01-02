@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""Decide crates.io path patches for workspace publish verification.
+"""Verify that the library crates can be published as they are.
 
-Release prep must not hide registry-boundary breaks behind workspace path
-patches. Rule:
+`cargo publish --dry-run` builds each crate as crates.io would have it. A
+dependency on another of our crates comes from crates.io when its version is
+there (also when yanked), even if this checkout has newer code under the same
+version. So a crate that uses something its published dependency lacks fails on
+its pull request, and not at the release.
 
-- If every internal dependency's exact workspace version already exists on
-  crates.io (including yanked releases), verify against the registry. Do not
-  path-patch any dependency.
-- If any internal dependency version is not on crates.io yet, path-patch all of
-  them. Path-source crates keep `path =` edges to siblings; patching only the
-  unpublished one could load a second copy of a shared crate such as `rho-sdk`
-  and break type identity. One graph lets a coordinated same-PR cut package
-  before dependencies are published.
-- crates.io transport or HTTP failures fail the check. A timeout or 500 is not
-  treated as "unpublished".
+Only a dependency whose version isn't on crates.io yet comes from this checkout:
+cargo packages it along and builds the crate against that package. One pull
+request can so raise a version and use what is new in it.
+
+crates.io transport or HTTP failures fail the check. A timeout or 500 is not
+treated as "unpublished".
 
 Used by scripts/check_crate_publish_prep.sh and by
 scripts/publish_workspace_crates.sh, which also asks here whether a version is
@@ -32,7 +31,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 
@@ -55,7 +54,6 @@ PUBLISH_CRATES = (
     "rho-providers",
 )
 INTERNAL_PACKAGE_NAMES = frozenset(PUBLISH_CRATES)
-DEFAULT_FIXTURE_ROOT = ROOT / "fixtures" / "publish-boundary"
 
 
 @dataclass(frozen=True)
@@ -65,7 +63,6 @@ class WorkspacePackage:
     name: str
     version: str
     manifest_path: Path
-    package_root: Path
 
 
 @dataclass(frozen=True)
@@ -74,19 +71,6 @@ class InternalDependency:
 
     package_name: str
     version: str
-    package_root: Path
-
-
-@dataclass(frozen=True)
-class PathPatch:
-    """A cargo --config patch.crates-io entry."""
-
-    package_name: str
-    path: Path
-
-    def cargo_config_flag(self, *, relative_to: Path = ROOT) -> str:
-        rel = self.path.resolve().relative_to(relative_to.resolve()).as_posix()
-        return f'patch.crates-io.{self.package_name}.path="{rel}"'
 
 
 class RegistryError(RuntimeError):
@@ -135,7 +119,6 @@ def load_workspace_packages(
             name=name,
             version=version,
             manifest_path=manifest_path,
-            package_root=manifest_path.parent,
         )
     missing = INTERNAL_PACKAGE_NAMES.difference(packages)
     if missing:
@@ -182,7 +165,6 @@ def internal_dependencies_for(
             InternalDependency(
                 package_name=dep_name,
                 version=workspace_dep.version,
-                package_root=Path(dep_path),
             )
         )
     deps.sort(key=lambda item: item.package_name)
@@ -261,7 +243,7 @@ def crates_io_version_available(package_name: str, version: str) -> bool:
     """Return True when crates.io's index lists the exact version.
 
     Yanked releases still count as present: publish verification should see the
-    registry boundary rather than silently path-patching over it.
+    registry boundary rather than silently take the crate from the checkout.
     """
     return version in published_versions(package_name)
 
@@ -321,235 +303,58 @@ def check_usable(package_name: str, version: str) -> None:
     print(f"{crate} is ready for cargo", flush=True)
 
 
-def path_patches_for_dependencies(
-    dependencies: Sequence[InternalDependency],
-    *,
-    version_available: VersionProbe,
-    cache: dict[tuple[str, str], bool] | None = None,
-) -> tuple[PathPatch, ...]:
-    """Choose path patches for dependencies from an availability probe."""
-    availability = cache if cache is not None else {}
-    patches: list[PathPatch] = []
-    for dep in dependencies:
-        key = (dep.package_name, dep.version)
-        if key not in availability:
-            availability[key] = version_available(dep.package_name, dep.version)
-        if availability[key]:
-            continue
-        patches.append(
-            PathPatch(package_name=dep.package_name, path=dep.package_root)
-        )
-    return tuple(patches)
-
-
-def select_path_patches(
+def unpublished_dependencies(
     package_name: str,
     *,
-    metadata: dict[str, object] | None = None,
-    root: Path = ROOT,
-    version_available: VersionProbe | None = None,
-    cache: dict[tuple[str, str], bool] | None = None,
-) -> tuple[PathPatch, ...]:
-    """Return path patches required to verify package_name for publish.
-
-    Published-only graphs stay on crates.io so missing exports fail closed.
-    When any internal dep is unpublished, path-patch them all so path-source
-    crates share one type identity with the consumer.
-    """
-    if metadata is None:
-        metadata = load_metadata(root=root)
-    probe = version_available or crates_io_version_available
-    direct = internal_dependencies_for(package_name, metadata)
-    unpublished = path_patches_for_dependencies(
-        direct,
-        version_available=probe,
-        cache=cache,
-    )
-    if not unpublished:
-        return ()
-    return tuple(
-        PathPatch(package_name=dep.package_name, path=dep.package_root)
-        for dep in direct
-    )
-
-
-def cargo_config_flags(
-    patches: Sequence[PathPatch], *, relative_to: Path = ROOT
+    metadata: dict[str, object],
+    version_available: VersionProbe,
 ) -> tuple[str, ...]:
-    """Expand path patches into cargo --config flag pairs."""
-    flags: list[str] = []
-    for patch in patches:
-        flags.extend(("--config", patch.cargo_config_flag(relative_to=relative_to)))
-    return tuple(flags)
-
-
-def describe_patch_plan(
-    package_name: str, patches: Sequence[PathPatch]
-) -> str:
-    if not patches:
-        return (
-            f"{package_name}: verify internal deps against crates.io "
-            "(no path patches)"
-        )
-    rendered = ", ".join(
-        f"{patch.package_name} -> {patch.path}" for patch in patches
-    )
-    return (
-        f"{package_name}: path-patch unpublished same-cut deps: {rendered}"
+    """The internal dependencies whose workspace version isn't on crates.io."""
+    return tuple(
+        dep.package_name
+        for dep in internal_dependencies_for(package_name, metadata)
+        if not version_available(dep.package_name, dep.version)
     )
 
 
 def verify_package(
     package_name: str,
     *,
-    metadata: dict[str, object] | None = None,
-    root: Path = ROOT,
-    version_available: VersionProbe | None = None,
-    cache: dict[tuple[str, str], bool] | None = None,
+    metadata: dict[str, object],
+    version_available: VersionProbe,
     runner: Callable[..., None] = run,
 ) -> None:
-    """Run cargo publish --dry-run for one package with selective patches."""
-    patches = select_path_patches(
-        package_name,
-        metadata=metadata,
-        root=root,
-        version_available=version_available,
-        cache=cache,
+    """Dry-run the publish of one package with its unpublished dependencies."""
+    unpublished = unpublished_dependencies(
+        package_name, metadata=metadata, version_available=version_available
     )
-    print(describe_patch_plan(package_name, patches), flush=True)
-    command = [
-        "cargo",
-        "publish",
-        "--dry-run",
-        "--locked",
-        "-p",
-        package_name,
-        *cargo_config_flags(patches, relative_to=root),
-    ]
-    runner(*command, cwd=root)
+    if unpublished:
+        names = ", ".join(unpublished)
+        print(
+            f"{package_name}: using local checkout for unpublished deps: {names}",
+            flush=True,
+        )
+    packages = [flag for name in (package_name, *unpublished) for flag in ("-p", name)]
+    runner("cargo", "publish", "--dry-run", "--locked", *packages)
 
 
-def verify_all_packages(
-    *,
-    root: Path = ROOT,
-    version_available: VersionProbe | None = None,
-    runner: Callable[..., None] = run,
-) -> None:
+def verify_all_packages() -> None:
     """Verify every independently released workspace crate."""
-    metadata = load_metadata(root=root)
-    cache: dict[tuple[str, str], bool] = {}
+    metadata = load_metadata()
+    version_available = cache(crates_io_version_available)
     for package_name in PUBLISH_CRATES:
         verify_package(
-            package_name,
-            metadata=metadata,
-            root=root,
-            version_available=version_available,
-            cache=cache,
-            runner=runner,
+            package_name, metadata=metadata, version_available=version_available
         )
     print("Crate publish preparation checks passed", flush=True)
-
-
-def print_cargo_config_flags(package_name: str, *, root: Path = ROOT) -> int:
-    """Print cargo --config flags for package_name, one token per line."""
-    patches = select_path_patches(
-        package_name, root=root, version_available=is_published
-    )
-    print(describe_patch_plan(package_name, patches), file=sys.stderr, flush=True)
-    for flag in cargo_config_flags(patches, relative_to=root):
-        print(flag)
-    return 0
-
-
-def run_boundary_fixture(fixture_root: Path = DEFAULT_FIXTURE_ROOT) -> None:
-    """Prove missing registry exports fail without a workspace path patch.
-
-    Layout under fixture_root:
-
-    - registry/boundary-dep: published-shaped API without EXTRA_SYMBOL
-    - workspace/boundary-dep: same version with EXTRA_SYMBOL
-    - consumer: depends on boundary-dep = \"=0.1.0\" and imports EXTRA_SYMBOL
-    """
-    registry_dep = (fixture_root / "registry" / "boundary-dep").resolve()
-    workspace_dep = (fixture_root / "workspace" / "boundary-dep").resolve()
-    consumer_manifest = (fixture_root / "consumer" / "Cargo.toml").resolve()
-
-    for required in (
-        registry_dep / "Cargo.toml",
-        workspace_dep / "Cargo.toml",
-        consumer_manifest,
-    ):
-        if not required.is_file():
-            raise FileNotFoundError(f"publish-boundary fixture missing {required}")
-
-    def flag_for(dep_path: Path) -> str:
-        rel = dep_path.resolve().relative_to(fixture_root.resolve()).as_posix()
-        return f'patch.crates-io.boundary-dep.path="{rel}"'
-
-    def run_check(dep_path: Path) -> subprocess.CompletedProcess[str]:
-        command = [
-            "cargo",
-            "check",
-            "--manifest-path",
-            str(consumer_manifest),
-            "--config",
-            flag_for(dep_path),
-            "--config",
-            "net.offline=true",
-        ]
-        print(f"+ {' '.join(command)}", flush=True)
-        return subprocess.run(
-            command,
-            cwd=fixture_root,
-            check=False,
-            text=True,
-            capture_output=True,
-        )
-
-    old_api = run_check(registry_dep)
-    if old_api.returncode == 0:
-        raise AssertionError(
-            "expected consumer to fail against registry API surface, but cargo "
-            f"check succeeded\nstdout:\n{old_api.stdout}\nstderr:\n{old_api.stderr}"
-        )
-    combined_old = f"{old_api.stdout}\n{old_api.stderr}"
-    if "EXTRA_SYMBOL" not in combined_old and "unresolved import" not in combined_old:
-        raise AssertionError(
-            "registry-surface failure did not look like a missing export\n"
-            f"stdout:\n{old_api.stdout}\nstderr:\n{old_api.stderr}"
-        )
-
-    new_api = run_check(workspace_dep)
-    if new_api.returncode != 0:
-        raise AssertionError(
-            "expected consumer to succeed against workspace API surface\n"
-            f"stdout:\n{new_api.stdout}\nstderr:\n{new_api.stderr}"
-        )
-
-    dep = InternalDependency(
-        package_name="boundary-dep",
-        version="0.1.0",
-        package_root=workspace_dep,
-    )
-    if path_patches_for_dependencies((dep,), version_available=lambda *_: True):
-        raise AssertionError("published dependency must not receive a path patch")
-    unpublished = path_patches_for_dependencies(
-        (dep,), version_available=lambda *_: False
-    )
-    if unpublished != (PathPatch(package_name="boundary-dep", path=workspace_dep),):
-        raise AssertionError(
-            f"unpublished dependency must receive a path patch, got {unpublished!r}"
-        )
-
-    print("publish-boundary fixture checks passed", flush=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--print-cargo-config",
+        "--unpublished-dependencies",
         metavar="PACKAGE",
-        help="print cargo --config flags for PACKAGE (one token per line)",
+        help="print PACKAGE's internal dependencies that are not on crates.io yet",
     )
     parser.add_argument(
         "--is-published",
@@ -562,17 +367,6 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PACKAGE",
         help="wait until cargo can use PACKAGE's internal dependencies",
     )
-    parser.add_argument(
-        "--self-test",
-        action="store_true",
-        help="run the local publish-boundary fixture checks",
-    )
-    parser.add_argument(
-        "--fixture-root",
-        type=Path,
-        default=DEFAULT_FIXTURE_ROOT,
-        help="fixture directory for --self-test",
-    )
     return parser
 
 
@@ -580,8 +374,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     options = parser.parse_args(argv)
 
-    if options.print_cargo_config:
-        return print_cargo_config_flags(options.print_cargo_config)
+    if options.unpublished_dependencies:
+        for name in unpublished_dependencies(
+            options.unpublished_dependencies,
+            metadata=load_metadata(),
+            version_available=is_published,
+        ):
+            print(name)
+        return 0
 
     if options.is_published:
         print("published" if is_published(*options.is_published) else "unpublished")
@@ -593,10 +393,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             ask_until_answered(
                 partial(check_usable, dep.package_name, dep.version)
             )
-        return 0
-
-    if options.self_test:
-        run_boundary_fixture(options.fixture_root)
         return 0
 
     verify_all_packages()
