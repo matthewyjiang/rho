@@ -170,7 +170,10 @@ impl Active {
         Arc::new(Self {
             home: home.to_owned(),
             cwd: cwd.to_owned(),
-            roots: OnceLock::new(),
+            roots: home
+                .canonicalize()
+                .map(|home| OnceLock::from(Roots::at(home, Some(cwd))))
+                .unwrap_or_default(),
             selection: Mutex::default(),
         })
     }
@@ -182,9 +185,15 @@ impl Active {
         let roots = match self.roots.get() {
             Some(roots) => roots,
             None => {
-                let roots = Roots::new(&self.home, Some(&self.cwd))
-                    .with_context(|| self.home.display().to_string())?;
-                self.roots.get_or_init(|| roots)
+                let home = match self.home.canonicalize() {
+                    Err(error)
+                        if error.kind() == ErrorKind::NotFound && !self.home.is_symlink() =>
+                    {
+                        return Ok(Vec::new())
+                    }
+                    result => result.with_context(|| self.home.display().to_string())?,
+                };
+                self.roots.get_or_init(|| Roots::at(home, Some(&self.cwd)))
             }
         };
         let entries = roots.candidates()?;
@@ -355,6 +364,10 @@ impl Roots {
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
+        Ok(Self::at(home, cwd))
+    }
+
+    fn at(home: PathBuf, cwd: Option<&Path>) -> Self {
         let root = |scope: Scope, dir: PathBuf, key: PathBuf| Root {
             scope,
             dir,
@@ -375,10 +388,10 @@ impl Roots {
                 project_root = Some(project);
             }
         }
-        Ok(Self {
+        Self {
             locations: roots,
             project: project_root,
-        })
+        }
     }
 
     pub(super) fn for_scope(&self, scope: Scope) -> Result<&Root> {

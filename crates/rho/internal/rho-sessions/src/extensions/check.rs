@@ -60,7 +60,7 @@ pub async fn check(path: &Path, command: String, result: CommandResult) -> Resul
             let guard = script.invoke(
                 input.clone(),
                 &text,
-                text != sample.command,
+                /*changed*/ text != sample.command,
                 super::Stage::Guard,
                 deadline.clone(),
             );
