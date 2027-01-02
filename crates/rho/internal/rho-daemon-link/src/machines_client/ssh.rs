@@ -269,6 +269,9 @@ pub(super) fn batch(program: &OsStr) -> Command {
         "BatchMode=yes",
         // Else ssh adds the host's other keys to known_hosts by itself.
         "UpdateHostKeys=no",
+        // A connection that broke without a word ends within 45 s (three
+        // unanswered), rather than at the command's own limit.
+        "ServerAliveInterval=15",
         // No banner, whose text is the host's, among what ssh says.
         "LogLevel=ERROR",
     ] {

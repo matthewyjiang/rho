@@ -248,6 +248,7 @@ pub(super) enum PanelOverlay {
     Spend(Box<super::spend_overlay::SpendOverlay>),
     Triggers(Box<super::triggers_view::TriggersView>),
     PullRequest(Box<super::pull_request_view::PullRequestView>),
+    OlderMachines(Box<super::older_machines::OlderMachinesView>),
 }
 
 impl ComposerMode {

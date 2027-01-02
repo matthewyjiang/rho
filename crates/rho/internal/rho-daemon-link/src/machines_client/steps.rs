@@ -234,7 +234,7 @@ pub async fn unlink_machine(client: &Client, name: &str, id: &DaemonId) -> anyho
         .map_err(|error| could_not(&format!("unlink {name}"), error))
 }
 
-fn remote(host: &str) -> Remote<'_> {
+pub(super) fn remote(host: &str) -> Remote<'_> {
     Remote {
         host,
         rho: None,
@@ -246,11 +246,16 @@ fn other(error: anyhow::Error) -> LinkFailure {
     LinkFailure::Other(error.to_string())
 }
 
-/// The major and minor version of rho on `remote`: `3.11`.
-async fn version(remote: &Remote<'_>) -> Option<String> {
+/// The version of rho on `remote`: `3.11.2`.
+pub(super) async fn full_version(remote: &Remote<'_>) -> Option<String> {
     let output = remote.run("--version", SSH_TIMEOUT, |_| false).await.ok()?;
     let said = String::from_utf8(output.stdout).ok()?;
-    let version = said.split_whitespace().nth(1)?;
+    said.split_whitespace().nth(1).map(str::to_owned)
+}
+
+/// The major and minor version of rho on `remote`: `3.11`.
+async fn version(remote: &Remote<'_>) -> Option<String> {
+    let version = full_version(remote).await?;
     let mut parts = version.split('.');
     let (major, minor) = (parts.next()?, parts.next()?);
     let number = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());

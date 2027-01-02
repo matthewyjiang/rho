@@ -187,6 +187,7 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod older_machines;
 mod older_rows;
 mod overlay_panel;
 mod palette;
@@ -658,6 +659,7 @@ struct App {
     sessions_leftovers: sessions_view::Leftovers,
     /// What the `/machines` pages show.
     machines: machines::MachinesUi,
+    older_machines: older_machines::OlderMachines,
     daemon_options: Option<rho_protocol::SessionOptions>,
     child_sessions: child_sessions::ChildSessions,
     persistent_reasoning: Option<bool>,

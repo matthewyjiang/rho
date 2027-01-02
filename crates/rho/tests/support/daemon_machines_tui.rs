@@ -5,7 +5,9 @@
 use std::fs;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{methods::MeshList, LinkState, LinkedMachine, MeshListParams, PermissionMode};
+use rho_protocol::{
+    methods::MeshList, DaemonId, LinkState, LinkedMachine, MeshListParams, PermissionMode,
+};
 use rho_tui_pty::{write_program, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
 
 use super::{machines::Machine, sessions::DEADLINE};
@@ -48,6 +50,14 @@ shift 2
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("config"), "Host *\n  User me\nHost lab\n").unwrap();
 }
+
+/// A rho older than this one that `rho update` brings to the same releases:
+/// to the beta only from 3.46.
+const OLDER: &str = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+    "3.45.0"
+} else {
+    "3.46.0"
+};
 
 /// The TUI at a terminal on `machine`.
 fn tui(machine: &Machine) -> PtyHarness {
@@ -240,4 +250,78 @@ async fn a_machine_is_linked_and_restricted_and_unlinked_from_the_terminal() {
     lab.said(&["link", &code]).await;
     tokio::task::block_in_place(|| see(&mut tui, "linked workstation and lab"));
     assert_eq!(linked_names(&workstation).await, ["lab", "mac"]);
+}
+
+/// Has `ssh` reach an [`OLDER`] rho on the machine `id`, whatever the host, that
+/// `rho update` brings to 3.47.
+fn ssh_to_an_older_rho(machine: &Machine, id: &DaemonId) {
+    let script = format!(
+        r#"#!/bin/sh
+here=$(dirname "$0")
+echo "ssh $*" >>"$here/calls.log"
+if [ "$1" = -G ]; then printf '%s\n' "user me" "hostname $3.lan"; exit 0; fi
+case "$*" in
+  *"rho machines --json") echo '{{"this_machine":{{"id":"{id}","name":"there"}}}}' ;;
+  *"rho update"*) touch "$here/updated" ;;
+  *"rho --version") if [ -f "$here/updated" ]; then echo "rho 3.47.0"; else echo "rho {OLDER}"; fi ;;
+esac
+"#
+    );
+    write_program(&machine.bin.join("ssh"), &script);
+}
+
+// Covers: the terminal asks by itself about a linked machine whose Rho is too
+// old to connect, and where ssh would go; a stray `Enter` says no, which holds
+// at the next start; a host that is another machine is left alone, and said so;
+// and once it is the right one, Rho there is updated.
+// Owner: interactive TUI, through a real daemon, a stand-in for a bridge of
+// another protocol, and a stand-in ssh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_terminal_offers_once_to_update_linked_machines_too_old_to_connect() {
+    let mac = DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
+    let lab = DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+    let workstation = Machine::start("workstation", &[]).await;
+    let ran_update = || {
+        let calls = workstation.calls();
+        calls.iter().any(|call| call.contains("rho update"))
+    };
+    ssh_to_an_older_rho(&workstation, &mac);
+    workstation.link_another_protocol(&mac, "mac", OLDER).await;
+    let mut first = tui(&workstation);
+    tokio::task::block_in_place(|| {
+        see(&mut first, "Update Rho on mac?");
+        first.inject_key(&Key::Enter).unwrap();
+        first
+            .wait_for_screen(
+                "the page to close",
+                WaitTimeout::secs(DEADLINE.as_secs(), "machines"),
+                |screen| !screen.contents().contains("Update Rho"),
+            )
+            .unwrap();
+        first.kill().unwrap();
+    });
+
+    // Not about mac again; and ssh still goes to mac, not to lab.
+    workstation.link_another_protocol(&lab, "lab", OLDER).await;
+    let mut second = tui(&workstation);
+    tokio::task::block_in_place(|| {
+        see(&mut second, "Update Rho on lab?");
+        see(&mut second, "lab · me@127.0.0.1.lan");
+        second.inject_key(&Key::Up).unwrap();
+        second.inject_key(&Key::Enter).unwrap();
+        see(&mut second, "is a different machine (nothing was changed)");
+        second.kill().unwrap();
+    });
+    assert!(!ran_update(), "{:?}", workstation.calls());
+
+    ssh_to_an_older_rho(&workstation, &lab);
+    let mut third = tui(&workstation);
+    tokio::task::block_in_place(|| {
+        see(&mut third, "Update Rho on lab?");
+        third.inject_key(&Key::Up).unwrap();
+        third.inject_key(&Key::Enter).unwrap();
+        see(&mut third, "lab: updated to Rho 3.47.0");
+        third.kill().unwrap();
+    });
+    assert!(ran_update());
 }

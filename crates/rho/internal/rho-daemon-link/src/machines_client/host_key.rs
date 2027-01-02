@@ -19,7 +19,7 @@
 //!    host that shows another key by then is refused.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
@@ -123,7 +123,7 @@ impl HostKeys {
     }
 
     async fn offered(&self, host: &str) -> Result<Refused, String> {
-        let settings = Settings::read(&self.settings_of(host).await?, &self.home)?;
+        let settings = Settings::read(&settings_of(&self.ssh, host).await?, &self.home)?;
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         if let Some(line) = self.read_key(host, folder.path(), Some(&settings)).await? {
             let listed = self.listed(&line, &settings).await?;
@@ -145,17 +145,6 @@ impl HostKeys {
             .await?
             .ok_or("ssh reached no host key")?;
         Ok(self.listed(&line, &settings).await?.refusal())
-    }
-
-    /// `ssh -G`: the settings ssh would use for `host`.
-    async fn settings_of(&self, host: &str) -> Result<String, String> {
-        let mut command = ssh::without_prompts(&self.ssh);
-        command.args(["-G", "--", host]);
-        let output = run(command, LOCAL_TIMEOUT).await?;
-        if !output.status.success() {
-            return Err("ssh -G failed".to_owned());
-        }
-        String::from_utf8(output.stdout).map_err(|error| error.to_string())
     }
 
     /// The line ssh writes for the key `host` shows, when none of the
@@ -312,12 +301,7 @@ impl Settings {
     /// What `ssh -G` printed, for a person whose files are the default
     /// ones under `home` and who left asking about new hosts to ssh.
     fn read(printed: &str, home: &Path) -> Result<Self, String> {
-        let value = |name: &str| {
-            printed.lines().find_map(|line| {
-                let (key, value) = line.split_once(' ')?;
-                key.eq_ignore_ascii_case(name).then(|| value.trim())
-            })
-        };
+        let value = |name| setting(printed, name);
         if matches!(value("stricthostkeychecking"), Some("yes" | "true")) {
             return Err("StrictHostKeyChecking is yes".to_owned());
         }
@@ -382,6 +366,25 @@ impl Listed {
             Refused::Unverified
         }
     }
+}
+
+/// `ssh -G`: the settings the program `ssh` would use for `host`.
+pub(super) async fn settings_of(ssh: &OsStr, host: &str) -> Result<String, String> {
+    let mut command = ssh::without_prompts(ssh);
+    command.args(["-G", "--", host]);
+    let output = run(command, LOCAL_TIMEOUT).await?;
+    if !output.status.success() {
+        return Err("ssh -G failed".to_owned());
+    }
+    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+}
+
+/// The value of `name` among the settings [`settings_of`] `printed`.
+pub(super) fn setting<'a>(printed: &'a str, name: &str) -> Option<&'a str> {
+    printed.lines().find_map(|line| {
+        let (key, value) = line.split_once(' ')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }
 
 /// Runs `command` for at most `limit`.
