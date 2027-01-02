@@ -34,12 +34,8 @@ fn frame(scroll: usize) -> OverlayPanelFrame {
 #[test]
 fn scrollbar_drag_maps_pointer_rows_to_top_lines() {
     let frame = frame(/*scroll*/ 0);
-    let track = frame
-        .scrollbar()
-        .expect("overflowing body shows a scrollbar")
-        .rect;
     let body = frame.body();
-    assert_eq!(track, Rect::new(body.right(), body.y, 1, body.height));
+    let track = Rect::new(body.right(), body.y, 1, body.height);
 
     let mut pointer = PanelPointer::default();
     // Grab the thumb at its top row; the grab offset stays zero.

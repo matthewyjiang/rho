@@ -296,7 +296,7 @@ impl App {
             .filter(|position| {
                 layout.history_content.contains((*position).into())
                     && !layout.history_scrollbar.is_some_and(|scrollbar| {
-                        scrollbar.contains(position.into())
+                        scrollbar.contains((*position).into())
                             && self.chat.should_render_scrollbar(now)
                     })
             })
