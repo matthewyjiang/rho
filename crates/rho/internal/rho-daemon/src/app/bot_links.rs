@@ -22,6 +22,7 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     let link = links.link(machine).map_err(|why| match why {
         LinkUnavailable::NotLinked(_) | LinkUnavailable::Unlinked { .. } => NoAnswer::Unlinked,
         LinkUnavailable::NeedsUpdate { .. } => NoAnswer::TooOld,
+        LinkUnavailable::NeedsUpdateHere { .. } => NoAnswer::TooOldHere,
         LinkUnavailable::Connecting { .. }
         | LinkUnavailable::NotDialed { .. }
         | LinkUnavailable::Asleep { .. }

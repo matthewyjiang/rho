@@ -1,4 +1,5 @@
 //! Machine and permission labels shared by both frontends.
+use crate::version::this_rho_is_older_than;
 use chrono::{DateTime, FixedOffset};
 use rho_other_agents::paths::shown_folder;
 use rho_protocol::{AwayReason, LinkGrant, LinkState, LinkedMachine, PermissionMode};
@@ -156,6 +157,9 @@ pub fn link_state(state: &LinkState, name: &str, clock: &Clock) -> String {
         LinkState::Asleep { since, .. } => format!("away since {}", clock.moment(*since)),
         LinkState::Unreachable { since } => {
             format!("unreachable since {}", clock.moment(*since))
+        }
+        LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => {
+            format!("needs update here (rho {version} there)")
         }
         LinkState::NeedsUpdate { version } => format!("needs update (rho {version} there)"),
         LinkState::Unlinked { since } => format!(

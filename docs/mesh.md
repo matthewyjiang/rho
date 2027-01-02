@@ -224,7 +224,7 @@ Each machine lists the other as:
 - **connecting**, until the two first connect since the daemon started, the two linked or the other's bridge changed, or a try fails;
 - **asleep since …**, from when it said it was going to sleep, as Rho does on Linux and macOS just before the machine sleeps, or **rho stopped there since …**, when its daemon said it was stopping, until the two connect again, or until it still answers 45 seconds later, as when its goodbye arrived late;
 - **unreachable since …**, when it went quiet without saying why: its bridge stopped, it crashed or lost power, or the network between the two is down. A connection whose ping goes unanswered for a minute counts as down, so a machine that went quiet shows unreachable within about 90 seconds;
-- **needs update**, when the other's Rho can't keep a link with this one; linking with a machine whose Rho can't tell this one how its sessions' turns end is refused the same way, with "update rho on mac";
+- **needs update**, when the two's Rhos can't keep a link and the other's is the older one, or **needs update here**, when this machine's is; linking with a machine whose Rho can't tell this one how its sessions' turns end is refused the same way, with "update rho on mac";
 - **unlinked by …**, when the other refuses this machine's token, as once it unlinked this machine while the two were apart.
 
 Each machine also tells the other what it lets it do as soon as they connect and whenever it changes, so the "set on mac" half shows the change, even one made while the two were apart. `rho machines list --json` and `rho/mesh/list` show when the other last reported it, which machine opened the connection, and when it was last heard from.

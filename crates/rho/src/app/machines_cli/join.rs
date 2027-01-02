@@ -21,6 +21,7 @@ use std::{
     time::Instant,
 };
 
+use rho_daemon_link::version::this_rho_is_older_than;
 use rho_protocol::{
     methods::{DeviceVouch, MeshLinkAll},
     Client, ClientError, DaemonFeature, DaemonId, Device, DeviceClientId, DeviceVouchParams,
@@ -509,6 +510,9 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
             LinkState::Asleep { .. } => Some(format!(
                 "{name} is not online ({}); once it is, {again}",
                 state()
+            )),
+            LinkState::NeedsUpdate { version } if this_rho_is_older_than(version) => Some(format!(
+                "this machine's rho can't link with {name} (rho {version}); update Rho on this machine, then {again}"
             )),
             LinkState::NeedsUpdate { version } => Some(format!(
                 "{name} runs rho {version}, which can't link with every machine; update Rho on {name}, then {again}"

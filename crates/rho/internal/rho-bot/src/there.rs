@@ -64,6 +64,8 @@ pub enum NoAnswer {
     TimedOut,
     /// Its Rho doesn't have the call.
     TooOld,
+    /// This machine's Rho is too old to keep a link with it.
+    TooOldHere,
     /// It refused the call, or failed, for this reason of its own. Only for
     /// this machine's person ([`crate::said_there`]), never for a channel.
     Refused(String),
@@ -365,6 +367,9 @@ pub fn refused(why: NoAnswer, machine: &str) -> Refused {
         NoAnswer::Unlinked => format!("{machine} is not linked with this one"),
         NoAnswer::Away | NoAnswer::TimedOut => format!("{machine} isn't connected"),
         NoAnswer::TooOld => format!("Rho on {machine} is too old for this; update it there"),
+        NoAnswer::TooOldHere => {
+            format!("Rho on this machine is too old to reach {machine}; update it here")
+        }
         NoAnswer::Refused(_) => format!("{machine} refused; its log says why"),
     })
 }
@@ -452,6 +457,9 @@ impl ChannelSession {
             }
             Err(NoAnswer::Away) => Err(away()),
             Err(NoAnswer::TooOld) => Err(format!("Rho on {machine} is too old for this.")),
+            Err(NoAnswer::TooOldHere) => Err(format!(
+                "Rho on this machine is too old to reach {machine}."
+            )),
             Ok(_) | Err(NoAnswer::Unlinked | NoAnswer::Refused(_)) => Err(nothing()),
         }
     }

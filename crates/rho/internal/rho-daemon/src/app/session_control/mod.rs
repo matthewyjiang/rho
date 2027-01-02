@@ -244,6 +244,7 @@ impl ControlError {
                 | LinkUnavailable::Away { .. }
                 | LinkUnavailable::Unreachable { .. }
                 | LinkUnavailable::NeedsUpdate { .. }
+                | LinkUnavailable::NeedsUpdateHere { .. }
                 | LinkUnavailable::NotReadYet => ControlFailureKind::MachineUnavailable,
             },
             Self::Machine(MachineError::TimedOut { .. } | MachineError::Dropped { .. }) => {

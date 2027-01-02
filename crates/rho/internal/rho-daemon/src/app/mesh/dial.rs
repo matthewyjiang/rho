@@ -100,7 +100,7 @@ impl fmt::Display for DialFailed {
             Self::Refused => formatter.write_str("its bridge refused this machine's token"),
             Self::Outdated { version } => write!(
                 formatter,
-                "its rho ({}) can't keep a link",
+                "its rho ({}) and this one can't keep a link",
                 version
                     .as_deref()
                     .unwrap_or("from before rho kept links up")

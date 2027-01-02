@@ -14346,7 +14346,7 @@
           "type": "object"
         },
         {
-          "description": "Its rho, of `version`, cannot keep a link with this one.",
+          "description": "Its rho, of `version`, and this one cannot keep a link. The older of\nthe two needs the update.",
           "properties": {
             "kind": {
               "const": "needs_update",
