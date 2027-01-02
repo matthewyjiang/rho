@@ -838,7 +838,6 @@ protocol! {
         ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
         ForgeArtifacts = FORGE_ARTIFACTS: ForgeArtifactsParams => ForgeArtifactsResponse,
         ForgeShow = FORGE_SHOW: ForgeShowParams => PullRequestDetail,
-        ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
         HostShellOpen = HOST_SHELL_OPEN: HostShellOpenParams => HostShellOpenResponse,
         HostShellInput = HOST_SHELL_INPUT: HostShellInputParams => HostShellInputResponse,

@@ -1,17 +1,15 @@
-//! `rho/forge/status`: finding `gh` as a person set it or as a terminal
-//! would, and saying whether it runs and which accounts it is signed in to,
-//! ported from rho-ui's check (`forge/gh.rs`, its `SCRIPT` and
-//! `check_here_in`). How `gh` is found without a setting is
-//! `GhCli::find`'s, which the daemon's pull request reads share.
+//! Finding `gh` as a person set it or as a terminal would, and saying
+//! whether it runs and which accounts it is signed in to. It is found in
+//! `GhCli::find`'s order, which the daemon's pull request reads share.
 
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use rho_protocol::{
-    methods::{GhAccount, GhAuth, GhFoundBy, GhState, GhTokenSource, HostPath},
+    methods::{ForgeState, GhAccount, GhAuth, GhFoundBy, GhTokenSource, HostPath},
     ClientEnvironment, ErrorCode, RpcError,
 };
 use serde::Deserialize;
@@ -20,7 +18,6 @@ use super::{gh_command, var};
 use crate::{forges::ForgeProgram, login_shell_finds, GhCli, Sought};
 use rho_host_process::supervised_command::supervised_output;
 use rho_host_process::user_login::{Origin, LOGIN_SHELL_DEADLINE};
-use rho_other_agents::executable::{find_on, is_executable_file};
 
 /// What a `gh` too old for `gh auth status --json` is said to be.
 pub const TOO_OLD: &str = "This gh can't list its accounts as JSON (gh auth status --json). Update it to a newer release.";
@@ -62,30 +59,6 @@ pub async fn find(
     Ok(cli.among_mise(name).map(|gh| (gh, GhFoundBy::Mise)))
 }
 
-/// The program a person set, found as the login's shell would find it: a
-/// bare name on the `PATH`; a path from the home when it starts with `~`
-/// or is relative, as an ssh login's shell starts in the home, where
-/// rho-ui's check ran; an absolute path as it is. Without a home, a
-/// relative one stays relative and names no program.
-pub fn set_program(setting: &str, environment: &ClientEnvironment) -> PathBuf {
-    if let Some(gh) = find_on(setting, var(environment, "PATH").map(OsStr::new)) {
-        return gh;
-    }
-    let path = Path::new(setting);
-    let mut parts = path.components();
-    let rest = match parts.next() {
-        Some(Component::Normal(first)) if first == "~" => parts.as_path(),
-        _ => path,
-    };
-    let home = rho_other_agents::paths::home_dir_from_env(|name| {
-        var(environment, name).map(OsString::from)
-    });
-    match home {
-        Some(home) if rest.is_relative() => home.join(rest),
-        _ => rest.to_path_buf(),
-    }
-}
-
 /// Whose accounts [`state_of`] lists. `gh` asks each host about its
 /// accounts, so one that hangs holds up a list that names it.
 #[derive(Clone, Copy)]
@@ -97,21 +70,14 @@ pub enum Accounts<'a> {
 /// Whether `gh` runs, as `gh --version` says, and the accounts
 /// `gh auth status --json hosts` lists. A `gh` that fails to list them is
 /// broken; one that lists a failing account still lists it, whatever it
-/// exits with.
+/// exits with. The accounts are empty unless it is [`ForgeState::Ready`].
 pub async fn state_of(
-    gh: PathBuf,
+    gh: &Path,
     environment: &ClientEnvironment,
     of: Accounts<'_>,
-) -> Result<GhState, RpcError> {
-    let broken = |why: String| Ok(GhState::Broken { why });
-    let program = gh.clone();
-    if !tokio::task::spawn_blocking(move || is_executable_file(&program))
-        .await
-        .map_err(rho_host_process::host_work_stopped)?
-    {
-        return broken("There's no program there.".to_owned());
-    }
-    let mut command = gh_command(&gh, environment);
+) -> (ForgeState, Vec<GhAccount>) {
+    let broken = |why: String| (ForgeState::Broken { why }, Vec::new());
+    let mut command = gh_command(gh, environment);
     command.arg("--version");
     let version = match supervised_output(&mut command).await {
         Err(error) => return broken(format!("Couldn't run it: {error}")),
@@ -125,7 +91,7 @@ pub async fn state_of(
         }
         Ok(output) => version_number(&String::from_utf8_lossy(&output.stdout)),
     };
-    let mut command = gh_command(&gh, environment);
+    let mut command = gh_command(gh, environment);
     command.args(["auth", "status", "--json", "hosts"]);
     if let Accounts::On(host) = of {
         command.arg(format!("--hostname={host}"));
@@ -137,7 +103,8 @@ pub async fn state_of(
     let Some(accounts) = accounts(&listed) else {
         return broken(TOO_OLD.to_owned());
     };
-    Ok(GhState::Ready { version, accounts })
+    let version = Some(version);
+    (ForgeState::Ready { version }, accounts)
 }
 
 /// `2.99.0` from `gh version 2.99.0 (2026-09-01)`, or the first line as it
@@ -229,3 +196,7 @@ fn token_source(source: &str) -> Option<GhTokenSource> {
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod tests;

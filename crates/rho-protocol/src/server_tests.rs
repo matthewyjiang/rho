@@ -682,7 +682,6 @@ async fn dispatch_enforces_the_handshake_and_rejects_unknown_requests() {
                 (RUNTIME_LOGIN_CODE, None, CAPABILITY_REQUIRED),
                 (RUNTIME_LOGOUT, None, CAPABILITY_REQUIRED),
                 (RUNTIME_SIGN_IN_STATUS, None, CAPABILITY_REQUIRED),
-                (FORGE_STATUS, None, CAPABILITY_REQUIRED),
                 (FORGE_LIST, None, CAPABILITY_REQUIRED),
                 // Above all a forge's own actions, which forge text an agent
                 // reads could otherwise talk it into.

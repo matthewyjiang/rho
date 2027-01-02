@@ -250,8 +250,6 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("FsWrite", reads_as(unseen_kind(), FsWrite::Unknown)),
         ("GhAuth", reads_as(unseen_kind(), GhAuth::Unknown)),
         ("GhFoundBy", reads_as(unseen(), GhFoundBy::Unknown)),
-        ("GhState", reads_as(unseen_kind(), GhState::Unknown)),
-        ("GhStatus", reads_as(unseen_kind(), GhStatus::Unknown)),
         (
             "GhTokenSource",
             reads_as(unseen_kind(), GhTokenSource::Unknown),

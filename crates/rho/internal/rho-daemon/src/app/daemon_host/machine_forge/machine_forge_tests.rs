@@ -4,208 +4,16 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         ForgeKind, ForgePullRequestAction, ForgeSource, ForgeState, GhAccount, GhAuth, GhFoundBy,
-        GhState, GhTokenSource, HostPath, ListedForge, PullRequestId, PullRequestMergeMethod,
+        HostPath, ListedForge, PullRequestId, PullRequestMergeMethod,
     },
     ErrorCode,
 };
 
 use super::*;
 use crate::app::daemon_host::machine_test_support::*;
-use rho_pull_requests::{ForgesConfig, GH_ACTIONS};
+use rho_pull_requests::{provider::status::TOO_OLD, ForgesConfig, GH_ACTIONS};
 use rho_tui_pty::write_program;
 
-/// A `gh` at `path` that prints its version as a real one does, and, for
-/// `gh auth status --json hosts`, `auth`, which holds no `'`, exiting
-/// `exit`, as a real one exits 1 when an account fails. It runs shell
-/// builtins alone, so it needs no `PATH`.
-fn fake_gh(path: &Path, auth: &str, exit: u8) {
-    write_program(
-        path,
-        &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'gh version 2.99.0 (2026-09-01)'; echo 'https://github.com/cli/cli/releases/tag/v2.99.0' ;;\n  'auth status --json hosts') printf '%s\\n' '{auth}'; exit {exit} ;;\n  *) exit 9 ;;\nesac\n"
-        ),
-    );
-}
-
-/// What `status` answers with `gh` set as `setting`, on `machine`.
-async fn status_of(machine: &Machine, setting: Option<&str>) -> GhStatus {
-    machine
-        .status(caller(), ForgeStatusParams::new(setting.map(str::to_owned)))
-        .await
-        .unwrap()
-}
-
-/// A `gh` found as `found_by` at `path`, in `state`.
-fn found(found_by: GhFoundBy, path: &Path, state: GhState) -> GhStatus {
-    GhStatus::Found {
-        found_by,
-        path: host(path),
-        state,
-    }
-}
-
-// Covers: `status` finds the gh a person set as their login's shell would:
-// a bare name on the login's PATH, `~/` and other relative paths from the
-// home, an empty setting as none; without one, gh on the login's PATH, and
-// none at all when the login's PATH and home hold none, whatever the
-// daemon's own environment holds, without asking the login shell, whose
-// own PATH that is. A path with no program, a gh whose
-// `--version` fails, and one too old to list its accounts as JSON are
-// broken, with why.
-// Owner: daemon host calls.
-#[tokio::test]
-async fn status_finds_gh_as_the_login_would() {
-    let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path();
-    let (bin, home, empty) = (dir.join("bin"), dir.join("home"), dir.join("empty"));
-    let tools = home.join("tools");
-    for folder in [&bin, &tools, &empty] {
-        std::fs::create_dir_all(folder).unwrap();
-    }
-    let on_path = bin.join("gh");
-    let in_home = tools.join("gh");
-    fake_gh(&on_path, r#"{"hosts":{}}"#, 0);
-    fake_gh(&in_home, r#"{"hosts":{}}"#, 0);
-    let failing = dir.join("failing-gh");
-    write_program(
-        &failing,
-        "#!/bin/sh\necho 'gh: cannot execute' >&2\nexit 2\n",
-    );
-    let old = dir.join("old-gh");
-    write_program(
-        &old,
-        "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'gh version 1.9.0'; exit 0; }\necho 'unknown flag: --json' >&2\nexit 1\n",
-    );
-    let (bin_var, home_var) = (bin.display().to_string(), home.display().to_string());
-    let machine = machine_in(&[("PATH", bin_var.as_str()), ("HOME", home_var.as_str())]);
-    let ready = || GhState::Ready {
-        version: "2.99.0".to_owned(),
-        accounts: Vec::new(),
-    };
-    let broken = |why: &str| GhState::Broken {
-        why: why.to_owned(),
-    };
-    let cases: [(Option<&str>, GhStatus); 8] = [
-        (None, found(GhFoundBy::Path, &on_path, ready())),
-        (Some(""), found(GhFoundBy::Path, &on_path, ready())),
-        (Some("gh"), found(GhFoundBy::Setting, &on_path, ready())),
-        (
-            Some("~/tools/gh"),
-            found(GhFoundBy::Setting, &in_home, ready()),
-        ),
-        (
-            Some("tools/gh"),
-            found(GhFoundBy::Setting, &in_home, ready()),
-        ),
-        (
-            Some("~/tools/nothing"),
-            found(
-                GhFoundBy::Setting,
-                &tools.join("nothing"),
-                broken("There's no program there."),
-            ),
-        ),
-        (
-            failing.to_str(),
-            found(GhFoundBy::Setting, &failing, broken("gh: cannot execute")),
-        ),
-        (
-            old.to_str(),
-            found(
-                GhFoundBy::Setting,
-                &old,
-                broken(rho_pull_requests::provider::status::TOO_OLD),
-            ),
-        ),
-    ];
-    for (setting, expected) in cases {
-        assert_eq!(status_of(&machine, setting).await, expected, "{setting:?}");
-    }
-
-    // A login shell that would find gh, and says it was asked.
-    let shell = dir.join("login-sh");
-    let asked = dir.join("asked");
-    write_program(
-        &shell,
-        &format!(
-            "#!/bin/sh\n: > '{}'\necho '{}'\n",
-            asked.display(),
-            on_path.display()
-        ),
-    );
-    let (empty_var, shell_var) = (empty.display().to_string(), shell.display().to_string());
-    let bare = machine_in(&[
-        ("PATH", empty_var.as_str()),
-        ("HOME", home_var.as_str()),
-        ("SHELL", shell_var.as_str()),
-    ]);
-    assert_eq!(status_of(&bare, None).await, GhStatus::Missing);
-    assert!(!asked.exists(), "the login shell was asked");
-}
-
-// Covers: `status` lists each account `gh auth status --json hosts` names,
-// by host, though gh exits 1 when one fails: signed in with its details; a
-// token the forge refused, said for people rather than as gh's raw 401; and
-// a forge gh couldn't reach, in gh's first line. Where each token comes
-// from reads as the keyring, a variable or a file, and empty scopes as
-// none.
-// Owner: daemon host calls.
-#[tokio::test]
-async fn status_lists_each_account_as_gh_does() {
-    let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path();
-    // Real `gh auth status --json hosts` accounts, from rho-ui's tests.
-    let auth = r#"{"hosts":{
-            "github.com":[{"state":"success","active":true,"host":"github.com","login":"octocat","tokenSource":"/home/me/.config/gh/hosts.yml","scopes":"repo, workflow","gitProtocol":"ssh"}],
-            "ghe.example.com":[{"state":"error","error":"non-200 OK status code: 401 Unauthorized body: \"{}\"","active":true,"host":"ghe.example.com","login":"","tokenSource":"GH_TOKEN","gitProtocol":"https"}],
-            "z.example.com":[{"state":"error","error":"Get \"https://z.example.com/\": dial tcp: connection refused\nretry later","active":false,"host":"z.example.com","login":"octocat","tokenSource":"keyring","scopes":""}]
-        }}"#;
-    let gh = dir.join("gh");
-    fake_gh(&gh, auth, 1);
-
-    let answered = status_of(&machine_in(&[]), gh.to_str()).await;
-
-    let accounts = vec![
-        GhAccount::new(
-            "ghe.example.com",
-            "",
-            true,
-            GhAuth::Refused {
-                why: "GitHub refused its token.".to_owned(),
-            },
-        )
-        .with_details(
-            Some("https".to_owned()),
-            Some(GhTokenSource::Variable {
-                name: "GH_TOKEN".to_owned(),
-            }),
-            None,
-        ),
-        GhAccount::new("github.com", "octocat", true, GhAuth::SignedIn).with_details(
-            Some("ssh".to_owned()),
-            Some(GhTokenSource::File {
-                path: HostPath::new("/home/me/.config/gh/hosts.yml"),
-            }),
-            Some("repo, workflow".to_owned()),
-        ),
-        GhAccount::new(
-            "z.example.com",
-            "octocat",
-            false,
-            GhAuth::Unreachable {
-                why: "Get \"https://z.example.com/\": dial tcp: connection refused".to_owned(),
-            },
-        )
-        .with_details(None, Some(GhTokenSource::Keyring), None),
-    ];
-    let state = GhState::Ready {
-        version: "2.99.0".to_owned(),
-        accounts,
-    };
-    assert_eq!(answered, found(GhFoundBy::Setting, &gh, state));
-}
-
-/// The pull request the act tests act on.
 /// A custom action, which only an adapter offers.
 fn custom() -> ForgePullRequestAction {
     ForgePullRequestAction::Custom {
@@ -214,6 +22,7 @@ fn custom() -> ForgePullRequestAction {
     }
 }
 
+/// The pull request the act tests act on.
 fn pull_request(number: u32) -> PullRequestId {
     PullRequestId::new("github.com", "acme", "rho", number)
 }
@@ -447,7 +256,8 @@ async fn listed(machine: &Machine) -> Vec<ListedForge> {
 
 // Covers: `list` answers github.com first, then by host each with an entry
 // or that gh holds a sign-in for, once each, with its own gh's state and
-// its accounts alone. A host gh names but holds no sign-in for, as the one
+// its accounts alone: a gh whose `--version` fails, and one too old to list
+// its accounts as JSON, are broken, with why. A host gh names but holds no sign-in for, as the one
 // in GH_HOST, is left out, as `act` refuses it.
 // Owner: daemon host calls.
 #[tokio::test]
@@ -472,9 +282,18 @@ async fn list_answers_for_every_forge_by_host() {
         &failing,
         "#!/bin/sh\necho 'gh: cannot execute' >&2\nexit 2\n",
     );
+    let old = dir.path().join("old-gh");
+    write_program(
+        &old,
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'gh version 1.9.0'; exit 0; }\necho 'unknown flag: --json' >&2\nexit 1\n",
+    );
     let machine = with_config(
         machine_in(&[("PATH", bin.to_str().unwrap())]),
-        &format!("\"z.example.com\".gh = '{}'\n", failing.display()),
+        &format!(
+            "\"y.example.com\".gh = '{}'\n\"z.example.com\".gh = '{}'\n",
+            old.display(),
+            failing.display()
+        ),
     );
 
     let ready = || ForgeState::Ready {
@@ -482,10 +301,13 @@ async fn list_answers_for_every_forge_by_host() {
     };
     let me = |host: &str| vec![GhAccount::new(host, "me", true, GhAuth::SignedIn)];
     let on_path = Some((gh.as_path(), GhFoundBy::Path));
-    let broken = ForgeState::Broken {
-        why: "gh: cannot execute".to_owned(),
+    let broken = |host: &str, gh: &Path, why: &str| {
+        let state = ForgeState::Broken {
+            why: why.to_owned(),
+        };
+        let set = Some((gh, GhFoundBy::Setting));
+        gh_forge(host, set, ForgeSource::Config, state)
     };
-    let set = Some((failing.as_path(), GhFoundBy::Setting));
     assert_eq!(
         listed(&machine).await,
         [
@@ -502,7 +324,8 @@ async fn list_answers_for_every_forge_by_host() {
                 ready()
             )
             .with_accounts(me("signed.example.com")),
-            gh_forge("z.example.com", set, ForgeSource::Config, broken),
+            broken("y.example.com", &old, TOO_OLD),
+            broken("z.example.com", &failing, "gh: cannot execute"),
         ]
     );
 }

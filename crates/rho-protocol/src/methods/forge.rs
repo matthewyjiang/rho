@@ -5,17 +5,15 @@
 //! fetching a forge's pictures ([`FORGE_FETCH`]). A daemon that serves the first two names
 //! [`super::DaemonFeature::Forges`], one that serves the third
 //! [`super::DaemonFeature::ForgeShow`], and one that serves the fourth
-//! [`super::DaemonFeature::ForgeDiff`].
-//!
-//! [`FORGE_STATUS`] is an earlier call, which knows only `gh`. A daemon that
-//! serves it and [`FORGE_FETCH`] names [`super::DaemonFeature::HostForge`].
+//! [`super::DaemonFeature::ForgeDiff`]. One that serves [`FORGE_FETCH`] names
+//! [`super::DaemonFeature::HostForge`].
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`] and runs the forge's program with
 //! the login environment of [`super::HOST_INFO`], never prompting, but for
 //! [`FORGE_SHOW`], which reads as the daemon's own reads do. A call
 //! that takes a `gh` runs that program, which a client takes from
-//! [`FORGE_LIST`] or [`FORGE_STATUS`]. Each call has
+//! [`FORGE_LIST`]. Each call has
 //! [`FORGE_DEADLINE_SECS`] in all. The daemon logs each with the pull
 //! request it names, or the scheme, host and path of the URL, never a URL's
 //! query, a comment's text, a patch or a token.
@@ -47,15 +45,6 @@ pub const FORGE_ARTIFACTS: &str = "rho/forge/artifacts";
 /// [`crate::ErrorCode::HostCallFailed`] saying why, for people. One too long
 /// for a message gets [`crate::ErrorCode::InternalError`].
 pub const FORGE_SHOW: &str = "rho/forge/show";
-/// Find `gh`, and say whether it runs and which accounts it is signed in to.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove FORGE_STATUS with its params, GhStatus and GhState; FORGE_LIST answers it for every forge.
-///
-/// Clients of a daemon without [`super::DaemonFeature::Forges`] still call
-/// it, and a method cannot go in a minor.
-pub const FORGE_STATUS: &str = "rho/forge/status";
 /// Fetch a picture from a forge or its image hosts, signed in where it is
 /// the forge's own.
 pub const FORGE_FETCH: &str = "rho/forge/fetch";
@@ -489,45 +478,7 @@ impl ForgeShowParams {
     }
 }
 
-/// Params of [`FORGE_STATUS`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct ForgeStatusParams {
-    /// The program a person set for `gh`, as they wrote it: an absolute
-    /// path, one from the home (`~/…`), or a name to find on the `PATH`.
-    /// Absent: find `gh` on the `PATH`, then through the login shell, then
-    /// among mise's shims. An empty one is as if absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gh: Option<String>,
-}
-
-impl ForgeStatusParams {
-    pub fn new(gh: Option<String>) -> Self {
-        Self { gh }
-    }
-}
-
-/// Result of [`FORGE_STATUS`]. Protocol minors may add outcomes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum GhStatus {
-    /// No `gh` was found; a program a person set is never missing.
-    Missing,
-    /// A `gh`, which may or may not run.
-    Found {
-        found_by: GhFoundBy,
-        /// The program, which the other forge calls take as their `gh`.
-        path: HostPath,
-        state: GhState,
-    },
-    /// An outcome a newer daemon names that this crate does not know.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
-
-/// How [`GhStatus::Found`] found `gh`. Protocol minors may add ways.
+/// How [`ForgeKind::Gh`] found its program. Protocol minors may add ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -540,27 +491,6 @@ pub enum GhFoundBy {
     /// Among mise's shims.
     Mise,
     /// A way a newer daemon names that this crate does not know.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
-
-/// Whether a found `gh` runs. Protocol minors may add states.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum GhState {
-    /// It does not run, or is too old to list its accounts: `why` says so,
-    /// for people.
-    Broken { why: String },
-    /// It runs.
-    Ready {
-        /// As `gh --version` gives it, such as `2.99.0`.
-        version: String,
-        /// The accounts it is signed in to, by host.
-        accounts: Vec<GhAccount>,
-    },
-    /// A state a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
@@ -719,7 +649,7 @@ pub struct ForgeFetchParams {
     /// without credentials or redirects. Older daemons refuse that pairing.
     pub host: String,
     /// The `gh` signed in to `host`, as [`FORGE_LIST`]
-    /// ([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose
+    /// ([`ForgeKind::Gh::program`]) found it, whose
     /// token signs a fetch from `host` exactly, its case aside, and from no
     /// other host, a subdomain of it included: a picture's URL comes from
     /// text anyone may write. Absent, or when `gh` gives no token within

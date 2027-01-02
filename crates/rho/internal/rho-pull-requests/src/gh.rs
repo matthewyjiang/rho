@@ -299,7 +299,7 @@ impl GhCli {
     /// Where its program is, and how it was found: where the user set it, or
     /// for a name on the `PATH`, else where the login shell finds it, else
     /// among mise's shims. rho-ui finds its own `gh` the same way, and
-    /// `rho/forge/status` says how.
+    /// `rho/forge/list` says how.
     pub(crate) async fn find(&self) -> Option<(PathBuf, GhFoundBy)> {
         let name = match self.sought() {
             Sought::Set(set) => return set.map(|gh| (gh, GhFoundBy::Setting)),
