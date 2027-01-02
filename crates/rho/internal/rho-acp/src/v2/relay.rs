@@ -13,7 +13,7 @@ use std::{
 use agent_client_protocol::{v1::schema as v1, v2::schema as v2};
 use agent_client_protocol::{v2::ConnectionTo as V2ConnectionTo, Client};
 use rho_protocol::{
-    methods::{JobList, JobList, SessionObserveQueried},
+    methods::{JobList, SessionObserveQueried},
     ClientError, DetachReason, EntryId, ErrorCode, JobKind, JobListParams, JobState, ReplayStart,
     SessionAttachAnswer, SessionEvent, SessionId, SessionObserveParams, SessionObserveQuery,
     SessionOptions,

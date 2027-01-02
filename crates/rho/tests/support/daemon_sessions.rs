@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, SessionAnswer, SessionAttach, SessionCancel, SessionDetach, SessionHold,
-        SessionNew, SessionOwned, SessionPrompt, SessionPrompt,
+        SessionNew, SessionOwned, SessionPrompt,
     },
     AgentRuntime, AnswerStop, ApprovalAsk, ApprovalSource, Ask, BackgroundItem, ChildInfo,
     ChildRole, Client, ClientEnvironment, ClientError, ClientHello, ClientInfo, CompactionStatus,

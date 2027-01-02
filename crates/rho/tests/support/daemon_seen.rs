@@ -5,7 +5,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, JobList, SessionListDetailed, SessionSeenMethod},
+    methods::{JobList, SessionListDetailed, SessionSeenMethod},
     Client, DaemonNotification, FinishedJobs, InputAnswer, JobListParams, JobListResponse,
     Notifications, SessionEvent, SessionId, SessionListParams, SessionSeen, SessionSeenParams,
 };

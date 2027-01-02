@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use rho_protocol::{
     methods::{
         DeviceList, DevicePair, JobList, MeshAway, MeshGrantGet, MeshGrantSet, MeshGrantUpdate,
-        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew,
-        SessionNew, Status, MESH_GRANT_UPDATE,
+        MeshLink, MeshLinkCode, MeshList, MeshUnlink, Method, SessionConfigure, SessionNew, Status,
+        MESH_GRANT_UPDATE,
     },
     AnyPairing, AwayReason, Client, CodePairing, DaemonId, DaemonIdentity, DeviceKind,
     DeviceListParams, DevicePairParams, ErrorCode, JobListParams, LinkGrant, LinkGrantFolders,

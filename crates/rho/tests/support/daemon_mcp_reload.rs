@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, McpSecretSet, SessionAnswer, SessionCancel, SessionMcp, SessionMcpReload,
-        SessionMcpReload, SessionObserve,
+        SessionObserve,
     },
     Ask, Client, DaemonNotification, ErrorCode, InputAnswer, JobKind, JobListParams, JobState,
     McpSecretKind, McpSecretSetParams, McpSecretSlot, McpServer, SecretAsks, SecretValue,

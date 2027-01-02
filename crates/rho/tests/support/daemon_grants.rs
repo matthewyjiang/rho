@@ -8,7 +8,7 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionDelete, SessionNew, SessionNew, SessionPrompt},
+    methods::{JobList, SessionAttach, SessionDelete, SessionNew, SessionPrompt},
     Client, ClientEnvironment, ContentBlock, DeleteWork, ErrorCode, GrantAccess, GrantWorkspaces,
     JobListParams, JobSummary, PermissionMode, SessionAttachParams, SessionDeleteParams,
     SessionGrant, SessionId, SessionNewParams, SessionPromptParams, SessionSetup,

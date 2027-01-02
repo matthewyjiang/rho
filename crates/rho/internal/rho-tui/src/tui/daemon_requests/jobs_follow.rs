@@ -19,8 +19,7 @@ use crate::tui::daemon_failure::{ask_on, reach_running};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rho_protocol::{
-    methods::{JobList, JobList},
-    DaemonFeature, FinishedJobs, JobListParams, JobListResponse, JobSummary,
+    methods::JobList, DaemonFeature, FinishedJobs, JobListParams, JobListResponse, JobSummary,
 };
 use tokio::{
     sync::{mpsc, watch},

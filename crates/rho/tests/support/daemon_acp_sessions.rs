@@ -8,7 +8,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, ModelRefresh, RuntimeList, SessionAnswer, SessionCancel, SessionConfigure,
-        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew, SessionNew,
+        SessionFork, SessionHooksReload, SessionInspect, SessionMcpReload, SessionNew,
         SessionPrompt, SessionSteer, SessionTree,
     },
     AgentRuntime, ApprovalAsk, ApprovalSource, Ask, Client, ClientEnvironment, ClientError,
