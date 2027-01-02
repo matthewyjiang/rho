@@ -80,7 +80,7 @@ pub struct WorktreeReport {
 }
 
 /// What [`WORKTREE_PRUNE`] found a worktree to be. Only a
-/// [`Self::Merged`] one is removed.
+/// [`Self::Merged`] or [`Self::MergedFolder`] one is removed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -88,17 +88,12 @@ pub enum WorktreeVerdict {
     /// Clean, and its branch is merged into `base`, the current `HEAD` of
     /// the checkout it was added from: removed with its branch kept, or, in
     /// a dry run, would be. A [`WorktreeReport::detached`] one has no branch
-    /// to keep: `base` has its changes, but maybe not its commits. A folder
-    /// of worktrees is when each of them is, and `base` then names each
-    /// base once, with commas between.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): report a merged folder of worktrees with the base of each worktree, not as `Merged` with their names in one string.
-    ///
-    /// An older client takes only `Merged` for removed, so a kind of its own
-    /// would have it say that the folder stayed.
+    /// to keep: `base` has its changes, but maybe not its commits.
     Merged { base: String },
+    /// It is a folder of worktrees, each of which is [`Self::Merged`] into
+    /// its own base: removed with their branches kept, or, in a dry run,
+    /// would be.
+    MergedFolder { worktrees: Vec<MergedWorktree> },
     /// Its session is loaded, or a job in it is under way.
     InUse,
     /// A process works in it, such as a shell or a foreground `rho run
@@ -134,12 +129,32 @@ pub enum WorktreeVerdict {
     Unknown,
 }
 
+/// A worktree of a [`WorktreeVerdict::MergedFolder`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct MergedWorktree {
+    /// Where it is in the folder.
+    pub path: PathBuf,
+    /// As [`WorktreeVerdict::Merged`]'s.
+    pub base: String,
+}
+
+impl MergedWorktree {
+    /// Builds it from each of its fields.
+    pub fn new(path: PathBuf, base: impl Into<String>) -> Self {
+        Self {
+            path,
+            base: base.into(),
+        }
+    }
+}
+
 impl WorktreeVerdict {
     /// Whether the pass removes a worktree with this verdict, or in a dry
     /// run would.
     pub fn removes(&self) -> bool {
         match self {
-            Self::Merged { .. } => true,
+            Self::Merged { .. } | Self::MergedFolder { .. } => true,
             Self::InUse
             | Self::Occupied
             | Self::Recent

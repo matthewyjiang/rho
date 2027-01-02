@@ -17,8 +17,8 @@
 use std::path::{Path, PathBuf};
 
 use rho_protocol::{
-    ErrorCode, RpcError, WorktreeInFolder, WorktreeInFolderLoss, WorktreeInFolderVerdict,
-    WorktreeLoss, WorktreeVerdict,
+    ErrorCode, MergedWorktree, RpcError, WorktreeInFolder, WorktreeInFolderLoss,
+    WorktreeInFolderVerdict, WorktreeLoss, WorktreeVerdict,
 };
 
 use super::{
@@ -64,10 +64,12 @@ fn verdict_of(
     verdicts: &[WorktreeInFolderVerdict],
     loss: &WorktreeLoss,
 ) -> WorktreeVerdict {
-    let mut bases: Vec<&str> = Vec::new();
+    let mut merged = Vec::new();
     for (worktree, verdict) in worktrees.iter().zip(verdicts) {
         match verdict {
-            WorktreeInFolderVerdict::Merged { base } => bases.push(base),
+            WorktreeInFolderVerdict::Merged { base } => {
+                merged.push(MergedWorktree::new(worktree.place.clone(), base));
+            }
             kept => {
                 return WorktreeVerdict::InWorktree {
                     path: worktree.place.clone(),
@@ -80,11 +82,7 @@ fn verdict_of(
     if let Some(kept) = kept_by_changes(loss) {
         return kept;
     }
-    bases.sort_unstable();
-    bases.dedup();
-    WorktreeVerdict::Merged {
-        base: bases.join(", "),
-    }
+    WorktreeVerdict::MergedFolder { worktrees: merged }
 }
 
 /// The verdict that keeps a folder for what no commit has of it.

@@ -5,7 +5,7 @@
 //! with the space it takes and what pruning would free, and the other
 //! folders left there; `delete` deletes the ones named ([`delete`]).
 
-use std::{io::IsTerminal as _, path::PathBuf};
+use std::{collections::BTreeSet, io::IsTerminal as _, path::PathBuf};
 
 use rho_protocol::{
     methods, Client, WorktreeContents, WorktreeFolder, WorktreeHead, WorktreeInFolder,
@@ -177,13 +177,21 @@ fn reason(verdict: &WorktreeVerdict, detached: bool, stale: bool, owned: bool) -
     format!("{reason}{stale}{unowned}")
 }
 
+fn merged_text(into: &str, detached: bool) -> String {
+    let branch = match detached {
+        true => "detached, so no branch stays",
+        false => "the branch stays",
+    };
+    format!("clean and merged into {into}; {branch}")
+}
+
 fn verdict_text(verdict: &WorktreeVerdict, detached: bool) -> String {
     match verdict {
-        WorktreeVerdict::Merged { base } if detached => {
-            format!("clean and merged into {base}; detached, so no branch stays")
-        }
-        WorktreeVerdict::Merged { base } => {
-            format!("clean and merged into {base}; the branch stays")
+        WorktreeVerdict::Merged { base } => merged_text(base, detached),
+        WorktreeVerdict::MergedFolder { worktrees } => {
+            let bases: BTreeSet<&str> = worktrees.iter().map(|one| one.base.as_str()).collect();
+            let bases: Vec<&str> = bases.into_iter().collect();
+            merged_text(&bases.join(", "), detached)
         }
         WorktreeVerdict::InUse => "its session is loaded or running".to_owned(),
         WorktreeVerdict::Occupied => "a process works in it".to_owned(),

@@ -756,7 +756,7 @@ impl Sessions {
                 origin: worktree.origin.clone(),
                 head: wire_head(head),
                 verdict: match self.removable(worktree, job, &checked).await {
-                    Ok(Removable { base, .. }) => WorktreeVerdict::Merged { base },
+                    Ok(Removable { merged, .. }) => merged,
                     Err(kept) => kept,
                 },
                 stale,
