@@ -6,7 +6,8 @@ use crate::git::test_git::git;
 /// A plan that clones, in place of GitHub's, a repository in `folder` whose
 /// file `a.txt` has the link `link` to it, and `later` too on the branch
 /// `side`, which the plan checks out. It clones below `store`, for someone
-/// whose own Git settings have links on.
+/// whose own Git settings have links on and a hook that writes `hook-ran`
+/// into `folder`.
 fn plan(folder: &std::path::Path, store: PathBuf) -> GitHubClonePlan {
     let repository = folder.join("repository");
     std::fs::create_dir(&repository).unwrap();
@@ -31,7 +32,18 @@ fn plan(folder: &std::path::Path, store: PathBuf) -> GitHubClonePlan {
     git(&repository, &["symbolic-ref", "HEAD", "refs/heads/main"]);
 
     let settings = folder.join("gitconfig");
-    std::fs::write(&settings, "[core]\n\tsymlinks = true\n").unwrap();
+    let hooks = folder.join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    #[cfg(unix)]
+    rho_tui_pty::write_program(
+        &hooks.join("post-checkout"),
+        &format!("#!/bin/sh\n: > '{}'\n", folder.join("hook-ran").display()),
+    );
+    let text = format!(
+        "[core]\n\tsymlinks = true\n\thooksPath = {:?}\n",
+        hooks.to_str().unwrap()
+    );
+    std::fs::write(&settings, text).unwrap();
     let settings = settings.to_str().unwrap().to_owned();
     let variables = std::env::vars()
         .filter(|(name, _)| !name.starts_with("GIT_"))
@@ -94,4 +106,18 @@ async fn a_clone_has_links_except_on_windows() {
 
     let is_link = |name| clone.join(name).symlink_metadata().unwrap().is_symlink();
     assert_eq!([is_link("link"), is_link("later")], [cfg!(not(windows)); 2]);
+}
+
+// Covers: the person's own Git hooks running on a repository someone else
+// wrote, at the clone or at the checkout of a branch.
+// Owner: fetch_content's clone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_clone_runs_no_hook_of_the_persons() {
+    let folder = tempfile::tempdir().unwrap();
+    let plan = plan(folder.path(), folder.path().join("store"));
+
+    plan.execute(/*github_token*/ None).await.unwrap();
+
+    assert!(!folder.path().join("hook-ran").exists());
 }
