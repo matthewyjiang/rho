@@ -1,0 +1,77 @@
+name: beta
+
+# Releases main as a beta: a GitHub prerelease with rho's downloads and
+# nothing else. Crates, the Arch and Fedora packages and Scoop stay as they
+# are, and no install script or updater offers a prerelease. The version is
+# only in the tagged commit, never on main.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The beta's version, such as 4.0.0-beta.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: beta
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: ./.github/actions/rust
+      - name: Tag the version and draft its release
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+            echo "Expected a version such as 4.0.0-beta.1, got: $VERSION" >&2
+            exit 1
+          fi
+          tag="rho-coding-agent-v$VERSION"
+          sed -i "0,/^version = .*/s//version = \"$VERSION\"/" crates/rho/Cargo.toml
+          cargo update --workspace
+          cargo metadata --locked --no-deps --format-version 1 |
+            jq -e --arg version "$VERSION" \
+              '.packages[] | select(.name == "rho-coding-agent") | .version == $version'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore: release rho $VERSION"
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+          gh release create "$tag" --verify-tag --draft --prerelease --latest=false \
+            --title "Rho $VERSION" --notes "A beta of Rho, built from $GITHUB_SHA."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    needs: tag
+    uses: ./.github/workflows/release-binaries.yml
+    permissions:
+      contents: write
+    secrets: inherit
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
+  publish:
+    needs: [tag, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the beta once every download is there
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false --prerelease --latest=false
