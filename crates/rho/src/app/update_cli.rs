@@ -80,8 +80,11 @@ pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyh
     match plan {
         Plan::Run { git_ref } => {
             run_update_command(method, &git_ref).await?;
-            if let (Some(_), Some(version)) = (switch, release_tag_to_version(&git_ref)) {
-                check_switched(method, &version).await?;
+            if let Some(version) = release_tag_to_version(&git_ref) {
+                if switch.is_some() {
+                    check_switched(method, &version).await?;
+                }
+                target.finish_update(current_version, &version, &mut terminal);
             }
         }
         Plan::Print { git_ref, why } => {
@@ -95,7 +98,10 @@ pub async fn run_update(current_version: &str, switch: Option<Releases>) -> anyh
             // Nothing is installed yet for the daemon to follow.
             return Ok(());
         }
-        Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
+        Plan::InPlace(update) => {
+            update_in_place(method, &update, &mut terminal).await?;
+            target.finish_update(current_version, &update.latest_version, &mut terminal);
+        }
     }
     if let Some(releases) = switch {
         let line = finish_switch(releases, Switched::Installed, current_version)?;

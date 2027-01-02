@@ -333,7 +333,7 @@ pub async fn update_notice(current_version: &str) -> Option<String> {
     // where the beta is chosen.
     let (target, limit) = match releases::saved() {
         Releases::Stable => (Target::Follow(Releases::Stable), Duration::from_millis(900)),
-        // The API's whole list is a longer answer than the website's.
+        // The API answers slower than the website, which is asked next.
         Releases::Beta => (
             Target::followed(detect_install_method()),
             Duration::from_secs(10),

@@ -40,6 +40,29 @@ fn only_a_switch_back_from_a_beta_goes_to_an_older_rho() {
     }
 }
 
+// Covers: the choice of the beta ends with the stable release that follows it,
+// and with nothing else: not with the next beta, nor for a stable rho that
+// waits for the first one, nor against a person who just chose it.
+// Owner: update releases
+#[test]
+fn only_an_update_from_a_beta_to_stable_ends_the_beta() {
+    use Releases::{Beta, Stable};
+    let cases = [
+        (Target::Follow(Beta), "4.0.0-beta.2", "4.0.0", true),
+        (Target::Follow(Beta), "4.0.0-beta.2", "4.0.0-beta.3", false),
+        (Target::Follow(Beta), "3.46.0", "3.47.0", false),
+        (Target::Switch(Beta), "4.0.0-beta.2", "4.0.0", false),
+        (Target::Follow(Stable), "4.0.0-beta.2", "4.0.0", false),
+    ];
+    for (target, from, to, ends) in cases {
+        assert_eq!(
+            target.ends_beta(from, to),
+            ends,
+            "{target:?} from {from} to {to}"
+        );
+    }
+}
+
 // Covers: a config another program is saving never leaves a stable rho that
 // follows the beta, whose next update would install one unasked: a switch
 // back is saved before anything is installed, or stops there. A beta that is

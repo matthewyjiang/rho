@@ -13,7 +13,7 @@ use tokio::{
 
 use rho_sessions::config::Releases;
 
-use super::{when, LookupError, Repository};
+use super::{when, LookupError, Repository, WINDOWS_ARCHIVE};
 
 const ARCHIVE: &str = "rho-test.tar.gz";
 const RESET: i64 = 1_798_060_441;
@@ -141,59 +141,76 @@ async fn offers_only_a_complete_rho_release() {
     }
 }
 
-// Covers: where betas count, the highest complete version is the newest,
-// whatever the list's order: a beta over the stable release that came out
-// after it, and 4.0.0 over its betas. A list that can't be read is an
-// error, never the stable release the website names.
+// Covers: where betas count, the highest version with its files is the newest,
+// whatever the tags' order: a beta over the stable release that came out
+// after it, 4.0.0 over its betas, and neither one that is still uploading.
+// An answer that says nothing of the tags or of a file is an error, never an
+// older release.
 // Owner: update lookup
 #[tokio::test]
 async fn the_newest_beta_is_the_highest_complete_version() {
-    let list = |tags: &[(&str, bool)]| {
-        let releases: Vec<_> = tags
-            .iter()
-            .map(|(version, complete)| {
-                let mut assets = vec![json!({ "name": ARCHIVE })];
-                if *complete {
-                    assets.push(json!({ "name": "rho-test.tar.gz.sha256" }));
-                }
-                json!({
-                    "tag_name": format!("rho-coding-agent-v{version}"),
-                    "draft": false,
-                    "prerelease": version.contains('-'),
-                    "assets": assets,
-                })
-            })
-            .collect();
-        format!("200 OK\r\n\r\n{}", json!(releases))
-    };
+    const TAGS: &str = "/api/git/matching-refs/tags/rho-coding-agent-v";
     let (beta_2, beta_10) = ("4.0.0-beta.2", "4.0.0-beta.10");
-    let cases = [
+    let unavailable = "503 Service Unavailable\r\n\r\n";
+    let (there, gone) = (
+        "302 Found\r\nLocation: https://files.invalid/\r\n\r\n",
+        "404 Not Found\r\n\r\n",
+    );
+    // Each tag's version and what the website answers for its files, or what
+    // the API answers instead, and the version found.
+    type Tags<'a> = Result<&'a [(&'a str, &'a str)], &'a str>;
+    let cases: [(Tags<'_>, Result<&str, LookupError>); 6] = [
         (
-            list(&[("3.46.1", true), (beta_10, true), (beta_2, true)]),
+            Ok(&[(beta_10, there), (beta_2, there), ("3.46.1", there)]),
             Ok(beta_10),
         ),
-        (list(&[(beta_10, false), (beta_2, true)]), Ok(beta_2)),
-        (list(&[(beta_10, true), ("4.0.0", true)]), Ok("4.0.0")),
-        (list(&[("3.46.0", true)]), Ok("3.46.0")),
+        (Ok(&[(beta_10, gone), (beta_2, there)]), Ok(beta_2)),
+        (Ok(&[("4.0.0", there), (beta_10, there)]), Ok("4.0.0")),
         (
-            "503 Service Unavailable\r\n\r\n".to_owned(),
+            Ok(&[("3.46.0", gone), ("broken", there)]),
+            Err(LookupError::NoRelease),
+        ),
+        (
+            Ok(&[(beta_10, unavailable), (beta_2, there)]),
+            Err(LookupError::Answered(StatusCode::SERVICE_UNAVAILABLE)),
+        ),
+        (
+            Err(unavailable),
             Err(LookupError::Answered(StatusCode::SERVICE_UNAVAILABLE)),
         ),
     ];
-    for (api, expected) in cases {
-        let (github, _) = github(HashMap::from([
-            ("/api/releases?per_page=100&page=1".to_owned(), api.clone()),
-            (
-                "/releases/latest".to_owned(),
-                "302 Found\r\nLocation: /tag/rho-coding-agent-v3.46.0\r\n\r\n".to_owned(),
-            ),
-        ]))
-        .await;
-
-        let found = github.newest_tag(Releases::Beta).await;
-
+    for (tags, expected) in cases {
+        let mut answers = HashMap::from([(
+            "/releases/latest".to_owned(),
+            "302 Found\r\nLocation: /tag/rho-coding-agent-v3.46.0\r\n\r\n".to_owned(),
+        )]);
+        let listed = tags.map_or_else(str::to_owned, |tags| {
+            let refs: Vec<_> = tags
+                .iter()
+                .map(|(version, _)| json!({ "ref": format!("refs/tags/rho-coding-agent-v{version}") }))
+                .collect();
+            format!("200 OK\r\n\r\n{}", json!(refs))
+        });
+        answers.insert(TAGS.to_owned(), listed);
+        for (version, answer) in tags.unwrap_or_default() {
+            for archive in [ARCHIVE, WINDOWS_ARCHIVE] {
+                for suffix in ["", ".sha256"] {
+                    answers.insert(
+                        format!("/releases/download/rho-coding-agent-v{version}/{archive}{suffix}"),
+                        (*answer).to_owned(),
+                    );
+                }
+            }
+        }
+        let (mut github, _) = github(answers).await;
         let expected = expected.map(|version| format!("rho-coding-agent-v{version}"));
-        assert_eq!(found, expected, "{api}");
+
+        // A machine that builds rho itself gets no draft either.
+        for archive in [Some(ARCHIVE), None] {
+            github.archive = archive;
+            let found = github.newest_tag(Releases::Beta).await;
+            assert_eq!(found, expected, "{archive:?} {tags:?}");
+        }
     }
 }
 
