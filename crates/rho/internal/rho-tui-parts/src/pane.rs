@@ -56,6 +56,11 @@ impl Pane {
         }
     }
 
+    /// The same pane with `body` for its body, to draw in a part of it alone.
+    pub fn at(&self, body: Rect) -> Self {
+        Self { body, ..*self }
+    }
+
     /// Takes `rows` off the top of the body, with a rule under them.
     pub fn above(&mut self, frame: &mut Frame<'_>, rows: u16) -> Rect {
         let [section, rule, body] = Layout::vertical([

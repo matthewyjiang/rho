@@ -1,7 +1,6 @@
-use ratatui::layout::Rect;
 use rho_sessions::keybindings::{EditingMode, Keybindings};
 
-use super::{super::picker::picker_overlay_frame, help_picker};
+use super::{super::picker::boxed::tests::screen, help_picker};
 
 // Covers: people choose by the name beside a key, so neither may be cut in an
 // 80-column terminal.
@@ -15,13 +14,12 @@ fn no_shortcut_is_cut_off_at_80_columns() {
             ..Keybindings::default()
         });
         for _ in 0..help.items.len() {
+            let rows = screen(&mut help, 80, 24);
             let item = help.selected_item().unwrap();
             let (key, name) = (&item.label, &item.badge.as_ref().unwrap().text);
-            let frame = picker_overlay_frame(&help, Rect::new(0, 0, 80, 24)).unwrap();
-            let whole = frame.lines.iter().any(|line| {
-                let line: String = line.spans.iter().map(|span| &*span.content).collect();
-                line.contains(&format!("→ {key} ")) && line.contains(&format!(" {name}"))
-            });
+            let whole = rows
+                .iter()
+                .any(|row| row.contains(&format!("→ {key} ")) && row.contains(&format!(" {name}")));
             if !whole {
                 cut.push(format!("{key} {name}"));
             }

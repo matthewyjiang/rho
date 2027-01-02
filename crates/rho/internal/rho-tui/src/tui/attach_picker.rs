@@ -522,7 +522,6 @@ impl App {
         }
         let cursor = open.cursor();
         let selected = open.selected_item().map(|item| item.value.clone());
-        let detail_scroll = open.detail_scroll;
         let mut next = picker(
             &self.sync_attach_candidates(),
             &self.daemon_rail.sessions,
@@ -531,10 +530,9 @@ impl App {
         // Rows come and go as children start and end; Enter must keep
         // meaning the child the reader chose.
         next.restore_cursor_on(&cursor, selected.as_deref());
-        // Live runs refresh every tick; keep the reader's place in the card
-        // while the same run stays selected. Rendering clamps the offset.
-        if next.selected_item().map(|item| &item.value) == selected.as_ref() {
-            next.detail_scroll = detail_scroll;
+        // Live runs refresh every tick.
+        if let ComposerMode::Picker(open) = self.input_ui.composer_mut() {
+            next.keep_place_of(open);
         }
         self.input_ui.set_composer(ComposerMode::Picker(next));
     }

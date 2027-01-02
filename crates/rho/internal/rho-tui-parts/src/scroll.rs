@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::{BarLook, Grab, Scrollbar};
 
-#[derive(Default, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Scroll {
     top: usize,
     detached: bool,

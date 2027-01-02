@@ -9,7 +9,7 @@ use ratatui::{
 
 use crate::{DragSelection, Pane, Scroll, SelectionBody};
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Text {
     lines: Vec<Line<'static>>,
     /// The width and the look of `lines`.
@@ -42,14 +42,26 @@ impl Text {
         }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame<'_>, pane: &Pane, reveal: Option<Range<usize>>) {
+    /// How many rows it takes at its width.
+    pub fn height(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Returns the rows in sight.
+    pub fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        pane: &Pane,
+        reveal: Option<Range<usize>>,
+    ) -> Range<usize> {
         let height = usize::from(pane.body.height);
         let visible = self.scroll.visible(self.lines.len(), height, reveal);
         let top = visible.start;
-        pane.lines(frame, &self.lines[visible]);
+        pane.lines(frame, &self.lines[visible.clone()]);
         self.selection.highlight(frame.buffer_mut(), pane.body, top);
         pane.bar(frame, pane.body, &mut self.scroll);
         self.area = pane.body;
+        visible
     }
 
     /// Starts a selection, and drops the one before.

@@ -1,53 +1,10 @@
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::Position;
 
-use crate::tui::DefaultTerminal;
-
-use super::{
-    overlay_layout::{picker_overlay_layout, OverlayLayout, OverlayPane, OverlayScrollTargets},
-    OverlayFocus, OverlayHits, OverlayScrollbarDrag, TabKey, UiPicker,
-};
-use crate::tui::{app_state::PointerAction, App, ComposerMode};
-
-/// Lines one wheel event scrolls in either overlay pane. Tied to the history
-/// wheel speed so the two cannot drift.
-const PICKER_WHEEL_LINES: isize = crate::tui::HISTORY_MOUSE_SCROLL_LINES as isize;
-
-/// Pointer events an open picker can consume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::tui) enum PickerMouseEvent {
-    /// Wheel step, negative up and positive down.
-    Wheel(isize),
-    /// Left button press, at this time, so two presses on one row can pair
-    /// into a double click.
-    Click(Instant),
-    /// Left button drag.
-    Drag,
-    /// Left button release.
-    Release,
-    /// Pointer movement.
-    Move,
-}
-
-impl PickerMouseEvent {
-    pub(in crate::tui) fn from_kind(kind: MouseEventKind, now: Instant) -> Option<Self> {
-        Some(match kind {
-            MouseEventKind::ScrollUp => PickerMouseEvent::Wheel(-1),
-            MouseEventKind::ScrollDown => PickerMouseEvent::Wheel(1),
-            MouseEventKind::Down(MouseButton::Left) => PickerMouseEvent::Click(now),
-            MouseEventKind::Drag(MouseButton::Left) => PickerMouseEvent::Drag,
-            MouseEventKind::Up(MouseButton::Left) => PickerMouseEvent::Release,
-            MouseEventKind::Moved => PickerMouseEvent::Move,
-            MouseEventKind::Down(MouseButton::Right | MouseButton::Middle)
-            | MouseEventKind::Up(MouseButton::Right | MouseButton::Middle)
-            | MouseEventKind::Drag(MouseButton::Right | MouseButton::Middle)
-            | MouseEventKind::ScrollLeft
-            | MouseEventKind::ScrollRight => return None,
-        })
-    }
-}
+use super::{view::OverlayFocus, TabKey, UiPicker};
+use crate::tui::{app_state::PointerAction, App, ComposerMode, DefaultTerminal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum PickerKeyEffect {
@@ -62,73 +19,19 @@ pub(in crate::tui) enum PickerKeyEffect {
     DeleteRow,
 }
 
-/// Row-space nav row under the pointer, or `None` off the nav items.
-fn overlay_nav_row_at(
-    picker: &UiPicker,
-    layout: OverlayLayout,
-    column: u16,
-    row: u16,
-) -> Option<usize> {
-    let hit = layout
-        .pane_hit(column, row)
-        .filter(|hit| hit.pane == OverlayPane::Nav)?;
-    let viewport_rows = layout.scroll_targets().nav_rows;
-    let row_index = picker
-        .nav_window_start(viewport_rows)
-        .checked_add(hit.pane_row)?;
-    picker.nav_item_at_row(row_index).map(|_| row_index)
-}
-
-pub(in crate::tui) fn overlay_scroll_targets(
-    picker: &UiPicker,
-    terminal: &DefaultTerminal,
-) -> Option<OverlayScrollTargets> {
-    if !picker.is_overlay() {
-        return None;
-    }
-    let size = terminal.size().ok()?;
-    Some(picker_overlay_layout(Rect::from(size), picker.overlay_sizing()).scroll_targets())
-}
-
-/// Detail viewport when keyboard scrolling targets the detail pane.
-fn focused_detail_viewport(
-    picker: &UiPicker,
-    targets: OverlayScrollTargets,
-) -> Option<super::overlay_layout::DetailViewport> {
-    if !picker.detail_pane_focused() {
-        return None;
-    }
-    targets.detail
-}
-
-fn apply_page_key(picker: &mut UiPicker, targets: OverlayScrollTargets, direction: isize) {
-    if let Some(viewport) = focused_detail_viewport(picker, targets) {
-        picker.scroll_detail_page(direction, viewport);
-        return;
-    }
-    picker.select_by_offset(direction.saturating_mul(targets.nav_rows as isize));
-}
-
-fn apply_home_end_key(picker: &mut UiPicker, targets: OverlayScrollTargets, home: bool) {
-    if let Some(viewport) = focused_detail_viewport(picker, targets) {
-        if home {
-            picker.scroll_detail_home();
-        } else {
-            picker.scroll_detail_end(viewport);
-        }
-        return;
-    }
-    if home {
-        picker.select_first_match();
+/// A page of the focused pane, as tall as it was last drawn.
+fn apply_page_key(picker: &mut UiPicker, direction: isize) {
+    if picker.detail_pane_focused() {
+        picker.view.detail.scroll.page(direction);
     } else {
-        picker.select_last_match();
+        let rows = picker.view.list.height().max(1) as isize;
+        picker.select_by_offset(direction.saturating_mul(rows));
     }
 }
 
 pub(in crate::tui) fn apply_picker_key(
     picker: &mut UiPicker,
     key: KeyEvent,
-    targets: Option<OverlayScrollTargets>,
     space_confirms: bool,
     keybindings: &rho_sessions::keybindings::Keybindings,
 ) -> PickerKeyEffect {
@@ -143,54 +46,54 @@ pub(in crate::tui) fn apply_picker_key(
     }
     match (key.modifiers, key.code) {
         (KeyModifiers::NONE, KeyCode::Up) => {
-            if let Some(viewport) =
-                targets.and_then(|targets| focused_detail_viewport(picker, targets))
-            {
-                picker.scroll_detail_by(-1, viewport);
+            if picker.detail_pane_focused() {
+                picker.view.detail.scroll.by(-1);
             } else {
                 picker.select_previous();
             }
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::Down) => {
-            if let Some(viewport) =
-                targets.and_then(|targets| focused_detail_viewport(picker, targets))
-            {
-                picker.scroll_detail_by(1, viewport);
+            if picker.detail_pane_focused() {
+                picker.view.detail.scroll.by(1);
             } else {
                 picker.select_next();
             }
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::Left) if picker.has_scrollable_detail() => {
-            picker.focus_overlay_pane(OverlayFocus::Nav);
+            picker.view.focus = OverlayFocus::Nav;
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::Right) if picker.has_scrollable_detail() => {
-            picker.focus_overlay_pane(OverlayFocus::Detail);
+            picker.view.focus = OverlayFocus::Detail;
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::PageUp) => {
-            if let Some(targets) = targets {
-                apply_page_key(picker, targets, -1);
+            if picker.is_overlay() {
+                apply_page_key(picker, -1);
             }
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::PageDown) => {
-            if let Some(targets) = targets {
-                apply_page_key(picker, targets, 1);
+            if picker.is_overlay() {
+                apply_page_key(picker, 1);
             }
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::Home) => {
-            if let Some(targets) = targets {
-                apply_home_end_key(picker, targets, /*home*/ true);
+            if picker.detail_pane_focused() {
+                picker.view.detail.scroll.by(isize::MIN);
+            } else if picker.is_overlay() {
+                picker.select_first_match();
             }
             PickerKeyEffect::Handled
         }
         (KeyModifiers::NONE, KeyCode::End) => {
-            if let Some(targets) = targets {
-                apply_home_end_key(picker, targets, /*home*/ false);
+            if picker.detail_pane_focused() {
+                picker.view.detail.scroll.by(isize::MAX);
+            } else if picker.is_overlay() {
+                picker.select_last_match();
             }
             PickerKeyEffect::Handled
         }
@@ -220,189 +123,54 @@ pub(in crate::tui) fn apply_picker_key(
     }
 }
 
-/// Applies one pointer event to an overlay picker laid out as `layout`, and
-/// returns the item a click selected on a nav row.
-///
-/// This is the whole overlay pointer policy, shared by the in-app picker and
-/// the standalone runner: the wheel scrolls the pane under the pointer (or
-/// the focused pane outside the box), a press on a scrollbar starts a drag,
-/// a press on a nav row selects it, and movement re-aims row hover. Callers
-/// pair the returned item into a double click to submit.
-pub(super) fn apply_overlay_pointer(
-    picker: &mut UiPicker,
-    hits: &OverlayHits,
-    event: PickerMouseEvent,
-    column: u16,
-    row: u16,
-) -> Option<usize> {
-    let layout = hits.layout;
-    let mut clicked = None;
-    match event {
-        PickerMouseEvent::Wheel(delta) => {
-            picker.set_overlay_scrollbar_drag(None);
-            let fallback = if picker.detail_pane_focused() {
-                OverlayPane::Detail
-            } else {
-                OverlayPane::Nav
-            };
-            let pane = layout
-                .pane_hit(column, row)
-                .map_or(fallback, |hit| hit.pane);
-            match pane {
-                OverlayPane::Nav => {
-                    let rows = layout.scroll_targets().nav_rows;
-                    picker.scroll_nav_by(delta.saturating_mul(PICKER_WHEEL_LINES), rows);
-                }
-                OverlayPane::Detail => {
-                    if let Some(viewport) = layout.detail_viewport() {
-                        picker.scroll_detail_by(delta.saturating_mul(PICKER_WHEEL_LINES), viewport);
-                    }
-                }
-            }
-            // The rows moved under a still pointer; re-aim hover at the row
-            // now painted there.
-            picker.set_hovered_nav_row(overlay_nav_row_at(picker, layout, column, row));
-        }
-        PickerMouseEvent::Click(_) => {
-            if let Some(scrollbar) = hits
-                .nav
-                .filter(|scrollbar| scrollbar.contains((column, row).into()))
-            {
-                let drag = scrollbar.grab(row);
-                let top = scrollbar.top_at(row, drag);
-                picker.scroll_nav_to(top, layout.nav_viewport_rows());
-                picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Nav(drag)));
-                picker.focus_overlay_pane(OverlayFocus::Nav);
-            } else if let Some(scrollbar) = hits
-                .detail
-                .filter(|scrollbar| scrollbar.contains((column, row).into()))
-            {
-                let drag = scrollbar.grab(row);
-                let top = scrollbar.top_at(row, drag);
-                picker.detail_scroll = top;
-                picker.set_overlay_scrollbar_drag(Some(OverlayScrollbarDrag::Detail(drag)));
-                picker.focus_overlay_pane(OverlayFocus::Detail);
-            } else {
-                picker.set_overlay_scrollbar_drag(None);
-                match layout.pane_hit(column, row) {
-                    Some(hit) if hit.pane == OverlayPane::Nav => {
-                        let item = hits.items.get(hit.pane_row).copied().flatten()?;
-                        if picker.select_item_in_window(item, hits.start) {
-                            picker.focus_overlay_pane(OverlayFocus::Nav);
-                            clicked = Some(picker.selected);
-                        }
-                    }
-                    Some(hit)
-                        if hit.pane == OverlayPane::Detail && picker.has_scrollable_detail() =>
-                    {
-                        picker.focus_overlay_pane(OverlayFocus::Detail);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        PickerMouseEvent::Drag => match picker.overlay_scrollbar_drag() {
-            Some(OverlayScrollbarDrag::Nav(drag)) => {
-                if let Some(scrollbar) = hits.nav {
-                    picker.scroll_nav_to(scrollbar.top_at(row, drag), layout.nav_viewport_rows());
-                }
-            }
-            Some(OverlayScrollbarDrag::Detail(drag)) => {
-                if let Some(scrollbar) = hits.detail {
-                    picker.detail_scroll = scrollbar.top_at(row, drag);
-                }
-            }
-            None => {}
-        },
-        PickerMouseEvent::Release => {
-            picker.set_overlay_scrollbar_drag(None);
-        }
-        PickerMouseEvent::Move => {
-            if picker.overlay_scrollbar_drag().is_none() {
-                let hovered = layout
-                    .pane_hit(column, row)
-                    .filter(|hit| hit.pane == OverlayPane::Nav)
-                    .and_then(|hit| {
-                        hits.items
-                            .get(hit.pane_row)
-                            .copied()
-                            .flatten()
-                            .map(|_| hits.start + hit.pane_row)
-                    });
-                picker.set_hovered_nav_row(hovered);
-            }
-        }
-    }
-    clicked
-}
-
 impl App {
-    /// Pointer event routed to an open picker. Returns true when the picker
-    /// consumed it.
-    ///
-    /// An open overlay swallows every pointer event it is offered, even
-    /// outside its box, so the history behind a popup never scrolls or
-    /// selects by accident. An inline list picker has no box: only the wheel
-    /// reaches it here, stepping the selection because it has no viewport of
-    /// its own. Its row clicks arrive as composer choices
-    /// ([`App::handle_choice_composer_mouse`]); other clicks and movement fall
-    /// through to the history.
-    ///
-    /// Over an overlay the wheel moves viewports, never the selection. The
-    /// pane under the pointer takes the scroll, falling back to the focused
-    /// pane when the pointer sits outside the box. A click selects a nav row,
-    /// and a second click on the same row submits it like Enter.
-    pub(in crate::tui) fn route_picker_mouse(
-        &mut self,
-        event: PickerMouseEvent,
-        column: u16,
-        row: u16,
-        hits: Option<&OverlayHits>,
-    ) -> bool {
-        // Item a click selected on an overlay nav row, for double click pairing.
-        let mut clicked_item = None;
-        let selection_may_change = {
-            let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
-                return false;
-            };
-            if !picker.is_overlay() {
-                match event {
-                    PickerMouseEvent::Wheel(delta) => {
-                        picker.select_by_offset(delta);
-                        true
-                    }
-                    PickerMouseEvent::Click(_)
-                    | PickerMouseEvent::Drag
-                    | PickerMouseEvent::Release
-                    | PickerMouseEvent::Move => return false,
-                }
-            } else {
-                let Some(hits) = hits else {
-                    return false;
-                };
-                clicked_item = apply_overlay_pointer(picker, hits, event, column, row);
-                matches!(
-                    event,
-                    PickerMouseEvent::Click(_) | PickerMouseEvent::Wheel(_)
-                )
-            }
+    /// The wheel over a list in the message box steps its selection, as the
+    /// list has no scrolling of its own. `false` without one.
+    pub(in crate::tui) fn wheel_inline_picker(&mut self, kind: MouseEventKind) -> bool {
+        let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
+            return false;
         };
-        if selection_may_change {
-            self.preview_selected_theme_if_active();
+        let step = match kind {
+            MouseEventKind::ScrollUp => -1,
+            MouseEventKind::ScrollDown => 1,
+            _ => return false,
+        };
+        if picker.is_overlay() {
+            return false;
         }
-        if let PickerMouseEvent::Click(now) = event {
-            match clicked_item {
+        picker.select_by_offset(step);
+        self.preview_selected_theme_if_active();
+        true
+    }
+
+    /// An open box takes every pointer event, also beside it, so the chat
+    /// behind it never scrolls or selects by accident. A click selects a row,
+    /// and a second one on it submits it like Enter.
+    pub(in crate::tui) fn handle_picker_mouse(
+        &mut self,
+        kind: MouseEventKind,
+        at: Position,
+        now: Instant,
+    ) {
+        let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
+            return;
+        };
+        let clicked = picker.point(kind, at);
+        if kind != MouseEventKind::Down(MouseButton::Left) {
+            return;
+        }
+        match clicked {
+            Some(item) => {
+                self.preview_selected_theme_if_active();
                 // The item keeps a double click from pairing two rows that
-                // share a cell after the nav window moved.
-                Some(item) if self.input_ui.register_pointer_click(now, column, row, item) => {
+                // share a cell after the list moved.
+                if self.input_ui.register_pointer_click(now, at.x, at.y, item) {
                     self.input_ui
                         .request_pointer_action(PointerAction::SubmitPicker);
                 }
-                Some(_) => {}
-                None => self.input_ui.cancel_pointer_click_sequence(),
             }
+            None => self.input_ui.cancel_pointer_click_sequence(),
         }
-        true
     }
 
     pub(in crate::tui) async fn handle_picker_key(
@@ -423,8 +191,7 @@ impl App {
             let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
                 return Ok(false);
             };
-            let targets = overlay_scroll_targets(picker, terminal);
-            apply_picker_key(picker, key, targets, space_confirms, &keybindings)
+            apply_picker_key(picker, key, space_confirms, &keybindings)
         };
 
         match effect {
@@ -495,8 +262,7 @@ impl App {
             let ComposerMode::Picker(picker) = self.input_ui.composer_mut() else {
                 return Ok(false);
             };
-            let targets = overlay_scroll_targets(picker, terminal);
-            apply_picker_key(picker, key, targets, space_confirms, &keybindings)
+            apply_picker_key(picker, key, space_confirms, &keybindings)
         };
 
         match effect {
