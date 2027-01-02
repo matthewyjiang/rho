@@ -11,6 +11,7 @@ fn sign_in(url: &str) -> AccountSignIn {
         client_id: "example-client",
         device_url: url,
         token_url: url,
+        key: None,
     }
 }
 
@@ -134,4 +135,34 @@ fn debug_redacts_device_codes_and_complete_uri() {
     assert!(!debug.contains("user-secret"));
     assert!(!debug.contains("device-secret"));
     assert!(!debug.contains("?secret"));
+}
+
+// Covers: someone who has to set up the plan first gets no address to do it at
+// Owner: exchange of an account's token for a key
+#[tokio::test]
+async fn an_answer_without_a_key_says_where_to_set_up_the_plan() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let key = AccountKey {
+        url: format!("http://{}/key", listener.local_addr().unwrap()),
+        headers: Default::default(),
+        lasts: 60,
+    };
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut [0; 4096]).await.unwrap();
+        let body = r#"{"action_url":"https://example.com/plan"}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).await.unwrap();
+    });
+    let error = exchange_key(&crate::reqwest_client(), &key, "identity")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("https://example.com/plan"),
+        "{error}"
+    );
+    server.await.unwrap();
 }

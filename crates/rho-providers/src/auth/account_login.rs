@@ -1,7 +1,11 @@
 //! Signs in to an account with a device code (RFC 8628).
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::{header::ACCEPT, StatusCode};
+use reqwest::{
+    header::{ACCEPT, CONTENT_TYPE},
+    StatusCode,
+};
+use rho_script::language::AccountKey;
 use serde::Deserialize;
 use tokio::time::sleep;
 
@@ -53,6 +57,10 @@ pub enum AccountError {
     Device(String),
     #[error("device login timed out")]
     Timeout,
+    #[error("gives out no more API keys for now")]
+    RateLimited,
+    #[error("gave no API key{0}")]
+    NoKey(String),
     #[error("OAuth token response was missing or invalid: {0}")]
     InvalidToken(&'static str),
 }
@@ -91,10 +99,12 @@ pub(super) async fn renew(
     sign_in: &AccountSignIn,
     refresh_token: &str,
 ) -> Result<AccountTokens, AccountError> {
-    tokio::time::timeout(
-        super::RENEWAL_TIMEOUT,
-        request_renewal(client, sign_in, refresh_token),
-    )
+    tokio::time::timeout(super::RENEWAL_TIMEOUT, async {
+        match sign_in.key {
+            Some(key) => exchange_key(client, key, refresh_token).await,
+            None => request_renewal(client, sign_in, refresh_token).await,
+        }
+    })
     .await
     .map_err(|_| AccountError::Timeout)?
 }
@@ -130,6 +140,63 @@ async fn request_renewal(
         }
     }
     unreachable!("refresh loop always returns on its final attempt")
+}
+
+#[derive(Default, Deserialize)]
+struct KeyResponse {
+    api_key: Option<String>,
+    /// Where Meta sends someone who has to set up or pay for the plan first.
+    action_url: Option<String>,
+    require_payment_action_url: Option<String>,
+    error: Option<String>,
+}
+
+/// Trades the account's token for an API key, and keeps the token to do it
+/// again.
+async fn exchange_key(
+    client: &reqwest::Client,
+    key: &AccountKey,
+    account_token: &str,
+) -> Result<AccountTokens, AccountError> {
+    let mut request = client
+        .post(&key.url)
+        .header(ACCEPT, "application/json")
+        .header(CONTENT_TYPE, "application/json")
+        .bearer_auth(account_token);
+    for (name, value) in &key.headers {
+        request = request.header(name, value);
+    }
+    let response = request.body("{}").send().await?;
+    let status = response.status();
+    let body: KeyResponse = serde_json::from_slice(&response.bytes().await?).unwrap_or_default();
+    // The code only: the answer's other words could hold the key.
+    let code = body
+        .error
+        .filter(|code| code.len() <= 64 && !code.contains(char::is_whitespace))
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => return Err(AccountError::RateLimited),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            return Err(AccountError::Unauthorized(code))
+        }
+        _ if !status.is_success() => return Err(AccountError::NoKey(format!(": {code}"))),
+        _ => {}
+    }
+    let filled = |text: &String| !text.is_empty();
+    let setup = body.action_url.filter(filled);
+    let setup = setup.or(body.require_payment_action_url.filter(filled));
+    let api_key = body.api_key.filter(filled).ok_or_else(|| {
+        let setup = setup.map(|url| format!(". Complete setup at {url}."));
+        AccountError::NoKey(setup.unwrap_or_default())
+    })?;
+    Ok(AccountTokens {
+        access_token: api_key,
+        refresh_token: Some(account_token.into()),
+        expires_at_unix: Some(now_unix() + i64::from(key.lasts)),
+        scope: String::new(),
+        token_type: "Bearer".into(),
+        expires_in: None,
+    })
 }
 
 fn refresh_status_is_retryable(status: StatusCode) -> bool {
@@ -216,7 +283,13 @@ async fn complete_with(
     )
     .await?
     {
-        DevicePollOutcome::Tokens(body) => tokens_from_body(StatusCode::OK, body),
+        DevicePollOutcome::Tokens(body) => match sign_in.key {
+            Some(key) => {
+                let token = required(body.access_token, "access_token")?;
+                exchange_key(client, key, &token).await
+            }
+            None => tokens_from_body(StatusCode::OK, body),
+        },
         DevicePollOutcome::Denied { description } => Err(AccountError::Device(description)),
         DevicePollOutcome::Timeout => Err(AccountError::Timeout),
         DevicePollOutcome::Fatal { error } => Err(AccountError::Device(error)),

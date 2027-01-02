@@ -27,7 +27,6 @@ pub(super) fn key(
 ) -> SetupField {
     let in_rust = match provider {
         "google" => Some("https://aistudio.google.com/app/apikey"),
-        "meta" => Some("https://dev.meta.ai/"),
         "ollama-cloud" => Some("https://ollama.com/settings/keys"),
         _ => None,
     };

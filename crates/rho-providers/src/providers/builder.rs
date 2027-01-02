@@ -444,10 +444,6 @@ fn compatible_auth_matches_kind(auth: &CompatibleAuth, kind: ProviderAuthKind) -
             )
             | (CompatibleAuth::Account(_), ProviderAuthKind::Account(_))
             | (
-                CompatibleAuth::MetaOAuth(_),
-                ProviderAuthKind::MetaOAuth { .. }
-            )
-            | (
                 CompatibleAuth::OllamaDevice(_),
                 ProviderAuthKind::OllamaDeviceKey { .. }
             )

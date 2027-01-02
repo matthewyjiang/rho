@@ -4,6 +4,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rho_script::language::AccountKey;
+use serde::Serialize;
 use tokio::sync::Mutex;
 
 use crate::{
@@ -12,7 +14,7 @@ use crate::{
         load_sign_in, save_refreshed_tokens, save_sign_in, AccountTokens, CredentialResult,
         CredentialStore,
     },
-    model::ModelError,
+    model::{ModelError, ProviderReportedErrorKind},
 };
 
 /// An account that a provider's file describes: where to sign in with a
@@ -29,6 +31,24 @@ pub struct AccountSignIn {
     pub(crate) client_id: &'static str,
     pub(crate) device_url: &'static str,
     pub(crate) token_url: &'static str,
+    /// Trades the account's token for the API key that requests carry.
+    pub(crate) key: Option<&'static AccountKey>,
+}
+
+/// How the tokens of an [`AccountSignIn`] with a `key` are saved: under the
+/// names that Rho 3 gave its Muse sign-in, so both read each other's.
+#[derive(Serialize)]
+struct SavedKey<'a> {
+    identity_token: &'a str,
+    api_key: &'a str,
+    api_key_expires_at_unix: i64,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Saved<'a> {
+    Tokens(&'a AccountTokens),
+    Key(SavedKey<'a>),
 }
 
 impl AccountSignIn {
@@ -74,7 +94,18 @@ impl AccountSignIn {
         store: &dyn CredentialStore,
         tokens: &AccountTokens,
     ) -> CredentialResult<()> {
-        save_sign_in(store, self.account, tokens)
+        save_sign_in(store, self.account, &self.saved(tokens))
+    }
+
+    fn saved<'a>(&self, tokens: &'a AccountTokens) -> Saved<'a> {
+        if self.key.is_none() {
+            return Saved::Tokens(tokens);
+        }
+        Saved::Key(SavedKey {
+            identity_token: tokens.refresh_token.as_deref().unwrap_or_default(),
+            api_key: &tokens.access_token,
+            api_key_expires_at_unix: tokens.expires_at_unix.unwrap_or_default(),
+        })
     }
 
     /// Saves renewed tokens only if the sign-in they renew is still current.
@@ -85,7 +116,7 @@ impl AccountSignIn {
         previous: &AccountTokens,
         renewed: &AccountTokens,
     ) -> CredentialResult<()> {
-        save_refreshed_tokens(store, self.account, previous, renewed)
+        save_refreshed_tokens(store, self.account, previous, &self.saved(renewed))
     }
 
     /// Trades `refresh_token` for new tokens, and saves nothing.
@@ -242,8 +273,14 @@ async fn refresh_locked(
                     .map_err(|error| match error {
                         AccountError::Timeout => super::renewal::timed_out(),
                         AccountError::Unauthorized(_) => sign_in.missing(),
+                        AccountError::RateLimited => ModelError::ProviderReported {
+                            kind: ProviderReportedErrorKind::RateLimit,
+                            error_type: "rate_limit".into(),
+                            message: format!("{} {error}", sign_in.name),
+                        },
                         AccountError::Request(_)
                         | AccountError::Device(_)
+                        | AccountError::NoKey(_)
                         | AccountError::InvalidToken(_) => {
                             ModelError::InvalidResponse(format!("{} {error}", sign_in.name))
                         }
@@ -255,6 +292,23 @@ async fn refresh_locked(
         .await?;
     *tokens = refreshed;
     Ok(())
+}
+
+/// A new token for a request that was sent with `refused`. `None` if the
+/// sign-in can't be renewed.
+pub(crate) async fn renew_refused(
+    client: &reqwest::Client,
+    store: &dyn CredentialStore,
+    sign_in: &'static AccountSignIn,
+    refused: &str,
+) -> Result<Option<String>, ModelError> {
+    let Some((AccountTokenSource::Store, mut tokens)) = sign_in.tokens(store)? else {
+        return Ok(None);
+    };
+    if tokens.access_token == refused {
+        refresh_locked(client, store, sign_in, &mut tokens).await?;
+    }
+    Ok(Some(tokens.access_token))
 }
 
 fn token_is_expiring(tokens: &AccountTokens) -> bool {

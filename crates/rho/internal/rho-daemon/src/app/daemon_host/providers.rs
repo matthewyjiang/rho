@@ -61,7 +61,6 @@ fn offer(auth_kind: ProviderAuthKind) -> Offer {
         ProviderAuthKind::GithubCopilotDevice { .. } | ProviderAuthKind::OllamaDeviceKey { .. } => {
             ("Device login", false)
         }
-        ProviderAuthKind::MetaOAuth { .. } => ("Subscription", false),
         // Picks a profile of the AWS CLI, signing in to it when needed.
         ProviderAuthKind::AwsCli { .. } => ("AWS login", true),
         _ => ("Account", false),

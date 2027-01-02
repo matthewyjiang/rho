@@ -6,14 +6,10 @@ use crate::{
     auth::{
         account_token::AccountAuthManager,
         github_copilot_token::GitHubCopilotAuthManager,
-        meta_token::MetaAuthManager,
         ollama_device::OllamaDeviceKey,
         xai_token::{XaiAuthManager, XaiAuthSource},
     },
-    credentials::{
-        load_codex_tokens, load_meta_tokens, load_xai_tokens, CodexTokens, CredentialStore,
-        XaiTokens,
-    },
+    credentials::{load_codex_tokens, load_xai_tokens, CodexTokens, CredentialStore, XaiTokens},
     model::{
         registry::{missing_credential_error, missing_credentials_error},
         ModelError,
@@ -125,24 +121,6 @@ impl ProviderCredentialSource for ApplicationCredentialSource {
                             source,
                             tokens,
                         ))
-                    }
-                    ProviderAuthKind::MetaOAuth { .. } => {
-                        let env_var = selected
-                            .auth_kind
-                            .env_var()
-                            .expect("Muse subscription auth must declare an environment variable");
-                        if let Some(api_key) =
-                            crate::auth::meta_token::env_api_key(self.store.as_ref(), env_var)
-                        {
-                            CompatibleAuth::ApiKey(api_key)
-                        } else {
-                            let tokens = load_meta_tokens(self.store.as_ref())?
-                                .ok_or_else(|| missing_credentials_error("meta-muse"))?;
-                            CompatibleAuth::MetaOAuth(MetaAuthManager::from_tokens(
-                                self.store.clone(),
-                                tokens,
-                            ))
-                        }
                     }
                     ProviderAuthKind::OllamaDeviceKey { missing_message } => {
                         CompatibleAuth::OllamaDevice(load_ollama_device_key(

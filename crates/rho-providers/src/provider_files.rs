@@ -26,6 +26,7 @@ const FILES: &[(&str, &str)] = &[
         "kimi-code.star",
         include_str!("../providers/kimi-code.star"),
     ),
+    ("meta.star", include_str!("../providers/meta.star")),
     ("minimax.star", include_str!("../providers/minimax.star")),
     ("mistral.star", include_str!("../providers/mistral.star")),
     ("moonshot.star", include_str!("../providers/moonshot.star")),
@@ -96,8 +97,14 @@ fn api_key_auth(provider: &str) -> String {
 
 /// What a file calls the sign-in method `auth`, if it has its own words.
 pub(crate) fn login_method_name(auth: &str) -> Option<&'static str> {
-    let (_, key) = api_keys().find(|(provider, _)| api_key_auth(provider) == auth)?;
-    key.method.as_deref()
+    let mut logins = DECLARED
+        .iter()
+        .flat_map(|provider| provider.logins.iter().map(move |login| (provider, login)));
+    logins.find_map(|(provider, login)| match login {
+        Login::ApiKey(key) if api_key_auth(&provider.id) == auth => key.method.as_deref(),
+        Login::Account(account) if account.id == auth => account.method.as_deref(),
+        Login::ApiKey(_) | Login::BrowserKey(_) | Login::Account(_) => None,
+    })
 }
 
 /// Other auth profiles whose API key also works for `auth`.
@@ -244,23 +251,33 @@ impl Declared {
             Login::Account(Account {
                 id: login_id,
                 env,
+                label,
+                method: _,
                 client_id,
                 device,
                 token,
+                key,
             }) => {
-                let label = format!("{name} OAuth").leak();
+                let known_as = label.as_ref().unwrap_or(name);
+                let label = label
+                    .as_deref()
+                    .unwrap_or_else(|| format!("{name} OAuth").leak());
+                // Two accounts of one provider are kept apart: "meta-muse" of
+                // "meta" is "provider:meta:muse".
+                let own = login_id.strip_prefix(&format!("{id}-"));
                 AuthMode {
                     id: login_id,
                     login_label: label,
                     auth_kind: ProviderAuthKind::Account(Box::leak(Box::new(AccountSignIn {
-                        name,
+                        name: known_as,
                         id: login_id,
                         env_var: env,
-                        account: format!("provider:{id}:tokens").leak(),
+                        account: format!("provider:{id}:{}", own.unwrap_or("tokens")).leak(),
                         missing_message: missing(&format!("{label} credentials"), login_id, env),
                         client_id,
                         device_url: device,
                         token_url: token,
+                        key: key.as_ref().map(|Call(key)| key),
                     }))),
                 }
             }

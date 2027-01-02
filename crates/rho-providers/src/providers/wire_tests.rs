@@ -159,15 +159,19 @@ fn credentials(auth: AuthMode) -> Arc<MemoryCredentialStore> {
     use ProviderAuthKind as Kind;
     let saved = match auth.auth_kind {
         Kind::ApiKey { .. } | Kind::BrowserKey { .. } => Some(token),
-        Kind::CodexOAuth { .. } => Some(json!({"access_token": token, "account_id": "account"}).to_string()),
-        Kind::GithubCopilotDevice { .. } => Some(json!({
-            "github_access_token": "<github>", "copilot_token": token,
-            "copilot_expires_at_unix": i64::MAX
-        }).to_string()),
-        Kind::MetaOAuth { .. } => Some(json!({
-            "identity_token": "<identity>", "api_key": token, "api_key_expires_at_unix": i64::MAX
-        }).to_string()),
-        Kind::Account(_) | Kind::XaiOAuth { .. } => Some(json!({"access_token": token}).to_string()),
+        Kind::CodexOAuth { .. } => {
+            Some(json!({"access_token": token, "account_id": "account"}).to_string())
+        }
+        Kind::GithubCopilotDevice { .. } => Some(
+            json!({
+                "github_access_token": "<github>", "copilot_token": token,
+                "copilot_expires_at_unix": i64::MAX
+            })
+            .to_string(),
+        ),
+        Kind::Account(_) | Kind::XaiOAuth { .. } => {
+            Some(json!({"access_token": token}).to_string())
+        }
         Kind::OllamaDeviceKey { .. } => {
             OllamaDeviceKey::load_or_create_default(store.as_ref()).unwrap();
             credentials::sign_in_ollama_device(store.as_ref()).unwrap();

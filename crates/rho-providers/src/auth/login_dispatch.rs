@@ -4,12 +4,11 @@ use crate::{
     auth::{
         account_login::{self, AccountError},
         account_token::AccountSignIn,
-        browser, browser_key, codex_oauth, github_copilot_device, meta_oauth, ollama_device,
-        xai_oauth,
+        browser, browser_key, codex_oauth, github_copilot_device, ollama_device, xai_oauth,
     },
     credentials::{
         self, AccountTokens, CodexTokens, CredentialResult, CredentialStore, GitHubCopilotTokens,
-        MetaTokens, XaiTokens,
+        XaiTokens,
     },
     provider::{self, AuthMode, BrowserKeyLogin, ProviderAuthKind, ResolvedProviderProfile},
 };
@@ -131,7 +130,6 @@ impl CompletedAuthentication {
                 credentials::save_github_copilot_tokens(store, &tokens)
             }
             LoginCredentials::Account(sign_in, tokens) => sign_in.save(store, &tokens),
-            LoginCredentials::Meta(tokens) => credentials::save_meta_tokens(store, &tokens),
             LoginCredentials::BrowserKey { account, key } => store.set_secret(account, &key),
             LoginCredentials::Xai(tokens) => credentials::save_xai_tokens(store, &tokens),
         }
@@ -148,7 +146,6 @@ enum LoginCredentials {
     Codex(CodexTokens),
     GithubCopilot(GitHubCopilotTokens),
     Account(&'static AccountSignIn, AccountTokens),
-    Meta(MetaTokens),
     BrowserKey { account: &'static str, key: String },
     Xai(XaiTokens),
 }
@@ -174,9 +171,6 @@ impl ProviderAuthentication {
             ProviderAuthKind::Account(sign_in) => AuthenticationMethod::Interactive {
                 provider_label: sign_in.name,
             },
-            ProviderAuthKind::MetaOAuth { .. } => AuthenticationMethod::Interactive {
-                provider_label: "Meta",
-            },
             ProviderAuthKind::XaiOAuth { .. } => AuthenticationMethod::Interactive {
                 provider_label: "SpaceXSI",
             },
@@ -199,7 +193,6 @@ impl ProviderAuthentication {
                 ProviderAuthKind::CodexOAuth { .. }
                     | ProviderAuthKind::GithubCopilotDevice { .. }
                     | ProviderAuthKind::Account(_)
-                    | ProviderAuthKind::MetaOAuth { .. }
                     | ProviderAuthKind::XaiOAuth { .. }
                     | ProviderAuthKind::OllamaDeviceKey { .. }
             )
@@ -250,7 +243,6 @@ impl ProviderAuthentication {
             ProviderAuthKind::CodexOAuth { .. } => start_codex(mode).await?,
             ProviderAuthKind::GithubCopilotDevice { .. } => start_github_copilot().await?,
             ProviderAuthKind::Account(sign_in) => start_account(sign_in).await?,
-            ProviderAuthKind::MetaOAuth { .. } => start_meta().await?,
             ProviderAuthKind::XaiOAuth { .. } => start_xai(mode).await?,
             ProviderAuthKind::OllamaDeviceKey { .. } => start_ollama_device(store).await?,
             // It needs a profile and a region first, which only its own
@@ -514,28 +506,6 @@ async fn start_account(
             Ok(CompletedAuthentication {
                 credentials: LoginCredentials::Account(sign_in, tokens),
             })
-        })),
-    })
-}
-
-async fn start_meta() -> Result<StartedLogin, AuthenticationError> {
-    let login = meta_oauth::start_meta_device_login()
-        .await
-        .map_err(flow_error)?;
-    Ok(StartedLogin {
-        provider_label: "Meta",
-        prompt: device_prompt(
-            login.verification_uri.clone(),
-            login.user_code.clone(),
-            login.verification_uri_complete.clone(),
-        ),
-        completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
-            meta_oauth::complete_meta_device_login(login)
-                .await
-                .map(|tokens| CompletedAuthentication {
-                    credentials: LoginCredentials::Meta(tokens),
-                })
-                .map_err(flow_error)
         })),
     })
 }

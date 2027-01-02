@@ -5,10 +5,9 @@ use reqwest::{RequestBuilder, Url};
 use crate::{
     auth::{
         credential_command::{credential_command, CommandAuth, IssuedCredential},
-        meta_token::{ensure_fresh, env_api_key},
         ollama_device::OllamaDeviceKey,
     },
-    credentials::{load_meta_tokens, CredentialStore},
+    credentials::CredentialStore,
     model::ModelError,
     provider::{self, ProviderAuthKind},
 };
@@ -51,25 +50,6 @@ pub(super) async fn load(
                 .ok_or(ModelError::MissingCredentials(sign_in.missing_message))?;
             crate::auth::account_token::ensure_fresh(client, store, sign_in, &mut tokens).await?;
             Ok(ModelRequestAuth::Bearer(tokens.access_token))
-        }
-        ProviderAuthKind::MetaOAuth { .. } => {
-            let env_var = mode
-                .auth_kind
-                .env_var()
-                .expect("Muse subscription auth must declare an environment variable");
-            if let Some(api_key) = env_api_key(store, env_var) {
-                return Ok(ModelRequestAuth::Bearer(api_key));
-            }
-            let missing = || crate::model::registry::missing_credentials_error("meta-muse");
-            let mut tokens = load_meta_tokens(store)?.ok_or_else(missing)?;
-            ensure_fresh(
-                client,
-                store,
-                &mut tokens,
-                crate::auth::meta_oauth::API_KEY_MINT_URL,
-            )
-            .await?;
-            Ok(ModelRequestAuth::Bearer(tokens.api_key))
         }
         ProviderAuthKind::OllamaDeviceKey { missing_message } => {
             Ok(ModelRequestAuth::OllamaDevice(

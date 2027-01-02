@@ -15,8 +15,6 @@ pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
-pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
-pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
 /// Auth profile id meaning "this provider needs no credential".
@@ -24,8 +22,6 @@ pub const KEYLESS_AUTH: &str = "none";
 
 pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
-/// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
-pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
 pub(crate) const OPENAI_COMPATIBLE_API_BASE: &str = "http://127.0.0.1:0/v1";
 

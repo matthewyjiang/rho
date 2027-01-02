@@ -13,8 +13,6 @@ pub mod key_entry;
 pub mod login_dispatch;
 pub mod login_prompt;
 pub mod loopback;
-pub mod meta_oauth;
-pub mod meta_token;
 pub mod ollama_device;
 pub mod provider_credentials;
 pub(crate) mod renewal;

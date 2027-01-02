@@ -8,7 +8,6 @@ pub(crate) use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 use crate::{
     auth::account_token::AccountAuthManager,
     auth::credential_command::{CommandAuth, IssuedCredential},
-    auth::meta_token::MetaAuthManager,
     auth::ollama_device::OllamaDeviceKey,
     auth::renewal,
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ModelUsage},
@@ -27,7 +26,6 @@ pub enum CompatibleAuth {
     None,
     ApiKey(String),
     Account(AccountAuthManager),
-    MetaOAuth(MetaAuthManager),
     OllamaDevice(OllamaDeviceKey),
     /// The token a custom host's credential command prints.
     Command(CommandAuth),
@@ -191,13 +189,6 @@ impl OpenAiCompatibleProvider {
             CompatibleAuth::None => self.send_request(body, RequestAuth::None).await,
             CompatibleAuth::ApiKey(key) => self.send_request(body, RequestAuth::Bearer(key)).await,
             CompatibleAuth::Account(auth) => {
-                let token = renewal::wait_for_turn(auth.access_token()).await?;
-                self.send_refreshing(body, on_request_event, &token, || {
-                    renewal::wait_for_turn(auth.force_refresh(&token))
-                })
-                .await
-            }
-            CompatibleAuth::MetaOAuth(auth) => {
                 let token = renewal::wait_for_turn(auth.access_token()).await?;
                 self.send_refreshing(body, on_request_event, &token, || {
                     renewal::wait_for_turn(auth.force_refresh(&token))

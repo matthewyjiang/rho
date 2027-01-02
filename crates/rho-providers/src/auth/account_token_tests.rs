@@ -78,6 +78,7 @@ async fn only_a_passing_failure_of_an_early_renewal_keeps_the_token() {
             client_id: "example-client",
             device_url: "",
             token_url: url.leak(),
+            key: None,
         }));
         // None of these replies is retried, so the test waits for no clock.
         let server = tokio::spawn(async move {
@@ -129,4 +130,70 @@ fn a_blank_variable_leaves_the_saved_sign_in() {
         sign_in.tokens(&store).unwrap(),
         Some((AccountTokenSource::Store, saved))
     );
+}
+
+// Covers: an account's key isn't exchanged again once it has run out, or a Muse
+// sign-in is saved where or how Rho 3 doesn't find it
+// Owner: account token renewal
+#[tokio::test]
+async fn a_key_that_ran_out_is_exchanged_again_and_saved_as_rho_3_reads_it() {
+    let muse = AccountSignIn::find("meta-muse").unwrap();
+    for (status, body, renewed) in [
+        ("200 OK", r#"{"api_key":"fresh"}"#, Some("fresh")),
+        ("429 Too Many Requests", "", None),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let key = AccountKey {
+            url: format!("http://{}/key", listener.local_addr().unwrap()),
+            headers: muse.key.unwrap().headers.clone(),
+            lasts: 86_400,
+        };
+        let sign_in: &AccountSignIn = Box::leak(Box::new(AccountSignIn {
+            key: Some(Box::leak(Box::new(key))),
+            ..*muse
+        }));
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).to_ascii_lowercase()
+        });
+        let store = MemoryCredentialStore::default();
+        let old = r#"{"identity_token":"identity","api_key":"old","api_key_expires_at_unix":1}"#;
+        store.set_secret("provider:meta:muse", old).unwrap();
+        let mut tokens = sign_in.saved_tokens(&store).unwrap().unwrap();
+        let client = crate::reqwest_client();
+        let result = ensure_fresh(&client, &store, sign_in, &mut tokens).await;
+        let request = server.await.unwrap();
+        assert!(
+            request.contains("authorization: bearer identity"),
+            "{request}"
+        );
+        assert!(request.contains("x-api-version: 1.0.0"), "{request}");
+        let saved = store.get_secret("provider:meta:muse").unwrap().unwrap();
+        let Some(renewed) = renewed else {
+            let error = result.unwrap_err();
+            let limited = ProviderReportedErrorKind::RateLimit;
+            assert!(
+                matches!(&error, ModelError::ProviderReported { kind, .. } if *kind == limited),
+                "{error}"
+            );
+            assert_eq!(saved, old);
+            continue;
+        };
+        result.unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
+            serde_json::json!({
+                "identity_token": "identity",
+                "api_key": renewed,
+                "api_key_expires_at_unix": tokens.expires_at_unix.unwrap(),
+            })
+        );
+    }
 }
