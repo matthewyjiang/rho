@@ -9,8 +9,6 @@
 //! it waits as a real login waits for the user, and dropping it closes the
 //! port, as a real login's callback port closes.
 
-use std::time::Duration;
-
 use super::{
     device_prompt, flow_error, AuthenticationError, CompletedAuthentication,
     InteractiveLoginCompletion, LoginCredentials, StartedLogin,
@@ -24,11 +22,6 @@ const FIXTURE_AUTH: &str = "xai-oauth";
 const FIXTURE_CODE: &str = "FIXTURE-CODE";
 /// The access token the fixture saves, which tests read back.
 const FIXTURE_TOKEN: &str = "automation-test-login-token";
-/// How long the page waits for the approving request's bytes once it
-/// connected: the provider flows' callback read timeout
-/// (`xai_oauth::CALLBACK_READ_TIMEOUT`). The fixture approves on any
-/// request, read or not.
-const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The fixture's login when `auth` is the fixture's and the fixture is on;
 /// `None` otherwise, so the provider's own login runs.
@@ -56,9 +49,10 @@ async fn serve() -> Result<StartedLogin, AuthenticationError> {
         provider_label: "SpaceXSI",
         prompt: device_prompt(url, FIXTURE_CODE, None),
         completion: InteractiveLoginCompletion::Confirm(Box::pin(async move {
-            let (mut stream, _request) = loopback::accept_request(&listener, REQUEST_READ_TIMEOUT)
-                .await
-                .map_err(flow_error)?;
+            let (mut stream, _request) =
+                loopback::accept_request(&listener, loopback::CALLBACK_READ_TIMEOUT)
+                    .await
+                    .map_err(flow_error)?;
             // The page is a courtesy; the approval already happened.
             let _ = loopback::write_http_response(&mut stream, "200 OK", "approved").await;
             Ok(CompletedAuthentication {
