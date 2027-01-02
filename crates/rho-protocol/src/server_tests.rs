@@ -2826,7 +2826,9 @@ impl Service for LoginService {
         let (relay, stream) = login_relay();
         relay.prompt(login_prompt());
         if self.finish_early {
-            relay.succeed(vec![refreshed_list()]);
+            relay.finish(LoginOutcome::Succeeded {
+                refreshed: vec![refreshed_list()],
+            });
         } else {
             self.relays.send(relay).unwrap();
         }
@@ -2882,8 +2884,9 @@ async fn a_login_answers_then_forwards_its_prompt_and_end() {
             }),
             Seen::LoginFinished(AuthLoginFinishedParams {
                 login: LoginId::new("l1"),
-                outcome: LoginOutcome::Succeeded,
-                refreshed: vec![refreshed_list()],
+                outcome: LoginOutcome::Succeeded {
+                    refreshed: vec![refreshed_list()],
+                },
             }),
         ]
     );

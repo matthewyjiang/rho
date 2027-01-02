@@ -184,8 +184,7 @@ async fn end(notifications: &mut Notifications, login: &LoginId) -> LoginOutcome
         DaemonNotification::LoginFinished(AuthLoginFinishedParams {
             login: ended,
             outcome,
-            refreshed,
-        }) if &ended == login && refreshed.is_empty() => outcome,
+        }) if &ended == login => outcome,
         other => panic!("expected login {login}'s end, got {other:?}"),
     }
 }
@@ -269,7 +268,14 @@ async fn a_client_signs_in_a_runtimes_agent() {
                 Err(Some(ErrorCode::InvalidParams)),
                 Err(Some(ErrorCode::LoginNotFound)),
             ],
-            (LoginOutcome::Succeeded, LoginOutcome::Succeeded),
+            (
+                LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                },
+                LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                }
+            ),
             4,
             Err(Some(ErrorCode::LoginNotFound)),
         ),
@@ -476,7 +482,12 @@ async fn the_daemon_writes_no_link_or_code_anywhere() {
                 next_prompt(&mut notifications, &login).await;
             }
         }
-        outcomes.push(end(&mut notifications, &login).await == LoginOutcome::Succeeded);
+        outcomes.push(
+            end(&mut notifications, &login).await
+                == LoginOutcome::Succeeded {
+                    refreshed: Vec::new(),
+                },
+        );
     }
     drop((client, notifications));
     let stop = sandbox

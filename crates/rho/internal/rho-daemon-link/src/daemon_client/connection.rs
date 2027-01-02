@@ -78,8 +78,6 @@ pub enum LoginEvent {
     Finished {
         login: LoginId,
         outcome: LoginOutcome,
-        /// The model lists the daemon fetched once it saved the login.
-        refreshed: Vec<ModelListRefresh>,
     },
     Lost,
 }
@@ -418,7 +416,6 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
                 let _ = login.send(LoginEvent::Finished {
                     login: params.login,
                     outcome: params.outcome,
-                    refreshed: params.refreshed,
                 });
             }
             return;

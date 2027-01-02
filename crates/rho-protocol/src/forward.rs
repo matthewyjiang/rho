@@ -463,11 +463,10 @@ fn login_notification(login: &LoginId, event: LoginEvent) -> jsonrpc::Notificati
                 prompt,
             })
         }
-        LoginEvent::Finished { outcome, refreshed } => {
+        LoginEvent::Finished(outcome) => {
             notification::<AuthLoginFinishedNotification>(&AuthLoginFinishedParams {
                 login: login.clone(),
                 outcome,
-                refreshed,
             })
         }
     };

@@ -254,8 +254,9 @@ async fn a_relayed_login_signs_in_a_running_session() {
             (Some(FIXTURE_CODE), None),
             AuthLoginFinishedParams {
                 login,
-                outcome: LoginOutcome::Succeeded,
-                refreshed: Vec::new(),
+                outcome: LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                },
             },
             (BTreeSet::from(["xai".to_owned()]), 0),
             AuthStatus::SignedIn,
@@ -365,9 +366,19 @@ async fn each_clients_device_login_uses_the_key_in_its_own_directory() {
             public_key_in(daemon_dir.path()),
         ),
         (
-            (LoginOutcome::Succeeded, public_key_in(first_dir.path())),
+            (
+                LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                },
+                public_key_in(first_dir.path())
+            ),
             (AuthStatus::SignedIn, AuthStatus::SignedOut, None),
-            (LoginOutcome::Succeeded, public_key_in(second_dir.path())),
+            (
+                LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                },
+                public_key_in(second_dir.path())
+            ),
             AuthStatus::SignedIn,
             None,
         ),
@@ -428,7 +439,6 @@ async fn a_login_ends_when_cancelled_or_its_client_leaves() {
             AuthLoginFinishedParams {
                 login,
                 outcome: LoginOutcome::Cancelled,
-                refreshed: Vec::new(),
             },
             Some(Some(ErrorCode::LoginNotFound)),
             None,

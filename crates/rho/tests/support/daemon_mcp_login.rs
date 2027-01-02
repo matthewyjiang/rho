@@ -193,7 +193,9 @@ async fn a_client_signs_a_discovered_server_in_through_its_own_listener() {
             0,
             Err(Some(ErrorCode::InvalidParams)),
             true,
-            LoginOutcome::Succeeded,
+            LoginOutcome::Succeeded {
+                refreshed: Vec::new()
+            },
             vec![(SessionMcpStatus::Connected, 1)],
             signed_in(),
             1,
@@ -264,7 +266,12 @@ async fn a_client_signs_a_server_in_through_the_daemons_listener() {
             Some(Some(ErrorCode::LoginBusy)),
             (cancelled, LoginOutcome::Cancelled),
             true,
-            (login, LoginOutcome::Succeeded),
+            (
+                login,
+                LoginOutcome::Succeeded {
+                    refreshed: Vec::new()
+                }
+            ),
             signed_in(),
         ),
         "log:\n{}",
@@ -372,7 +379,9 @@ async fn a_sign_in_a_stopped_daemon_still_saves_never_replaces_a_newer_one() {
             McpProbeOutcome::NeedsLogin {
                 error: String::new()
             },
-            LoginOutcome::Succeeded,
+            LoginOutcome::Succeeded {
+                refreshed: Vec::new()
+            },
             signed_in(),
         ),
         "log:\n{}",

@@ -516,7 +516,7 @@ pub(super) async fn conclude<T>(
     }
     drop(slot);
     match ended {
-        Ok(refreshed) => relay.succeed(refreshed),
+        Ok(refreshed) => relay.finish(LoginOutcome::Succeeded { refreshed }),
         Err(outcome) => relay.finish(outcome),
     }
 }

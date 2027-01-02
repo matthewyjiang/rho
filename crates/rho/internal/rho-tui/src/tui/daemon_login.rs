@@ -326,17 +326,13 @@ impl App {
                 self.show_daemon_login_prompt(prompt);
                 Ok(())
             }
-            LoginUpdate::Finished {
-                login: id,
-                outcome,
-                refreshed,
-            } if id == login.id => {
+            LoginUpdate::Finished { login: id, outcome } if id == login.id => {
                 let (target, cancelling) = (login.target.clone(), login.cancelling);
                 self.end_daemon_login();
                 match outcome {
                     // Also one the provider approved before a cancel
                     // reached the daemon.
-                    LoginOutcome::Succeeded => match target {
+                    LoginOutcome::Succeeded { refreshed } => match target {
                         LoginSubject::Provider(target) => {
                             if cancelling {
                                 // Setup says it was cancelled.
