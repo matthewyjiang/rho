@@ -161,6 +161,18 @@ python3 scripts/pin_chrome_headless_shell.py --latest-stable
 cargo test -p rho-browser --test live_install -- --ignored   # downloads about 130 MB
 ```
 
+## Windows checks
+
+Pull requests don't run the Windows tests, because they finish last and rarely fail on their own. `.github/workflows/windows.yml` runs them on `main`. While one run is going, later merges wait and share the next one. If a run fails, look through the merges since the last green one.
+
+For a change that could break Windows, such as code behind `cfg(windows)`, paths, file locks or processes, run them on its branch before it merges:
+
+```bash
+gh workflow run windows.yml --ref <branch>
+```
+
+The commit a release is cut from needs a green Windows run too.
+
 ## macOS checks
 
 Pull requests run no macOS job, because the account can run only 5 at once. `.github/workflows/macos.yml` runs Clippy and the whole test suite on macOS, and `.github/workflows/macos-batch.yml` starts it on `main` once 8 merges have landed since the last run there. The summary of a run it starts links the merges since the last one.
@@ -318,7 +330,7 @@ Smoke scenarios cover startup/stream/exit, cancel-and-resubmit, resize-during-st
 
 On Linux, the startup smoke test launches Rho with a 1 MiB main-thread stack, matching the [Windows linker default](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations). This catches debug async-frame overflows that Linux's larger default stack would hide.
 
-The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the [macOS checks](#macos-checks):
+The native smoke test runs in the Linux CI job on every pull request, and in the [Windows](#windows-checks) and [macOS checks](#macos-checks):
 
 ```bash
 cargo test -p rho-coding-agent --test tui_pty_native
