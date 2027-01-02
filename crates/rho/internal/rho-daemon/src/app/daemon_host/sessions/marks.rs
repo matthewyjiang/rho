@@ -451,7 +451,6 @@ pub(super) fn lists_changed() {
 }
 
 /// The mark `rho/session/mark` asks for, which the store stamps.
-/// It takes a place only with a pin: [`Sessions::place`] moves any session.
 fn new_mark(mark: Option<wire::NewSessionMark>) -> Result<Option<NewMark>, RpcError> {
     Ok(Some(match mark {
         None => return Ok(None),

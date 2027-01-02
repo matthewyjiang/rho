@@ -127,7 +127,7 @@ async fn a_model_switch_hands_off_and_a_failed_one_keeps_the_model() {
             .rows
             .into_iter()
             .filter_map(|row| match row.content {
-                TreeRowContent::Handoff { handoff, .. } => Some(handoff.summary),
+                TreeRowContent::Compaction { handoff, .. } => Some(handoff?.summary),
                 _ => None,
             })
             .collect();
