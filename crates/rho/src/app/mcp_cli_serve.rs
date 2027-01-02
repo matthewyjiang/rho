@@ -30,9 +30,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     let inherited_listener = take_over(args.listener_fd, args.predecessor).await?;
     let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
-    let home = rho_other_agents::paths::rho_dir()?;
-    let _home = rho_sessions::home_lock::share(&home);
-    let dir = rho_other_agents::paths::state_path(&home, watch::DIR);
+    let dir = rho_other_agents::paths::state_path(&rho_other_agents::paths::rho_dir()?, watch::DIR);
     let terms = settings(args)?.resolve(cli.config.clone());
     match args.http {
         None => {
