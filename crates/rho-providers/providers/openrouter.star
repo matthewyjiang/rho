@@ -20,6 +20,6 @@ extension(
         ],
         # Every thinking model can be told "none", and a model that models.dev
         # doesn't know gets the level as chosen.
-        effort = {"field": "reasoning.effort", "off_as_none": True, "send_unknown": True},
+        effort = {"field": "reasoning.effort", "off_as_none": True, "send_unknown": ["*"]},
     )],
 )

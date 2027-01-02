@@ -11,10 +11,9 @@ use super::{
     AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
     GOOGLE_API_KEY_ACCOUNT, KIMI_CODE_API_BASE, KIMI_TOKENS_ACCOUNT, META_API_BASE,
     META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT, MISTRAL_API_BASE, MISTRAL_API_KEY_ACCOUNT,
-    MOONSHOT_API_BASE, MOONSHOT_API_KEY_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT,
-    OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE,
-    OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE, OPENCODE_GO_API_KEY_ACCOUNT,
-    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
+    OPENAI_API_KEY_ACCOUNT, OPENCODE_API_BASE, OPENCODE_API_KEY_ACCOUNT, OPENCODE_GO_API_BASE,
+    OPENCODE_GO_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
@@ -271,36 +270,6 @@ pub(super) const IN_RUST: &[ProviderDescriptor] = &[
         bound_endpoint: None,
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::NotConfigurable,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Moonshot,
-            default_api_base: MOONSHOT_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "moonshot",
-        display_name: "Moonshot AI",
-        auth_modes: &[
-        AuthMode {
-            id: "moonshot-api-key",
-            login_label: "Moonshot API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "MOONSHOT_API_KEY",
-            account: MOONSHOT_API_KEY_ACCOUNT,
-            entry_label: "Moonshot API key",
-            missing_message: "missing Moonshot API key; run /login moonshot in the TUI or set MOONSHOT_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        metadata_upstream: "moonshotai",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
     },
     ProviderDescriptor {

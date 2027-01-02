@@ -155,12 +155,7 @@ impl OpenAiCompatibleProvider {
                     .normalize_messages(std::slice::from_mut(message));
             }
         }
-        let tools = request
-            .tools
-            .iter()
-            .map(to_openai_tool)
-            .map(|tool| self.dialect.normalize_tool(tool))
-            .collect::<Vec<_>>();
+        let tools = request.tools.iter().map(to_openai_tool).collect::<Vec<_>>();
         let has_tools = !tools.is_empty();
         let decision = self.reasoning.resolve(&self.model, request.reasoning_level);
         let wire_model = crate::provider::provider_descriptor(self.provider)

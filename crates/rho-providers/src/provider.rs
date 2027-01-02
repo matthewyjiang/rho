@@ -13,7 +13,6 @@ pub(crate) const CODEX_TOKENS_ACCOUNT: &str = "provider:openai-codex:tokens";
 pub(crate) const GITHUB_COPILOT_TOKENS_ACCOUNT: &str = "provider:github-copilot:tokens";
 pub(crate) const XAI_API_KEY_ACCOUNT: &str = "provider:xai:api-key";
 pub const XAI_TOKENS_ACCOUNT: &str = "provider:xai:tokens";
-pub(crate) const MOONSHOT_API_KEY_ACCOUNT: &str = "provider:moonshot:api-key";
 pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
 pub const KIMI_TOKENS_ACCOUNT: &str = "provider:kimi-code:tokens";
@@ -29,7 +28,6 @@ pub const KEYLESS_AUTH: &str = "none";
 
 pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
-pub(crate) const MOONSHOT_API_BASE: &str = "https://api.moonshot.ai/v1";
 pub(crate) const KIMI_CODE_API_BASE: &str = "https://api.kimi.com/coding/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
 pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
@@ -644,7 +642,9 @@ pub use custom_openai_compatible::{
     CustomProviderThreadScope,
 };
 use provider_files::PROVIDERS;
-pub(crate) use provider_files::{accepts_gzip, DeclaredThinking, EffortField, ThinkingLevels};
+pub(crate) use provider_files::{
+    accepts_gzip, DeclaredThinking, Effort, EffortField, ThinkingLevels,
+};
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {

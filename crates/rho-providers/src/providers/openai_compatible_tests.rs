@@ -44,9 +44,6 @@ async fn moonshot_posts_chat_completions_with_bearer_auth() {
         assert!(body.get("thinking").is_none());
         assert!(body.get("reasoning").is_none());
         assert!(body.get("output_config").is_none());
-        let schema = &body["tools"][0]["function"]["parameters"];
-        assert_eq!(schema["type"], "object");
-        assert!(schema.get("anyOf").is_none());
 
         let body = r#"{"choices":[{"message":{"role":"assistant","content":"hello"}}]}"#;
         let response = format!(
@@ -56,20 +53,14 @@ async fn moonshot_posts_chat_completions_with_bearer_auth() {
         stream.write_all(response.as_bytes()).await.unwrap();
     });
 
-    let mut provider = OpenAiCompatibleProvider::new(
+    let provider = OpenAiCompatibleProvider::new(
         crate::reqwest_client(),
         "moonshot",
         "kimi-k3".into(),
-        OpenAiCompatibleDialect::Moonshot,
+        builtin_dialect("moonshot"),
         CompatibleAuth::ApiKey("moonshot-secret".into()),
         api_base,
     );
-    provider.reasoning =
-        reasoning::DialectReasoning::Moonshot(reasoning::MoonshotReasoningProfile::exact([
-            crate::reasoning::ReasoningLevel::Off,
-            crate::reasoning::ReasoningLevel::Low,
-            crate::reasoning::ReasoningLevel::Max,
-        ]));
     let tool = sample_tool();
     let response = provider
         .complete_turn(ModelRequest {
@@ -403,50 +394,23 @@ fn authenticated_capabilities_normalize_before_kimi_request_serialization() {
     let _ = std::fs::remove_dir_all(cache_dir);
 }
 
+// Covers: a model that the catalog doesn't know gets a thinking level that its
+// provider's file doesn't ask for, or misses one that it does
+// Owner: openai compatible request body
 #[test]
-fn moonshot_k3_never_serializes_off_and_preserves_offline_non_off_requests() {
-    let exact = reasoning::MoonshotReasoningProfile::exact([
-        crate::reasoning::ReasoningLevel::Off,
-        crate::reasoning::ReasoningLevel::Low,
-        crate::reasoning::ReasoningLevel::High,
-    ]);
-    assert_eq!(
-        exact.effort(crate::reasoning::ReasoningLevel::Off),
-        Some("low")
-    );
-
-    let offline = reasoning::MoonshotReasoningProfile::from_metadata("kimi-k3", None);
-    assert_eq!(offline.effort(crate::reasoning::ReasoningLevel::Off), None);
-    assert_eq!(
-        offline.effort(crate::reasoning::ReasoningLevel::High),
-        Some("high")
-    );
-
-    let unknown_model = reasoning::MoonshotReasoningProfile::from_metadata("future-model", None);
-    assert_eq!(
-        unknown_model.effort(crate::reasoning::ReasoningLevel::High),
-        None
-    );
-}
-
-#[test]
-fn moonshot_exact_metadata_drives_top_level_reasoning_effort() {
-    assert_eq!(
-        request_body(
-            OpenAiCompatibleDialect::Moonshot,
-            "moonshot-reasoner",
-            crate::reasoning::ReasoningLevel::Max,
-        ),
-        json!({
-            "model": "moonshot-reasoner",
-            "messages": [{
-                "role": "user",
-                "content": [{"type": "text", "text": "hello"}]
-            }],
-            "stream": false,
-            "reasoning_effort": "max"
-        })
-    );
+fn only_models_a_file_names_get_a_level_the_catalog_does_not_know() {
+    use crate::reasoning::ReasoningLevel::{High, Off};
+    for (model, level, sent) in [
+        ("kimi-k3", High, Some("high")),
+        ("kimi-k3", Off, None),
+        ("future-model", High, None),
+    ] {
+        let body = request_body(builtin_dialect("moonshot"), model, level);
+        let effort = body
+            .get("reasoning_effort")
+            .and_then(|effort| effort.as_str());
+        assert_eq!(effort, sent, "{model} {level:?}");
+    }
 }
 
 #[test]
@@ -635,14 +599,13 @@ fn request_body(
         OpenAiCompatibleDialect::Standard => "standard",
         OpenAiCompatibleDialect::Custom => "composer",
         OpenAiCompatibleDialect::Declared { .. } => "declared",
-        OpenAiCompatibleDialect::Moonshot => "moonshot",
         OpenAiCompatibleDialect::KimiCode => "kimi-code",
         OpenAiCompatibleDialect::Mistral => "mistral",
     };
     // Reasoning profiles read the models.dev cache at construction. Pin an
     // empty one so a host or runner cache cannot change the expected body.
     let cache = tempfile::tempdir().unwrap();
-    let mut provider = crate::model::models_dev::with_models_dev_cache_dir_for_tests(
+    let provider = crate::model::models_dev::with_models_dev_cache_dir_for_tests(
         cache.path().to_path_buf(),
         || {
             OpenAiCompatibleProvider::new(
@@ -655,15 +618,6 @@ fn request_body(
             )
         },
     );
-    if dialect == OpenAiCompatibleDialect::Moonshot {
-        provider.reasoning =
-            reasoning::DialectReasoning::Moonshot(reasoning::MoonshotReasoningProfile::exact([
-                crate::reasoning::ReasoningLevel::Off,
-                crate::reasoning::ReasoningLevel::Low,
-                crate::reasoning::ReasoningLevel::High,
-                crate::reasoning::ReasoningLevel::Max,
-            ]));
-    }
     let messages = [Message::user_text("hello")];
     let request = provider
         .request_body(

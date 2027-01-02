@@ -16,6 +16,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[
     ("minimax.star", include_str!("../providers/minimax.star")),
+    ("moonshot.star", include_str!("../providers/moonshot.star")),
     (
         "openrouter.star",
         include_str!("../providers/openrouter.star"),
@@ -70,18 +71,32 @@ pub(crate) enum DeclaredThinking {
 }
 
 /// Where the level goes in a request, for levels that models.dev lists.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Effort {
     pub(crate) field: EffortField,
-    /// Every thinking model also takes `none`, listed or not.
-    off_as_none: bool,
-    /// A model that models.dev doesn't know gets the level as chosen.
-    pub(crate) send_unknown: bool,
+    /// Every thinking model also takes `none`, listed or not. Without it, a
+    /// request with thinking off leaves the field out.
+    #[serde(default)]
+    pub(crate) off_as_none: bool,
+    /// Models that get the level as chosen while models.dev doesn't know them.
+    /// `*` is every model.
+    #[serde(default)]
+    send_unknown: Vec<String>,
+}
+
+impl Effort {
+    pub(crate) fn sends_unknown(&self, model: &str) -> bool {
+        self.send_unknown
+            .iter()
+            .any(|known| known == "*" || known == model)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub(crate) enum EffortField {
+    #[serde(rename = "reasoning_effort")]
+    ReasoningEffort,
     #[serde(rename = "reasoning.effort")]
     ReasoningObject,
 }
@@ -152,6 +167,8 @@ enum ToolCalls {
 enum Login {
     ApiKey {
         env: String,
+        /// Without it, the extension's name and "API key".
+        label: Option<String>,
     },
     /// A sign-in page that gives out an API key.
     BrowserKey {
@@ -166,8 +183,10 @@ impl Declared {
     fn descriptor(&'static self) -> ProviderDescriptor {
         let Self { name, id, .. } = self;
         let auth_modes = self.logins.iter().map(|login| match login {
-            Login::ApiKey { env } => {
-                let label = format!("{name} API key").leak();
+            Login::ApiKey { env, label } => {
+                let label = label
+                    .as_deref()
+                    .unwrap_or_else(|| format!("{name} API key").leak());
                 AuthMode {
                     id: format!("{id}-api-key").leak(),
                     login_label: label,
@@ -218,7 +237,7 @@ impl Declared {
             Format::SystemOne => (None, OpenAiCompatibleApi::ChatCompletions),
         };
         let levels = self.thinking.as_ref().map(DeclaredThinking::Levels);
-        let thinking = levels.or(self.effort.map(DeclaredThinking::Effort));
+        let thinking = levels.or(self.effort.as_ref().map(DeclaredThinking::Effort));
         let runtime = match self.format {
             Format::SystemOne => ProviderRuntime::SystemOne {
                 default_api_base: &self.url,

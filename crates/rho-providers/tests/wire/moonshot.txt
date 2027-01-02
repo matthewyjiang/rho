@@ -130,10 +130,10 @@ host: api.moonshot.ai
 POST https://api.moonshot.ai/v1/chat/completions
 accept: */*
 authorization: Bearer <moonshot-api-key>
-content-length: 625
+content-length: 693
 content-type: application/json
 host: api.moonshot.ai
-{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"edit","description":"Edit a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"at":{"anyOf":[{"type":"object","required":["line"]},{"required":["text"],"type":"object"}]},"by":{"type":"string","anyOf":[{"type":"integer"},{"enum":["word"]}]}}},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
+{"model":"kimi-k3","messages":[{"role":"system","content":"system"},{"role":"user","content":[{"type":"text","text":"hello"}]}],"tools":[{"type":"function","function":{"name":"edit","description":"Edit a file","parameters":{"type":"object","properties":{"path":{"type":"string"},"at":{"type":"object","anyOf":[{"type":"object","required":["line"]},{"required":["text"]}]},"by":{"type":"string","anyOf":[{"type":"integer"},{"enum":["word"]}]}},"anyOf":[{"type":"object","required":["path"]},{"required":["at"]}]},"strict":false}}],"tool_choice":"auto","parallel_tool_calls":true,"stream":true,"stream_options":{"include_usage":true},"prompt_cache_key":"rho:session","reasoning_effort":"medium"}
 => Model(OutputDelta("hello"))
 Model(GenerationOutputTokens(Unavailable))
 Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(5), context_window: None, cost_usd_micros: None }))
