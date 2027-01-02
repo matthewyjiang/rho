@@ -78,8 +78,8 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         text: "Select OpenAI login method",
         timeout: SETTLE,
     },
-    Step::AssertText("API Key"),
-    Step::AssertText("OAuth"),
+    Step::AssertText("API key"),
+    Step::AssertText("ChatGPT account"),
     Step::AssertText("Esc back"),
     Step::Key(Key::Esc),
     Step::WaitText {
@@ -105,7 +105,7 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
         text: "Select Anthropic login method",
         timeout: SETTLE,
     },
-    Step::AssertText("API Key"),
+    Step::AssertText("API key"),
     Step::AssertText("Claude Code (agent runtime)"),
     // Claude Code carries the detail pane; select it so ownership copy is visible.
     Step::Key(Key::Down),
@@ -116,23 +116,32 @@ pub(super) const LOGIN_PROVIDER_GROUPS_STEPS: &[Step] = &[
     Step::AssertText("Uses Claude Code through"),
     // The pane ends the detail with an ellipsis at the default width.
     Step::AssertText("Claude Code manages"),
-    // Choose API Key deliberately after browsing methods, not by default selection.
-    Step::TypeIntoField("API Key"),
+    // Choose the API key deliberately after browsing methods, not by default selection.
+    Step::TypeIntoField("API key"),
     Step::WaitText {
-        text: "API Key",
+        text: "API key",
         timeout: SETTLE,
     },
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "enter Anthropic API key",
+        text: "Paste a key from your Anthropic Console.",
         timeout: SETTLE,
     },
     Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Select Anthropic login method",
+        timeout: SETTLE,
+    },
+    Step::Key(Key::Esc),
+    Step::WaitText {
+        text: "Select provider to login",
+        timeout: SETTLE,
+    },
     Step::ExitCommand,
 ];
 
 pub(super) const LOGIN_CUSTOM_PROVIDER_STEPS: &[Step] = &[
-    Step::Phase("open_custom_onboarding"),
+    Step::Phase("open_custom_form"),
     Step::WaitText {
         text: "gpt-5.5",
         timeout: STARTUP,
@@ -142,24 +151,27 @@ pub(super) const LOGIN_CUSTOM_PROVIDER_STEPS: &[Step] = &[
         text: "Select provider to login",
         timeout: SETTLE,
     },
-    Step::TypeIntoField("Chat Completions"),
-    Step::WaitText {
-        text: "Custom · Chat Completions",
-        timeout: SETTLE,
-    },
+    Step::TypeIntoField("custom"),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "edit provider name",
+        text: "Add custom server",
         timeout: SETTLE,
     },
+    Step::AssertText("http://127.0.0.1:8000/v1"),
+    Step::AssertText("Chat Completions"),
     // A rejected name must keep what was typed instead of clearing the field.
     Step::TypeIntoField("openai"),
+    Step::Key(Key::Down),
+    Step::Key(Key::Down),
+    Step::Key(Key::Down),
+    Step::Key(Key::Down),
     Step::Key(Key::Enter),
     Step::WaitText {
-        text: "conflicts with a built-in provider",
+        text: "Rho already uses that name. Choose another.",
         timeout: SETTLE,
     },
     Step::AssertText("openai"),
+    // The rejected field has the focus.
     Step::Key(Key::Backspace),
     Step::Key(Key::Backspace),
     Step::Key(Key::Backspace),
@@ -167,23 +179,12 @@ pub(super) const LOGIN_CUSTOM_PROVIDER_STEPS: &[Step] = &[
     Step::Key(Key::Backspace),
     Step::Key(Key::Backspace),
     Step::TypeIntoField("vllm"),
-    Step::Key(Key::Enter),
+    Step::Key(Key::Esc),
     Step::WaitText {
-        text: "edit base URL",
+        text: "Select provider to login",
         timeout: SETTLE,
     },
-    Step::AssertText("http://127.0.0.1:8000/v1"),
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "enter API key (optional)",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "vllm is ready",
-        timeout: STARTUP,
-    },
-    Step::AssertText("saved custom provider vllm"),
+    Step::Key(Key::Esc),
     Step::ExitCommand,
 ];
 
@@ -262,29 +263,3 @@ pub(super) const LOGIN_OAUTH_FLOW_CHOICE_SCENARIO: Scenario = Scenario::new(
     LOGIN_OAUTH_FLOW_CHOICE_STEPS,
     /*smoke*/ true,
 );
-
-pub(super) const LOGIN_OLLAMA_STEPS: &[Step] = &[
-    Step::Phase("open_ollama_onboarding"),
-    Step::WaitText {
-        text: "gpt-5.5",
-        timeout: STARTUP,
-    },
-    Step::SubmitText("/login ollama"),
-    Step::WaitText {
-        text: "edit base URL",
-        timeout: SETTLE,
-    },
-    Step::AssertText("http://127.0.0.1:11434/v1"),
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "enter API key (optional)",
-        timeout: SETTLE,
-    },
-    Step::Key(Key::Enter),
-    Step::WaitText {
-        text: "ollama is ready",
-        timeout: STARTUP,
-    },
-    Step::AssertText("saved Ollama endpoint http://127.0.0.1:11434/v1"),
-    Step::ExitCommand,
-];

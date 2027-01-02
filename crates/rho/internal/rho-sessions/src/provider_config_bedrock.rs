@@ -144,7 +144,7 @@ impl ProviderConfigs {
 
     /// Records the region a Bedrock API key's requests go to, keeping any
     /// profile an AWS login recorded.
-    pub(crate) fn set_bedrock_region(&mut self, region: &str) -> Result<(), ConfigError> {
+    pub fn set_bedrock_region(&mut self, region: &str) -> Result<(), ConfigError> {
         let profile = self
             .aws_bedrock
             .as_ref()

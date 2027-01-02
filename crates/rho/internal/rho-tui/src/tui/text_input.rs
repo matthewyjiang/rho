@@ -36,8 +36,6 @@ pub(super) enum TextInputTarget {
     },
     SetupModel(String),
     AgentField(AgentField),
-    /// One step of the `/login` endpoint wizard, which owns its own state.
-    CustomHost(super::custom_provider_login::CustomHostStep),
     /// A line typed on a `/machines` page; `label` is the prompt's.
     Machines {
         input: super::machines::MachinesInput,
@@ -126,17 +124,6 @@ impl TextInput {
         }
     }
 
-    /// A wizard step, seeded with `value` so a rejected entry is not discarded.
-    pub(super) fn custom_host(
-        step: super::custom_provider_login::CustomHostStep,
-        value: impl Into<String>,
-    ) -> Self {
-        Self {
-            target: TextInputTarget::CustomHost(step),
-            editor: LineEditor::new(value),
-        }
-    }
-
     pub(super) fn machines(
         input: super::machines::MachinesInput,
         label: String,
@@ -167,7 +154,6 @@ impl TextInput {
             TextInputTarget::SetupModel(_)
             | TextInputTarget::Setting { .. }
             | TextInputTarget::AgentField(_)
-            | TextInputTarget::CustomHost(_)
             | TextInputTarget::Machines { .. } => EditorPresentation::Plain,
         }
     }
@@ -179,15 +165,13 @@ impl TextInput {
             | TextInputTarget::Extension { label, .. }
             | TextInputTarget::Machines { label, .. } => label,
             TextInputTarget::AgentField(field) => field.label(),
-            TextInputTarget::CustomHost(step) => step.label(),
         }
     }
 
-    /// Footer verb for Enter. A wizard step advances; everything else saves.
+    /// Footer verb for Enter. A step advances; everything else saves.
     fn confirm_verb(&self) -> &'static str {
         match &self.target {
-            TextInputTarget::CustomHost(_)
-            | TextInputTarget::Machines { .. }
+            TextInputTarget::Machines { .. }
             | TextInputTarget::Extension {
                 edit: super::extensions::Input::Source { .. },
                 ..
@@ -239,9 +223,7 @@ pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame
             ..
         } => ("", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Extension { .. } => ("edit ", super::composer_chrome::FOOTER_SEPARATOR),
-        TextInputTarget::Setting { .. }
-        | TextInputTarget::AgentField(_)
-        | TextInputTarget::CustomHost(_) => ("edit ", "  "),
+        TextInputTarget::Setting { .. } | TextInputTarget::AgentField(_) => ("edit ", "  "),
     };
     let prompt = format!(
         "{prefix}{}{separator}{}",

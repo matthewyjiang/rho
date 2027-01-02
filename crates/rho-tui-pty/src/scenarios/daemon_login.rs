@@ -25,9 +25,6 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
-/// The onboarding's default base URL, replaced by one nothing listens on.
-const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8000/v1";
-
 /// Starts the daemon's offline login to `xai-oauth`, with the device code
 /// the flow picker suggests in a remote shell.
 fn start_fixture_login(harness: &mut PtyHarness) -> Result<()> {
@@ -55,8 +52,7 @@ fn approve(screen: &str) -> Result<()> {
     Ok(())
 }
 
-// Covers: an API key entered at `/login` is checked and saved by the
-// daemon, which says so when the host cannot be asked about it, and
+// Covers: an API key entered at `/login` is saved by the daemon, and
 // `/logout` has the daemon delete it; an interactive login the daemon runs
 // shows its prompt here, Esc cancels it, and its approval finishes it.
 // Owner: interactive TUI as a daemon client
@@ -75,36 +71,19 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_artifact_writer(ArtifactWriter::new(root));
     }
     let result = (|| -> Result<()> {
-        harness.set_phase("custom_host");
-        harness.wait_for_text("gpt-5.5", STARTUP)?;
-        harness.submit_text("/login")?;
-        harness.wait_for_text("Select provider to login", SETTLE)?;
-        harness.type_into_field("Chat Completions")?;
-        harness.wait_for_text("Custom · Chat Completions", SETTLE)?;
-        harness.inject_key(&Key::Enter)?;
-        harness.wait_for_text("edit provider name", SETTLE)?;
-        harness.type_into_field("vllm")?;
-        harness.inject_key(&Key::Enter)?;
-        harness.wait_for_text("edit base URL", SETTLE)?;
-        // The discard port: the daemon's question about the key gets no
-        // answer, whatever else runs on this machine.
-        for _ in 0..DEFAULT_BASE_URL.len() {
-            harness.inject_key(&Key::Backspace)?;
-        }
-        harness.type_into_field("http://127.0.0.1:9/v1")?;
-        harness.inject_key(&Key::Enter)?;
-
         harness.set_phase("daemon_saves_the_key");
-        harness.wait_for_text("enter API key (optional)", SETTLE)?;
+        harness.wait_for_text("gpt-5.5", STARTUP)?;
+        // Its models are built in, so saving the key asks no host.
+        harness.submit_text("/login xai-api-key")?;
+        harness.wait_for_text("Save and connect", SETTLE)?;
         harness.type_text("sk-local-key")?;
         harness.wait_for_text("••••••••••••", SETTLE)?;
         harness.inject_key(&Key::Enter)?;
-        harness.wait_for_text("saved the vllm key without checking it", STARTUP)?;
-        harness.wait_for_text("stored credentials for vllm", STARTUP)?;
+        harness.wait_for_text("stored credentials for xai", STARTUP)?;
 
         harness.set_phase("daemon_signs_out");
-        harness.submit_text("/logout vllm")?;
-        harness.wait_for_text("deleted stored credentials for vllm", SETTLE)?;
+        harness.submit_text("/logout xai-api-key")?;
+        harness.wait_for_text("deleted stored credentials for xai", SETTLE)?;
 
         harness.set_phase("daemon_login_cancelled");
         start_fixture_login(&mut harness)?;

@@ -1,7 +1,5 @@
 //! `/login` and `/logout` argument routing for external runtimes and hosts.
 
-use rho_providers::provider::OpenAiCompatibleApi;
-
 use rho_other_agents::agent_runtime::AgentRuntime;
 
 use super::claude_login::CLAUDE_CODE_TARGET;
@@ -96,8 +94,6 @@ pub(super) enum SignInTarget {
     Devin,
     /// `kiro-cli`, which owns its Kiro sign-in.
     Kiro,
-    /// Onboarding for a host that does not exist yet.
-    NewCustomHost { api: OpenAiCompatibleApi },
     /// A Rho provider credential.
     Provider(String),
 }
@@ -113,10 +109,9 @@ impl SignInTarget {
             Self::Devin
         } else if value.eq_ignore_ascii_case(AgentRuntime::Kiro.as_str()) {
             Self::Kiro
-        } else if let Some(api) = super::custom_provider_login::parse_custom_host_api(value) {
-            Self::NewCustomHost { api }
         } else {
-            Self::Provider(value.to_string())
+            // Ids are lowercase, whatever case a person types them in.
+            Self::Provider(value.to_ascii_lowercase())
         }
     }
 }

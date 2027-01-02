@@ -16,19 +16,28 @@ use serde_json::{json, Value};
 /// presented key, as some providers echo request details, so a leak into a
 /// client's error is visible.
 pub(crate) fn spawn_provider(valid: Arc<Mutex<String>>) -> SocketAddr {
+    spawn_provider_with(valid, Arc::default())
+}
+
+/// [`spawn_provider`], whose model list answers the HTTP status in `listing`
+/// while the test holds one there.
+pub(crate) fn spawn_provider_with(
+    valid: Arc<Mutex<String>>,
+    listing: Arc<Mutex<Option<&'static str>>>,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { return };
-            let valid = Arc::clone(&valid);
-            std::thread::spawn(move || answer(stream, &valid));
+            let (valid, listing) = (Arc::clone(&valid), Arc::clone(&listing));
+            std::thread::spawn(move || answer(stream, &valid, *listing.lock().unwrap()));
         }
     });
     address
 }
 
-fn answer(stream: TcpStream, valid: &Mutex<String>) {
+fn answer(stream: TcpStream, valid: &Mutex<String>, listing: Option<&'static str>) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -54,7 +63,10 @@ fn answer(stream: TcpStream, valid: &Mutex<String>) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let accepted = format!("Bearer {}", valid.lock().unwrap());
-    let (status, content_type, response) = if authorization != accepted {
+    let refused = listing.filter(|_| route.ends_with("/models"));
+    let (status, content_type, response) = if let Some(status) = refused {
+        (status, "application/json", String::new())
+    } else if authorization != accepted {
         (
             "401 Unauthorized",
             "application/json",

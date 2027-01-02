@@ -56,8 +56,6 @@ rho/agents/file/set no: /agents reads and writes the files
 rho/agents/list no: /agents reads and writes the files
 rho/agents/model/set no: /agents reads and writes the files
 rho/auth/choose_store no: /login sets the store itself
-rho/auth/cliproxyapi/get no: /login sets it up another way
-rho/auth/cliproxyapi/set no: /login sets it up another way
 rho/auth/key tui
 rho/auth/list no: the TUI reads the credential store
 rho/auth/login tui
@@ -228,7 +226,8 @@ rho/plugins/update cli: rho plugins update
 rho/prompt_templates/file/delete no: files for your own editor
 rho/prompt_templates/file/set no: files for your own editor
 rho/prompt_templates/list no: files for your own editor
-rho/provider/list no: built into the TUI
+rho/provider/list tui
+rho/provider/setup tui
 rho/runtime/install gap: installing a runtime's program
 rho/runtime/list tui
 rho/runtime/login no: /login runs the runtime's own sign-in

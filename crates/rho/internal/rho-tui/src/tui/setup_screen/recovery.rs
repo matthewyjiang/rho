@@ -69,6 +69,8 @@ impl App {
             screen.login = Some(Box::new(target));
             if listed {
                 screen.progress = Default::default();
+            } else {
+                screen.progress.recovery = Some(model);
             }
         }
         if !listed {
@@ -81,19 +83,17 @@ impl App {
             return;
         };
         let Some(target) = &screen.login else { return };
-        let empty = screen.progress.refresh.as_ref().is_some_and(|list| {
-            matches!(
-                list.outcome,
-                rho_protocol::ModelRefreshOutcome::Refreshed { models: 0 }
-            )
-        });
-        let reason = if empty {
-            format!(
+        let reason = match screen.progress.recovery.as_ref() {
+            Some(LoginModel::Ambiguous) => {
+                "Can't tell if the list is for this sign-in. Try again to load its models.".into()
+            }
+            Some(LoginModel::Empty) => format!(
                 "{} lists no models for this account.",
                 provider_name(target)
-            )
-        } else {
-            "Couldn't load the list of models.".into()
+            ),
+            Some(LoginModel::Missing | LoginModel::Listed(_) | LoginModel::Choose) | None => {
+                "Couldn't load the list of models.".into()
+            }
         };
         let option = InlineChoiceOption::without_shortcut;
         let mut actions = vec![
@@ -240,6 +240,11 @@ impl App {
             provider: target.provider.clone(),
             model: value,
         };
+        self.finish_with_named_model(model);
+    }
+
+    /// Ends setup on a model the person named, once it may be used.
+    pub(in crate::tui) fn finish_with_named_model(&mut self, model: ModelRef) {
         self.input_ui.set_composer(ComposerMode::Input);
         self.finish_setup_screen();
         self.save_setup_model(&model, Some("Model set. Name not checked.".into()));

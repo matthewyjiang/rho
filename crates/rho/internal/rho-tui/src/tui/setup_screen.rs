@@ -66,6 +66,7 @@ pub(super) struct SetupScreen {
 struct LoginProgress {
     unchecked: Option<String>,
     refresh: Option<ModelListRefresh>,
+    recovery: Option<super::daemon_login::LoginModel>,
 }
 
 impl SetupScreen {
@@ -85,6 +86,7 @@ impl SetupScreen {
             unchecked: unchecked
                 .map(|target| format!("Saved key for {}, not checked.", provider_name(target))),
             refresh: None,
+            recovery: None,
         };
     }
 
@@ -458,10 +460,10 @@ impl App {
         self.retain_composer_window(&mut body, 0..usize::from(origin.height));
         let cursor = match self.input_ui.composer() {
             ComposerMode::Picker(_)
-            | ComposerMode::SecretInput(_)
             | ComposerMode::ProxyMonitor(_)
             | ComposerMode::SecretAsk(_)
             | ComposerMode::TextInput(_) => Some(body.cursor),
+            ComposerMode::InlineChoice(modal) if modal.edits_text() => Some(body.cursor),
             ComposerMode::Input
             | ComposerMode::InteractivePending(_)
             | ComposerMode::InlineChoice(_)

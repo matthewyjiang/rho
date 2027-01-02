@@ -1107,11 +1107,6 @@
           "type": "string"
         },
         {
-          "const": "none",
-          "description": "With nothing: the profile takes no credential, as a local Ollama\nserver's `none` or a custom provider without a key. Only\n[`crate::methods::PROVIDER_LIST`] sends it; [`AUTH_LIST`] leaves such\nprofiles out.",
-          "type": "string"
-        },
-        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -4462,187 +4457,6 @@
         "detail"
       ],
       "type": "object"
-    },
-    "CliProxyApiEndpoint": {
-      "description": "The full inference API base on the selected machine, including any prefix.",
-      "properties": {
-        "api": {
-          "$ref": "#/$defs/CliProxyApiWire"
-        },
-        "base_url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "base_url",
-        "api"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiGetParams": {
-      "description": "Params of [`AUTH_CLIPROXYAPI_GET`]. Needs capability `answer`.",
-      "properties": {
-        "candidate": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiEndpoint"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Omit for the saved endpoint, or the daemon's defaults before opt-in."
-        },
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment"
-        }
-      },
-      "required": [
-        "environment"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiGetResponse": {
-      "description": "Result of [`AUTH_CLIPROXYAPI_GET`].",
-      "properties": {
-        "preview": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiPreview"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Absent only for a legacy custom host. Use its normal sign-in instead."
-        }
-      },
-      "type": "object"
-    },
-    "CliProxyApiKeyState": {
-      "anyOf": [
-        {
-          "enum": [
-            "keyless",
-            "stored"
-          ],
-          "type": "string"
-        },
-        {
-          "const": "environment",
-          "description": "A client environment override wins. A replacement is refused.",
-          "type": "string"
-        },
-        {
-          "const": "store_unavailable",
-          "description": "The store could not be read. Resolve this before confirming.",
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "What leaving the key field blank means at the previewed destination."
-    },
-    "CliProxyApiPreview": {
-      "description": "Show the destination and key state together. Re-read after changing the\ndestination or choosing a store. Never transfer a key between drafts.",
-      "properties": {
-        "current": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CliProxyApiEndpoint"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Absent when the daemon is not yet configured."
-        },
-        "destination": {
-          "$ref": "#/$defs/CliProxyApiEndpoint"
-        },
-        "key_state": {
-          "$ref": "#/$defs/CliProxyApiKeyState"
-        },
-        "store": {
-          "$ref": "#/$defs/CredentialStoreStatus",
-          "description": "The store effective for the asking client's sessions."
-        }
-      },
-      "required": [
-        "destination",
-        "key_state",
-        "store"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiSetParams": {
-      "description": "Params of [`AUTH_CLIPROXYAPI_SET`]. Needs capability `answer`.",
-      "properties": {
-        "environment": {
-          "$ref": "#/$defs/ClientEnvironment"
-        },
-        "key": {
-          "description": "An optional nonblank replacement inference key. Omit to keep the\npreviewed state. To clear an installed key use `rho/auth/logout`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "preview": {
-          "$ref": "#/$defs/CliProxyApiPreview",
-          "description": "The preview the user confirmed. A stale preview is refused."
-        }
-      },
-      "required": [
-        "environment",
-        "preview"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiSetResponse": {
-      "description": "Result of [`AUTH_CLIPROXYAPI_SET`]. The profile is saved even when its\nmodels could not be discovered.",
-      "properties": {
-        "refreshed": {
-          "items": {
-            "$ref": "#/$defs/ModelListRefresh"
-          },
-          "type": "array"
-        },
-        "unchecked": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/UncheckedKey"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "refreshed"
-      ],
-      "type": "object"
-    },
-    "CliProxyApiWire": {
-      "anyOf": [
-        {
-          "enum": [
-            "responses",
-            "chat-completions"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Any other value: one a later protocol minor adds.",
-          "type": "string",
-          "x-rho-other": true
-        }
-      ],
-      "description": "The API used for turns. Both discover models at the same base."
     },
     "ClientCapability": {
       "description": "Something a connection declares it does, which the daemon then lets it\ndo. A method that needs a capability the connection did not declare is\nrefused with [`crate::ErrorCode::CapabilityRequired`]. The daemon reads\nit, so it has no `Unknown`.",
@@ -21371,15 +21185,8 @@
       "description": "One choice on a setup screen's provider step: a provider as a person\npicks it, which may sign in to several of rho's providers, as OpenAI's\nAPI key (`openai`) and ChatGPT account (`openai-codex`) do.",
       "properties": {
         "id": {
-          "description": "A rho provider id naming the entry, such as `openai`, which a client\nmay key a logo on. The models it leads to are in\n[`super::ModelList::models`] under each method's own provider.",
+          "description": "A rho provider id naming the entry, such as `openai`, which a client\nmay key a logo on. The models it leads to are in\n[`super::ModelList::models`] under each\nmethod's own provider.",
           "type": "string"
-        },
-        "methods": {
-          "description": "How to sign in, in rho's order of preference. A method is named by\nits `provider` and `auth` together: every keyless method's `auth`\nis `none`.",
-          "items": {
-            "$ref": "#/$defs/SignInMethod"
-          },
-          "type": "array"
         },
         "name": {
           "description": "What a person reads, such as `OpenAI`.",
@@ -21388,17 +21195,26 @@
         "popular": {
           "description": "One of the few a setup screen shows before the rest, such as behind\n\"More\". The list puts them first.",
           "type": "boolean"
+        },
+        "setup": {
+          "$ref": "#/$defs/ProviderOffer",
+          "description": "The ways to sign in, in rho's order of preference."
         }
       },
       "required": [
         "id",
         "name",
-        "methods"
+        "setup"
       ],
       "type": "object"
     },
     "ProviderListParams": {
       "description": "Params of [`PROVIDER_LIST`].",
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        }
+      },
       "type": "object"
     },
     "ProviderListResponse": {
@@ -21416,6 +21232,163 @@
         "providers"
       ],
       "type": "object"
+    },
+    "ProviderOffer": {
+      "properties": {
+        "methods": {
+          "items": {
+            "$ref": "#/$defs/SetupMethod"
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "$ref": "#/$defs/SetupPurpose"
+        }
+      },
+      "required": [
+        "purpose",
+        "methods"
+      ],
+      "type": "object"
+    },
+    "ProviderSetupParams": {
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/ClientEnvironment"
+        },
+        "flow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginFlow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "description": "Omitted keeps a key, empty explicitly clears it, otherwise replace it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "description": "[`SetupMethod::id`].",
+          "type": "string"
+        },
+        "model": {
+          "description": "Explicit resubmission when discovery cannot verify a model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "[`SetupMethod::revision`], unchanged.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "method",
+        "revision",
+        "values",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "ProviderSetupResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SetupConnected",
+          "description": "Saved.",
+          "properties": {
+            "kind": {
+              "const": "connected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "login_started",
+              "type": "string"
+            },
+            "login": {
+              "$ref": "#/$defs/LoginId"
+            }
+          },
+          "required": [
+            "kind",
+            "login"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing was saved.",
+          "properties": {
+            "field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "invalid",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing was saved: the provider gave no model list, so ask for a model\nand submit again with [`ProviderSetupParams::model`].",
+          "properties": {
+            "kind": {
+              "const": "manual",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ]
     },
     "PullRequestActionKind": {
       "anyOf": [
@@ -30073,6 +30046,347 @@
       ],
       "description": "A setting's value; which variant a setting takes follows its\n[`SettingKind`]: a choice is [`Self::Text`]. A setting\n[`ConfigSchemaAnswer::unlimited`] names takes a whole number, or\n[`Self::UNLIMITED`] as [`Self::Text`]."
     },
+    "SetupChoice": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object"
+    },
+    "SetupConnected": {
+      "description": "A finished sign-in.",
+      "properties": {
+        "auth": {
+          "description": "The auth profile it signed in to, or `none` without a credential.",
+          "type": "string"
+        },
+        "checked": {
+          "description": "Whether the provider accepted it. `false` when Rho had no way to ask.",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The model the person named, when there was no list to choose from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelChoice"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "auth",
+        "models",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "SetupField": {
+      "properties": {
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "input": {
+          "$ref": "#/$defs/SetupInput"
+        },
+        "label": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "required",
+        "input"
+      ],
+      "type": "object"
+    },
+    "SetupInput": {
+      "anyOf": [
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "address",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "region",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "choice",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/SetupChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SetupKeyInput",
+          "properties": {
+            "kind": {
+              "const": "key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "A default is public, and the saved value when there is one. A key has\ninstructions, never a default or placeholder value."
+    },
+    "SetupKey": {
+      "anyOf": [
+        {
+          "enum": [
+            "none",
+            "stored",
+            "environment",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SetupKeyInput": {
+      "description": "An API key field: what is saved for it now, and how long that stays valid.",
+      "properties": {
+        "obtain": {
+          "description": "How to get a key.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/SetupKeyScope"
+        },
+        "state": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "obtain",
+        "state",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SetupKeyScope": {
+      "anyOf": [
+        {
+          "const": "server",
+          "description": "The server: its scheme, host and port. Submitting another one without a\nkey is refused, and an empty key removes the saved one.",
+          "type": "string"
+        },
+        {
+          "const": "address",
+          "description": "The exact address. The daemon keeps a key for each, so a key can only\nbe replaced here, not removed.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Which address a saved key belongs to."
+    },
+    "SetupKind": {
+      "anyOf": [
+        {
+          "enum": [
+            "form"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "login",
+          "description": "The existing auth login prompt, cancellation and finish stream.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
+    },
+    "SetupMethod": {
+      "properties": {
+        "auth": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "edit": {
+          "description": "Changes a server the config already has, rather than adding one.",
+          "type": "boolean"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/SetupField"
+          },
+          "type": "array"
+        },
+        "help": {
+          "description": "What to know before submitting, for a method without fields to say it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What [`ProviderSetupParams::method`] names it by.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SetupKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "Opaque. Echo it, so the daemon can refuse a form that is out of date.",
+          "type": "string"
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CredentialStoreStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a key would be saved. Absent when the method saves none."
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "label",
+        "kind",
+        "fields"
+      ],
+      "type": "object"
+    },
     "SetupModel": {
       "description": "The model a [`SessionSetup::model`] opens a session on.",
       "properties": {
@@ -30091,6 +30405,22 @@
         "model"
       ],
       "type": "object"
+    },
+    "SetupPurpose": {
+      "anyOf": [
+        {
+          "enum": [
+            "conversation",
+            "decision"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ]
     },
     "SharedChangedParams": {
       "type": "object"
@@ -31035,45 +31365,6 @@
           "type": "string"
         }
       ]
-    },
-    "SignInMethod": {
-      "description": "One way to sign in to a [`ProviderEntry`].",
-      "properties": {
-        "auth": {
-          "description": "The auth profile, as [`super::AuthSummary::auth`] names it, such as\n`codex`, or `none` for [`AuthKind::Keyless`].",
-          "type": "string"
-        },
-        "default_endpoint": {
-          "description": "The address a setup screen offers first for a host logged in\nthrough its address, such as `http://127.0.0.1:11434/v1` for a\nlocal Ollama server; `None` when rho knows none. Only a method with\n[`Self::needs_endpoint`] has one.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "kind": {
-          "$ref": "#/$defs/AuthKind",
-          "description": "How the client signs in with it: [`AuthKind::ApiKey`] through\n[`super::AUTH_KEY`], [`AuthKind::Login`] through\n[`super::AUTH_LOGIN`], or [`AuthKind::Keyless`], with no\ncredential, so a setup screen asks for none."
-        },
-        "label": {
-          "description": "A short label read beside the entry's name, such as\n`ChatGPT account`.",
-          "type": "string"
-        },
-        "needs_endpoint": {
-          "description": "Whether the provider is a host logged in through its address, as a\nlocal Ollama server is: before any sign-in, a client puts the\nprovider's entry, with its `base_url`, in the `providers` table\n([`super::CONFIG_TABLE_SET`]), and the daemon lists none of its\nmodels until then; a [`super::MODEL_REFRESH`] with `only` then\nfetches them.",
-          "type": "boolean"
-        },
-        "provider": {
-          "description": "The rho provider it signs in to, such as `openai-codex`, which\n[`super::ModelList::models`] lists its models under.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "auth",
-        "provider",
-        "label",
-        "kind"
-      ],
-      "type": "object"
     },
     "SkillAccess": {
       "anyOf": [
@@ -36827,22 +37118,6 @@
         "$ref": "#/$defs/AuthChooseStoreResponse"
       }
     },
-    "rho/auth/cliproxyapi/get": {
-      "params": {
-        "$ref": "#/$defs/CliProxyApiGetParams"
-      },
-      "result": {
-        "$ref": "#/$defs/CliProxyApiGetResponse"
-      }
-    },
-    "rho/auth/cliproxyapi/set": {
-      "params": {
-        "$ref": "#/$defs/CliProxyApiSetParams"
-      },
-      "result": {
-        "$ref": "#/$defs/CliProxyApiSetResponse"
-      }
-    },
     "rho/auth/key": {
       "params": {
         "$ref": "#/$defs/AuthKeyParams"
@@ -38137,6 +38412,14 @@
       },
       "result": {
         "$ref": "#/$defs/ProviderListResponse"
+      }
+    },
+    "rho/provider/setup": {
+      "params": {
+        "$ref": "#/$defs/ProviderSetupParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ProviderSetupResponse"
       }
     },
     "rho/runtime/install": {

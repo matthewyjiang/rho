@@ -95,8 +95,6 @@ impl ServiceCall {
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)

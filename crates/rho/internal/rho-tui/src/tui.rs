@@ -120,7 +120,6 @@ pub use first_run::SetupEntry;
 pub use synced_backend::TerminalScreen;
 pub use terminal_icons::IconScreen;
 mod antigravity_login;
-mod bedrock_login;
 mod changelog_command;
 mod chat_media;
 mod child_sessions;
@@ -129,7 +128,6 @@ mod chrome_pointer;
 mod claude_login;
 mod composer_layout;
 mod copy_actions;
-mod custom_provider_login;
 mod devin_login;
 mod during_turn;
 mod exit_receipt;
@@ -160,7 +158,6 @@ mod login;
 mod login_flow;
 mod login_pending;
 mod login_presentation;
-mod login_secret_input;
 mod login_target;
 mod machines;
 mod machines_failures;
@@ -216,6 +213,7 @@ mod prompt_history_search;
 mod provider_actions;
 mod provider_attempt;
 mod provider_picker;
+mod provider_setup;
 mod proxy_monitor;
 mod pull_request_set;
 mod pull_request_view;
@@ -341,8 +339,6 @@ use inline_choice::{
 };
 #[cfg(test)]
 use inline_shell::InlineShellMode;
-#[cfg(test)]
-use login::SecretInput;
 use paste_burst::PasteBurstEnter;
 use picker::{
     sort_items_by_ascii_label, PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerCursor,
@@ -692,6 +688,8 @@ struct App {
     /// The session's pull requests, and when to ask for them again.
     pull_requests: pull_requests::PullRequests,
     pull_request_acts: pull_request_view::Acts,
+    /// Setup methods offered by the daemon for the current sign-in.
+    provider_offers: Vec<rho_protocol::ProviderEntry>,
     /// The interactive login the daemon runs for this TUI, if any.
     daemon_login: Option<daemon_login::DaemonLogin>,
     /// The daemon's settings, once read.

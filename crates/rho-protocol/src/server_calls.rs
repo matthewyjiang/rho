@@ -126,8 +126,6 @@ pub(crate) enum ServiceCall {
     MonitorGet(MonitorGetParams),
     MonitorValidate(MonitorValidateParams),
     MonitorEnable(MonitorEnableParams),
-    GetCliProxyApi(CliProxyApiGetParams),
-    SetCliProxyApi(CliProxyApiSetParams),
     SaveAuthKey(AuthKeyParams),
     LogoutAuth(AuthLogoutParams),
     ListAuths(AuthListParams),
@@ -342,12 +340,6 @@ impl ServiceCall {
             LIMITS_CLIPROXYAPI_ENABLE => decode_params::<MonitorEnable>(params)
                 .map(Self::MonitorEnable)
                 .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid monitor request")),
-            AUTH_CLIPROXYAPI_GET => {
-                decode_params::<CliProxyApiGet>(params).map(Self::GetCliProxyApi)
-            }
-            AUTH_CLIPROXYAPI_SET => {
-                decode_params::<CliProxyApiSet>(params).map(Self::SetCliProxyApi)
-            }
             AUTH_KEY => decode_params::<AuthKey>(params).map(Self::SaveAuthKey),
             AUTH_LOGOUT => decode_params::<AuthLogout>(params).map(Self::LogoutAuth),
             AUTH_LIST => decode_params::<AuthList>(params).map(Self::ListAuths),
@@ -498,8 +490,6 @@ impl ServiceCall {
             | Self::MonitorGet(_)
             | Self::MonitorValidate(_)
             | Self::MonitorEnable(_)
-            | Self::GetCliProxyApi(_)
-            | Self::SetCliProxyApi(_)
             | Self::SaveAuthKey(_)
             | Self::LogoutAuth(_)
             | Self::ListAuths(_)
@@ -776,12 +766,6 @@ impl ServiceCall {
             }
             Self::MonitorEnable(params) => {
                 answer::<MonitorEnable, _>(|| service.enable_monitor(caller.connection, params))
-            }
-            Self::GetCliProxyApi(params) => {
-                answer::<CliProxyApiGet, _>(|| service.get_cliproxyapi(params))
-            }
-            Self::SetCliProxyApi(params) => {
-                answer::<CliProxyApiSet, _>(|| service.set_cliproxyapi(params))
             }
             Self::SaveAuthKey(params) => answer::<AuthKey, _>(|| service.save_auth_key(params)),
             Self::LogoutAuth(params) => answer::<AuthLogout, _>(|| service.logout_auth(params)),

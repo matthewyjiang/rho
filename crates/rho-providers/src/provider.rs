@@ -645,6 +645,7 @@ use provider_files::PROVIDERS;
 pub(crate) use provider_files::{
     accepts_gzip, DeclaredThinking, Effort, EffortField, ThinkingLevels,
 };
+pub use provider_files::{key_page, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.
 pub fn builtin_providers() -> &'static [ProviderDescriptor] {

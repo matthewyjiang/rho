@@ -227,8 +227,7 @@ use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO, MISSING_HOOK_SCENARI
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
-    LOGIN_CUSTOM_PROVIDER_STEPS, LOGIN_OAUTH_FLOW_CHOICE_SCENARIO, LOGIN_OLLAMA_STEPS,
-    LOGIN_PROVIDER_GROUPS_STEPS,
+    LOGIN_CUSTOM_PROVIDER_STEPS, LOGIN_OAUTH_FLOW_CHOICE_SCENARIO, LOGIN_PROVIDER_GROUPS_STEPS,
 };
 use markdown_stream::{MARKDOWN_HEADINGS_SCENARIO, STREAMING_MARKDOWN_STABILITY_SCENARIO};
 use mcp::{
@@ -892,16 +891,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
     line_editor::SETUP_LINE_EDITOR_SCENARIO,
     Scenario::new(
         "login_custom_provider",
-        "Create a custom OpenAI-compatible host from /login without an API key",
+        "Keep what was typed in the custom server form when a field is refused",
         DEFAULT_SIZE,
         LOGIN_CUSTOM_PROVIDER_STEPS,
-        false,
-    ),
-    Scenario::new(
-        "login_ollama",
-        "Configure the Ollama endpoint from /login without an API key",
-        DEFAULT_SIZE,
-        LOGIN_OLLAMA_STEPS,
         false,
     ),
     BACKGROUND_AGENT_AUTO_DELIVERY_SCENARIO,

@@ -27,7 +27,7 @@ This index lists every first-party provider Rho ships. Shared concepts such as c
 | `opencode` | `opencode-api-key` | [OpenCode Zen](/providers/opencode-zen) |
 | `typesafe` | `typesafe-api-key` | [TypeSafe](/providers/typesafe) |
 
-User-defined OpenAI-compatible hosts can be created from `/login` (**Custom · Chat Completions** or **Custom · Responses**) or by adding `[providers.custom.<name>]` with a `base_url`. They default to Chat Completions; set `api = "responses"` in config, or choose **Custom · Responses** in `/login`, to use the Responses API. An API key is optional. See [Custom OpenAI-compatible hosts](/providers/openai-compatible).
+User-defined OpenAI-compatible hosts can be created from `/login` (**Custom server**) or by adding `[providers.custom.<name>]` with a `base_url`. They default to Chat Completions; set `api = "responses"` in config, or choose **Responses** under **API format** in `/login`, to use the Responses API. An API key is optional. See [Custom OpenAI-compatible hosts](/providers/openai-compatible).
 
 Large inference requests are automatically gzipped at verified endpoints, and custom hosts can opt in to zstd or gzip with `request_compression`. See [request compression](/providers/request-compression) for eligibility and the provider support audit.
 

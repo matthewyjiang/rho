@@ -81,10 +81,9 @@ impl App {
             }
             ComposerMode::InlineChoice(_) => self.handle_inline_choice_key(key, terminal).await,
             ComposerMode::Questionnaire(_) => self.handle_questionnaire_key(key),
-            ComposerMode::SecretInput(_) => self.handle_secret_key(key, terminal).await,
             ComposerMode::ProxyMonitor(_) => self.monitor_key(key, terminal).await,
             ComposerMode::SecretAsk(_) => Ok(self.handle_secret_ask_key(key)),
-            ComposerMode::TextInput(_) => self.handle_text_input_key(key, terminal).await,
+            ComposerMode::TextInput(_) => self.handle_text_input_key(key),
             ComposerMode::Picker(_) => self.handle_picker_key(key, terminal).await,
             ComposerMode::Side => Ok(self.handle_side_chat_key(key, terminal)),
             ComposerMode::Approval(_) => self.handle_approval_key_on(key, terminal),

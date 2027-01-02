@@ -92,6 +92,8 @@ pub(super) enum ChoiceLayout {
     },
     /// Something to read, with nothing to pick: only Esc closes it.
     Notice,
+    /// The action is committed to the daemon. Only its result closes this view.
+    Progress,
 }
 
 /// What a [`ChoiceLayout::Confirm`] choice answers when Enter says yes.
@@ -111,9 +113,23 @@ pub(super) struct InlineChoiceModal {
     pub(super) parent_picker: Option<Box<super::UiPicker>>,
 }
 
+impl InlineChoiceModal {
+    /// Whether the focused row is a text field, which shows the caret.
+    pub(super) fn edits_text(&self) -> bool {
+        matches!(&self.pending, InlineChoicePending::ProviderForm(form)
+            if form.edits_text(self.choice.selected_value()))
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum InlineChoicePending {
-    ProxyApi(Box<rho_sessions::config::ProxySetup>),
+    Providers,
+    ConnectingProvider(Box<super::provider_setup::Form>),
+    RetryProviders {
+        purpose: super::provider_picker::LoginPurpose,
+        requested: Option<String>,
+    },
+    ProviderForm(Box<super::provider_setup::Form>),
     CredentialStore {
         next: super::login::StoreChoiceNext,
     },
@@ -180,8 +196,11 @@ impl InlineChoicePending {
             | Self::SyncShareKept(_)
             | Self::SyncStop(_)
             | Self::TrustHooks { .. } => true,
-            Self::SetupModel
-            | Self::ProxyApi(_)
+            Self::Providers
+            | Self::ConnectingProvider(_)
+            | Self::RetryProviders { .. }
+            | Self::ProviderForm(_)
+            | Self::SetupModel
             | Self::CredentialStore { .. }
             | Self::RefreshSetupSettings(_)
             | Self::ClaudeCodeLogin
@@ -249,6 +268,13 @@ impl InlineChoice {
         }
     }
 
+    pub(super) fn progress(title: impl Into<String>) -> Self {
+        Self {
+            layout: ChoiceLayout::Progress,
+            ..Self::notice(title, "")
+        }
+    }
+
     pub(super) fn selected_value(&self) -> &str {
         &self.options[self.active].value
     }
@@ -285,6 +311,7 @@ impl InlineChoice {
                 }
                 _ => InlineChoiceKeyOutcome::Handled,
             },
+            ChoiceLayout::Progress => InlineChoiceKeyOutcome::Handled,
             ChoiceLayout::Notice => match key.code {
                 KeyCode::Esc => InlineChoiceKeyOutcome::Cancelled,
                 _ => InlineChoiceKeyOutcome::Handled,
