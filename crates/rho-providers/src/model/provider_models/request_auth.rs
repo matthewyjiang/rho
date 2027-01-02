@@ -5,7 +5,6 @@ use reqwest::{RequestBuilder, Url};
 use crate::{
     auth::{
         credential_command::{credential_command, CommandAuth, IssuedCredential},
-        kimi_token::token_is_expiring,
         meta_token::{ensure_fresh, env_api_key},
         ollama_device::OllamaDeviceKey,
     },
@@ -63,9 +62,13 @@ pub(super) async fn load(
                 },
                 _ => load_kimi_tokens(store)?.ok_or_else(missing)?,
             };
-            if token_is_expiring(&tokens) {
-                crate::auth::kimi_token::refresh_locked(client, store, &mut tokens).await?;
-            }
+            crate::auth::kimi_token::ensure_fresh(
+                client,
+                store,
+                &mut tokens,
+                crate::auth::kimi_oauth::TOKEN_URL,
+            )
+            .await?;
             Ok(ModelRequestAuth::Bearer(tokens.access_token))
         }
         ProviderAuthKind::MetaOAuth { .. } => {
