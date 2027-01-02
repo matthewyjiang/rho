@@ -499,8 +499,9 @@ impl Roots {
                     continue;
                 };
                 let Some(name) = approved.guard else { continue };
-                // Compare the hash alone: a folder's name can differ in case.
-                if location.grant(&name).file_name() != path.file_name() {
+                // A copied folder is no approval. Compare files, not paths: the
+                // folder's name can differ in case where that doesn't matter.
+                if !same_file::is_same_file(location.grant(&name), &path).unwrap_or(false) {
                     continue;
                 }
                 let id = format!("{}/{name}", scope.prefix());
@@ -508,7 +509,6 @@ impl Roots {
                     location.entry(&name, root.join(&name), Status::MissingGuard)
                 });
                 entry.guard = Some(approved.digest);
-                entry.grant = path;
             }
         }
         let mut seen = BTreeMap::<&str, &mut bool>::new();

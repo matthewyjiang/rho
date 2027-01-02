@@ -689,7 +689,8 @@ fn unusable_settings_cannot_be_approved() {
     }
 }
 
-// Covers: a guard silently turns into an optional helper after an edit or deletion.
+// Covers: a guard silently turns into an optional helper after an edit or
+// deletion, or a copy of its state folder keeps it on after it was turned off.
 // Owner: SDK process authorization and the live extension inventory.
 #[tokio::test]
 async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
@@ -737,7 +738,11 @@ async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
     fs::remove_file(&path).unwrap();
     assert!(call().await.unwrap_err().to_string().contains("missing"));
     assert!(!root.path().join("ran").exists());
-    set_enabled(&entry(), /*enabled*/ false).unwrap();
+    let guard = entry();
+    let copy = root.path().join("state/extensions/user/demo-copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(&guard.grant, copy.join(guard.grant.file_name().unwrap())).unwrap();
+    set_enabled(&guard, /*enabled*/ false).unwrap();
     call().await.unwrap();
     assert!(root.path().join("ran").exists());
 }
