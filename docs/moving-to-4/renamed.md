@@ -52,6 +52,7 @@ Symbol renames and removals for `rho-protocol` 2.0 and `rho-providers` 5.0. See 
 | `Service::answer_session_mcp` | `session_mcp` |
 | `Service::answer_session_mcp_reload` | `session_mcp_reload` |
 | `Service::answer_session_background_list` | `list_session_background` |
+| `ProviderListParams::new()` | `ProviderListParams::new(environment)` |
 | `SettingsService::get_cliproxyapi`, `set_cliproxyapi` | `setup_provider` |
 
 ## rho-providers
