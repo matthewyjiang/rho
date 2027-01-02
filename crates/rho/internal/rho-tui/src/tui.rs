@@ -352,6 +352,7 @@ use render::{
     display_width, input_frame, list_picker_frame, session_header_lines, styled_line,
     tool_entry_lines, truncate_one_line, InputFrame, LineFill,
 };
+use rho_tui_parts::TextSelection;
 use statusline::StatusLine;
 use terminal_session::TerminalSession;
 use text_selection::render_copy_notice;
