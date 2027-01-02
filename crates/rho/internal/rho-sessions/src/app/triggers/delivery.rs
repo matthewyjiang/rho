@@ -153,6 +153,7 @@ impl Run {
             prompt,
             text,
             unfinished,
+            once,
             ..
         } = self;
         let late = self.late().map(|late| format!(" late, at {late}"));
@@ -164,8 +165,14 @@ impl Run {
             )
         });
         let before = before.unwrap_or_default();
-        let sent =
-            format!("Trigger `{name}` ran{late}.{before} Do what its prompt asks:\n\n{prompt}");
+        // One that runs once ends by itself.
+        let end = match once {
+            Some(_) => "",
+            None => " If you added it and this finishes its job, remove it.",
+        };
+        let sent = format!(
+            "Trigger `{name}` ran{late}.{before}{end} Do what its prompt asks:\n\n{prompt}"
+        );
         if text.is_empty() {
             return sent;
         }

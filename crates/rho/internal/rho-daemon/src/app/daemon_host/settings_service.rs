@@ -41,6 +41,13 @@ impl SettingsService for DaemonHost {
         Box::pin(providers::setup(self, params)).await
     }
 
+    async fn place_session(
+        &self,
+        params: SessionPlaceParams,
+    ) -> Result<SessionPlaceResponse, RpcError> {
+        self.sessions.place(params).await
+    }
+
     async fn inherit_started_sessions(
         &self,
         params: SessionStartedInheritParams,

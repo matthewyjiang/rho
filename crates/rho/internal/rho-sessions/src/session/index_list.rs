@@ -13,11 +13,14 @@ use super::{
     reconcile::{fill, is_filled},
     reconcile_all_workspaces,
     schema::LISTED,
-    still_saved, summary_from_row, sync_workspace, workspace_key, RootSpelling, SessionMark,
-    SessionOrigin, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
-    ID_PREFIX_MATCH, SUMMARY_COLUMNS,
+    still_saved, summary_from_row, sync_workspace, workspace_key, RootSpelling, SessionOrigin,
+    SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH,
+    SUMMARY_COLUMNS,
 };
-use crate::{agent::LEAD_AGENT_ID, session::layout::unix_timestamp_secs};
+use crate::{
+    agent::LEAD_AGENT_ID,
+    session::{layout::unix_timestamp_secs, SessionMark},
+};
 
 /// Where a saved session works, and which session it works for.
 pub(in crate::session) struct Workplace {

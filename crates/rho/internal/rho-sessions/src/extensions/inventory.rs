@@ -233,10 +233,12 @@ impl Scope {
 pub(super) struct Root {
     pub scope: Scope,
     pub dir: PathBuf,
-    settings: PathBuf,
-    receipts: PathBuf,
-    grants: PathBuf,
+    /// One folder per extension: approval, install record and settings.
+    state: PathBuf,
+    old_grants: PathBuf,
 }
+
+const APPROVAL: &str = "approval-";
 
 impl Root {
     fn scripts(&self, files: fs::ReadDir, entries: &mut BTreeMap<String, Entry>) -> Result<()> {
@@ -297,7 +299,11 @@ impl Root {
             } else {
                 Vec::new()
             };
-            let Some(name) = name.and_then(|n| n.to_str()) else {
+            // `...star` has the stem `..`, which would leave the state folder.
+            let Some(name) = name
+                .and_then(|n| n.to_str())
+                .filter(|n| !matches!(*n, "." | ".."))
+            else {
                 continue;
             };
             let entry = Entry {
@@ -335,17 +341,71 @@ impl Root {
         }
     }
 
+    /// The file name binds the approval to the extension's full path.
     pub fn grant(&self, name: &str) -> PathBuf {
         let key = hex::encode(Sha256::digest(
             self.dir.join(name).as_os_str().as_encoded_bytes(),
         ));
-        self.grants.join(key)
+        let grant = self.state.join(name).join(format!("{APPROVAL}{key}"));
+        let old = self.old_grants.join(key);
+        if old.exists() {
+            if let Err(error) = self.carry_over(&old, &grant) {
+                tracing::warn!(%error, path = %old.display(), "could not move extension approval");
+            }
+        }
+        grant
     }
+
+    /// Move an approval from where Rho 3.44 and 3.45 kept it. Every reader
+    /// comes through `grant`, so a file there now is a later decision made in
+    /// an older Rho and wins. Of two processes, one finds it already moved.
+    fn carry_over(&self, old: &Path, grant: &Path) -> std::io::Result<()> {
+        rho_atomic_file::create_private_dir(grant.parent().unwrap_or(&self.state))?;
+        match fs::rename(old, grant) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        }
+        // The folders go once empty.
+        let _ = fs::remove_file(crate::edit_lock::edit_lock_path(old));
+        for dir in self.old_grants.ancestors().take(2) {
+            let _ = fs::remove_dir(dir);
+        }
+        Ok(())
+    }
+
     pub fn settings(&self, name: &str) -> PathBuf {
-        self.settings.join(format!("{name}.toml"))
+        self.state.join(name).join("settings.toml")
     }
     pub fn receipt(&self, name: &str) -> PathBuf {
-        self.receipts.join(format!("{name}.json"))
+        self.state.join(name).join("install.json")
+    }
+
+    /// Every approval file, including those whose extension is gone.
+    fn grants(&self) -> Result<Vec<PathBuf>> {
+        let mut grants = Vec::new();
+        for folder in list(&self.state)? {
+            if folder.file_type()?.is_file() {
+                continue;
+            }
+            grants.extend(
+                list(&folder.path())?
+                    .into_iter()
+                    .filter(|file| {
+                        file.file_name()
+                            .as_encoded_bytes()
+                            .starts_with(APPROVAL.as_bytes())
+                    })
+                    .map(|file| file.path()),
+            );
+        }
+        Ok(grants)
+    }
+}
+
+fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(dir).and_then(Iterator::collect) {
+        Err(error) if error.kind() == ErrorKind::NotFound && !dir.is_symlink() => Ok(Vec::new()),
+        result => result.with_context(|| dir.display().to_string()),
     }
 }
 
@@ -368,9 +428,8 @@ impl Roots {
         let root = |scope: Scope, dir: PathBuf, key: PathBuf| Root {
             scope,
             dir,
-            settings: home.join("extension-settings").join(&key),
-            receipts: home.join("extension-installs").join(key),
-            grants: home.join("extension-grants").join(scope.prefix()),
+            state: home.join("state/extensions").join(key),
+            old_grants: home.join("extension-grants").join(scope.prefix()),
         };
         let mut roots = vec![root(Scope::User, home.join("extensions"), "user".into())];
         let mut project_root = None;
@@ -380,8 +439,12 @@ impl Roots {
         {
             let dir = project.join(".rho/extensions");
             if dir != roots[0].dir {
-                let key = hex::encode(Sha256::digest(project.as_os_str().as_encoded_bytes()));
-                roots.push(root(Scope::Project, dir, Path::new("project").join(key)));
+                let hash = hex::encode(Sha256::digest(project.as_os_str().as_encoded_bytes()));
+                // Shortened, so that a long name still leaves room for the hash.
+                let name = project.file_name().unwrap_or_default().to_string_lossy();
+                let name: String = name.chars().take(32).collect();
+                let key = format!("project/{name}-{}", &hash[..16]);
+                roots.push(root(Scope::Project, dir, key.into()));
                 project_root = Some(project);
             }
         }
@@ -428,16 +491,7 @@ impl Roots {
                 tracing::warn!(%error, path = %root.display(), "could not read extensions");
             }
             // A missing or invalid script must not silently remove a guard.
-            let grants = match fs::read_dir(&location.grants) {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                result => result.with_context(|| location.grants.display().to_string())?,
-            };
-            for file in grants {
-                let file = file.with_context(|| location.grants.display().to_string())?;
-                if file.file_name().as_encoded_bytes().starts_with(b".") {
-                    continue;
-                }
-                let path = file.path();
+            for path in location.grants()? {
                 let Some(bytes) = grant_bytes(&path)? else {
                     continue;
                 };
@@ -445,7 +499,15 @@ impl Roots {
                     continue;
                 };
                 let Some(name) = approved.guard else { continue };
-                if location.grant(&name) != path {
+                // A copied folder is no approval. Its name can differ in case
+                // where that doesn't matter, so compare the folders themselves:
+                // the file can be replaced at any moment.
+                let expected = location.grant(&name);
+                let same_folder = expected
+                    .parent()
+                    .zip(path.parent())
+                    .is_some_and(|(a, b)| same_file::is_same_file(a, b).unwrap_or(false));
+                if !same_folder || expected.file_name() != path.file_name() {
                     continue;
                 }
                 let id = format!("{}/{name}", scope.prefix());

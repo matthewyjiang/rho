@@ -1,11 +1,46 @@
-//! Where a person put a row among the others of its list: a pinned session
-//! among the pinned ones, or a bot among the bots, which may be on several
-//! machines.
+//! Where a person put a row among the others of its list: a session among the
+//! sessions, or a bot among the bots, which may be on several machines.
+//! [`SESSION_PLACE`] puts a session at one, and [`super::BotSetParams::place`]
+//! a bot.
 
 use std::cmp::Ordering;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::SessionId;
+
+/// Put a saved session at a [`Place`], whatever its mark, which stays as it
+/// is. Only this and [`super::SessionMarkParams::place`] change a session's
+/// place: no other mark does, nor a turn or a restart. Requires
+/// [`super::DaemonFeature::SessionPlace`]; an earlier daemon answers
+/// [`crate::ErrorCode::MethodNotFound`].
+pub const SESSION_PLACE: &str = "rho/session/place";
+
+/// Params of [`SESSION_PLACE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionPlaceParams {
+    pub session: SessionId,
+    pub place: Place,
+}
+
+impl SessionPlaceParams {
+    /// Builds it from each of its fields.
+    pub fn new(session: SessionId, place: Place) -> Self {
+        Self { session, place }
+    }
+}
+
+/// Result of [`SESSION_PLACE`]: the place is saved, on a session the daemon
+/// has not loaded too, and [`super::SESSION_LIST_DETAILED`] has it. If it
+/// changed, clients attached to the session receive
+/// [`super::SessionEvent::MarkChanged`] with the mark as it was, and list the
+/// sessions again. A session nothing is saved under is
+/// [`crate::ErrorCode::SessionNotFound`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionPlaceResponse {}
 
 /// How many digits a [`Place`]'s whole seconds take: enough until 2286.
 const SECONDS_DIGITS: usize = 10;

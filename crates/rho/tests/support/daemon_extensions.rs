@@ -333,7 +333,7 @@ fail("must not evaluate during settings review")
             .rho_home()
             .canonicalize()
             .unwrap()
-            .join("extension-settings/project")
+            .join("state/extensions/project")
     ));
     let edit = |revision: &str, value: Option<&str>| {
         Set::new(

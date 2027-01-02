@@ -115,7 +115,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     fs::write(config, &original).unwrap();
     let installed = home.join("extensions/demo.star");
     let alias = home.join("extensions/alias.star");
-    let settings = home.join("extension-settings/user/demo.toml");
+    let settings = home.join("state/extensions/user/demo/settings.toml");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, "# future settings\n").unwrap();
     fs::create_dir_all(installed.parent().unwrap()).unwrap();

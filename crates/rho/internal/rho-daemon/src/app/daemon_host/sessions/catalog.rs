@@ -736,7 +736,7 @@ pub(super) fn summary_to_wire(
         id,
         path: _,
         cwd,
-        created_at: _,
+        created_at,
         updated_at,
         message_count: _,
         title,
@@ -748,6 +748,7 @@ pub(super) fn summary_to_wire(
         started_by,
         runs_on: _,
         mark,
+        place,
     } = summary;
     // Its file still names the runtime's own agent it opened as, which gave
     // way to rho's plain one when the session moved to rho's loop.
@@ -774,12 +775,9 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
-    let place = match &mark {
-        Some(SessionMark::Pinned { place, .. }) => place.clone(),
-        _ => None,
-    };
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
         .with_place(place)
+        .with_created_at(created_at)
         .on_engine(engine)
         .with_seen(job.seen)
         .with_parent_address(job.parent_address)

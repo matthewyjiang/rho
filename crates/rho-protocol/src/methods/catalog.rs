@@ -408,14 +408,22 @@ pub struct DetailedSessionSummary {
     /// absent while it has no mark, and from a daemon that keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<SessionMark>,
-    /// Where the person put a pinned session among the pinned ones, the
-    /// latest place on top. Absent while they never moved it, and from a
-    /// daemon that does not name [`super::DaemonFeature::CustomOrder`]: its
-    /// place is then [`super::Place::since`] it was pinned.
-    ///
-    /// NEXT_MAJOR(rho-protocol): move the place into SessionMark::Pinned and remove DetailedSessionSummary::place.
+    /// Where the person put the session among the others, whatever its mark,
+    /// the latest place on top. Absent while they never moved it: a list a
+    /// person orders then puts it at [`super::Place::since`] it was pinned or
+    /// [created](Self::created_at). A daemon that does not name
+    /// [`super::DaemonFeature::SessionPlace`] has one for a pinned session
+    /// alone, and one that does not name
+    /// [`super::DaemonFeature::CustomOrder`] has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<super::Place>,
+    /// Unix time, in seconds, when the session was created, which never
+    /// changes. Absent from a daemon that does not name
+    /// [`super::DaemonFeature::SessionPlace`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): make DetailedSessionSummary::created_at required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
     /// What runs the session's turns, for a sidebar's runtime chip: rho's
     /// own loop, or an agent of another runtime. Absent from a daemon that
     /// predates it, whose sessions all run on rho's own loop.
@@ -451,16 +459,26 @@ impl DetailedSessionSummary {
             started_by_machine: None,
             mark,
             place: None,
+            created_at: None,
             engine: None,
             seen: super::SessionSeen::default(),
             bot_channel: None,
         }
     }
 
-    /// It, put at `place` among the pinned sessions ([`Self::place`]).
+    /// It, put at `place` among the others ([`Self::place`]).
     #[must_use]
     pub fn with_place(self, place: Option<super::Place>) -> Self {
         Self { place, ..self }
+    }
+
+    /// It, created at `created_at` ([`Self::created_at`]).
+    #[must_use]
+    pub fn with_created_at(self, created_at: u64) -> Self {
+        Self {
+            created_at: Some(created_at),
+            ..self
+        }
     }
 
     /// It, answering in the Discord channel `channel`

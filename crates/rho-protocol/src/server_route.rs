@@ -466,6 +466,7 @@ impl ServiceCall {
             | Self::SessionEvidence(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
+            | Self::PlaceSession(_)
             | Self::SeeSession(_)
             | Self::DeleteSession(_)
             | Self::PruneWorktrees(_)

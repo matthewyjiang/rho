@@ -35,9 +35,9 @@ pub enum SessionMark {
     Done { at: u64 },
     /// Hide the session until `until`, which the client chose.
     Snoozed { until: u64 },
-    /// Keep the session on top; pinned at `at`. The later its place among the
-    /// pinned sessions ([`super::DetailedSessionSummary::place`]), the
-    /// higher it stands.
+    /// Keep the session on top; pinned at `at`. The later its place
+    /// ([`super::DetailedSessionSummary::place`]), the higher it stands among
+    /// the pinned sessions.
     Pinned { at: u64 },
     /// The person put the session back on the active list at `at`, as by
     /// restoring a done one or unpinning a pinned one.
@@ -79,17 +79,16 @@ pub struct SessionMarkParams {
     /// The mark to save in place of the session's own; absent clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<NewSessionMark>,
-    /// Where to put the session among the pinned ones, with
+    /// Where to put the session, as [`super::SESSION_PLACE`] does, with
     /// [`NewSessionMark::Pinned`] alone: with another mark or none the call
-    /// is [`crate::ErrorCode::InvalidParams`]. Without it, the session is
-    /// pinned anew. With it, a pinned session keeps the time it was pinned.
-    /// Requires [`super::DaemonFeature::CustomOrder`]: an earlier daemon
-    /// ignores it.
+    /// is [`crate::ErrorCode::InvalidParams`]. With it, a pinned session
+    /// keeps the time it was pinned. Requires
+    /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
+    /// Without it, the session is pinned anew and a place it has stays; a
+    /// daemon that does not name [`super::DaemonFeature::SessionPlace`] drops
+    /// that place then, and with every other mark.
     ///
-    /// It is beside the mark because a new field in the public
-    /// `Pinned` variants breaks semver.
-    ///
-    /// NEXT_MAJOR(rho-protocol): move the place into NewSessionMark::Pinned and SessionMark::Pinned, and remove it beside the mark.
+    /// NEXT_MAJOR(rho-protocol): remove SessionMarkParams::place and pinned_at; rho/session/place puts a session at its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
 }

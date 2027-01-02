@@ -62,4 +62,7 @@ and `list` shows them all.
 
 With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
 there are none. So have it print one line for each thing worth waking for, with an id in it, and \
-exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.";
+exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.
+
+Remove a trigger you added as soon as its job is done or what it runs in is gone, without being \
+asked.";

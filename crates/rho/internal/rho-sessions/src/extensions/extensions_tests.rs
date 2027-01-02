@@ -584,7 +584,7 @@ def after_command(cmd, result):
 "#).unwrap();
     let entry = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
     set_enabled(&entry, /*enabled*/ true).unwrap();
-    let path = home.join("extension-settings/user/demo.toml");
+    let path = home.join("state/extensions/user/demo/settings.toml");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let host = ToolHost::builder()
         .workspace(Workspace::new(&home).unwrap())
@@ -599,7 +599,7 @@ def after_command(cmd, result):
         .unwrap();
     let invoke = |command: &str| host.invoke(ToolHostCall::new("bash", json!({"command":command})));
     let first =
-        invoke("printf 'format=\"full\"\\noffset=2\\n' > extension-settings/user/demo.toml")
+        invoke("printf 'format=\"full\"\\noffset=2\\n' > state/extensions/user/demo/settings.toml")
             .await
             .unwrap();
     assert_eq!(first.process_result().unwrap().stdout(), "short");
@@ -689,7 +689,8 @@ fn unusable_settings_cannot_be_approved() {
     }
 }
 
-// Covers: a guard silently turns into an optional helper after an edit or deletion.
+// Covers: a guard silently turns into an optional helper after an edit or
+// deletion, or a copy of its state folder keeps it on after it was turned off.
 // Owner: SDK process authorization and the live extension inventory.
 #[tokio::test]
 async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
@@ -737,7 +738,11 @@ async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
     fs::remove_file(&path).unwrap();
     assert!(call().await.unwrap_err().to_string().contains("missing"));
     assert!(!root.path().join("ran").exists());
-    set_enabled(&entry(), /*enabled*/ false).unwrap();
+    let guard = entry();
+    let copy = root.path().join("state/extensions/user/demo-copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(&guard.grant, copy.join(guard.grant.file_name().unwrap())).unwrap();
+    set_enabled(&guard, /*enabled*/ false).unwrap();
     call().await.unwrap();
     assert!(root.path().join("ran").exists());
 }
@@ -848,8 +853,11 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     );
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains("Restored"), "{error}");
-    let grants = restored.join("home/extension-grants/user");
-    let unreadable = grants.join("a".repeat(64));
+    let grants = restored.join("home/state/extensions/user");
+    let unreadable = grants
+        .join("gone")
+        .join(format!("approval-{}", "a".repeat(64)));
+    fs::create_dir(grants.join("gone")).unwrap();
     fs::create_dir(&unreadable).unwrap();
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains(unreadable.to_str().unwrap()), "{error}");
@@ -858,6 +866,30 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
     let error = call().await.unwrap_err().to_string();
     assert!(error.contains(grants.to_str().unwrap()), "{error}");
     assert_eq!(fs::read_to_string(cwd.join("ran")).unwrap(), "xxx");
+}
+
+// Covers: updating from 3.45 drops an approval, or an approval left behind
+// turns an extension back on after the person turned it off.
+// Owner: native extension inventory and grant validation.
+#[test]
+fn an_approval_from_an_older_rho_moves_once() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap();
+    let _ = hooks(&home, "def before_command(cmd):\n    pass\n");
+    let entry = || inventory::inspect(&home, None).unwrap().remove(0);
+    let current = entry().grant;
+    let key = current.file_name().unwrap().to_str().unwrap();
+    let old = home
+        .join("extension-grants/user")
+        .join(key.strip_prefix("approval-").unwrap());
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::rename(&current, &old).unwrap();
+    drop(crate::edit_lock::acquire_edit_lock(&old).unwrap());
+
+    assert_eq!(entry().status, Status::Enabled);
+    assert!(!home.join("extension-grants").exists());
+    set_enabled(&entry(), /*enabled*/ false).unwrap();
+    assert_eq!(entry().status, Status::Disabled);
 }
 
 // Covers: a pre-guard CLI approved the bytes but never showed the guard permission.

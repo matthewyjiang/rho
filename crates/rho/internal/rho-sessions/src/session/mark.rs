@@ -1,16 +1,17 @@
-//! A session's mark: how a person has organised it among their sessions
-//! (done, snoozed, pinned, or put back), which the daemon keeps so that
-//! every frontend shows the same list (`rho/session/mark`).
+//! How a person has organised a session among their others, which the daemon
+//! keeps so that every frontend shows the same list: its mark (done, snoozed,
+//! pinned, or put back; `rho/session/mark`), and the place they moved it to
+//! (`rho/session/place`), which no mark changes.
 //!
-//! The mark is the `mark` column of the session's index row, beside its
-//! title: neither can be rebuilt from the transcript, so each write is made
-//! durable, and a re-summary of the transcript keeps both. A session's
+//! They are the `mark` and `place` columns of the session's index row, beside
+//! its title: none can be rebuilt from the transcript, so each write is made
+//! durable, and a re-summary of the transcript keeps them. A session's
 //! `updated_at` is the time of its newest transcript entry that is activity
 //! (`SessionEntry::active_at`), so a mark, which writes no entry, never
 //! moves it; clients lean on that to tell a session marked done from one
-//! that was active since. Deleting a session removes its row and its mark
-//! with it, and a fork is a new session with a row of its own, so it starts
-//! with none.
+//! that was active since. Deleting a session removes its row and both with
+//! it, and a fork is a new session with a row of its own, so it starts with
+//! neither.
 
 use std::path::Path;
 
@@ -33,13 +34,8 @@ pub enum SessionMark {
     Done { at: u64 },
     /// Hidden until `until`, which the person chose.
     Snoozed { until: u64 },
-    /// Kept on top since `at`, at `place` among the pinned ones once the
-    /// person moved it.
-    Pinned {
-        at: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        place: Option<Place>,
-    },
+    /// Kept on top since `at`.
+    Pinned { at: u64 },
     /// Put back on the active list at `at`.
     Kept { at: u64 },
 }
@@ -83,40 +79,75 @@ impl SessionMark {
     }
 }
 
-/// A mark a person asks for, before the store stamps the time it is set.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NewMark {
-    Done,
-    Snoozed { until: u64 },
-    Pinned { place: Option<Place> },
-    Kept,
+/// How a person has organised a session: each part is as they last said.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Arranged {
+    pub mark: Option<SessionMark>,
+    /// Where they moved it among the others, if they did.
+    pub place: Option<Place>,
 }
 
-impl NewMark {
-    /// The mark as saved at `now` in place of `before`: only a snooze's end
-    /// and a place are the person's own. Moving a pinned session leaves when
-    /// it was pinned.
-    pub fn at(self, before: Option<&SessionMark>, now: u64) -> SessionMark {
-        match (self, before) {
-            (Self::Pinned { place: Some(place) }, Some(SessionMark::Pinned { at, .. })) => {
-                SessionMark::Pinned {
-                    at: *at,
-                    place: Some(place),
-                }
-            }
-            (Self::Done, _) => SessionMark::Done { at: now },
-            (Self::Snoozed { until }, _) => SessionMark::Snoozed { until },
-            (Self::Pinned { place }, _) => SessionMark::Pinned { at: now, place },
-            (Self::Kept, _) => SessionMark::Kept { at: now },
+impl Arranged {
+    /// Reads the `mark` and `place` columns. A Rho from before the latter
+    /// keeps a pinned session's place in the mark. This one never does, so a
+    /// place there is the later one.
+    pub(super) fn decode(mark: Option<String>, place: Option<String>) -> Self {
+        #[derive(Deserialize)]
+        struct InMark {
+            place: Option<Place>,
+        }
+        let in_mark = |mark: &String| serde_json::from_str::<InMark>(mark).ok()?.place;
+        let place = (mark.as_ref().and_then(in_mark)).or_else(|| Place::try_from(place?).ok());
+        Self {
+            mark: SessionMark::decode(mark),
+            place,
         }
     }
 }
 
-/// A session's mark before and after a change.
+/// A mark a person asks for, before the store stamps the time it is set.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MarkChange {
-    pub before: Option<SessionMark>,
-    pub after: Option<SessionMark>,
+pub enum NewMark {
+    Done,
+    Snoozed {
+        until: u64,
+    },
+    /// Pinned anew, so since now.
+    Pinned,
+    /// Pinned at this place: one that is pinned already stays so since then.
+    PinnedAt(Place),
+    Kept,
+}
+
+impl NewMark {
+    /// What a session organised as `before` becomes with the mark at `now`:
+    /// only a snooze's end and a place are the person's own.
+    pub fn on(self, before: Arranged, now: u64) -> Arranged {
+        let (mark, place) = match self {
+            Self::Done => (SessionMark::Done { at: now }, None),
+            Self::Snoozed { until } => (SessionMark::Snoozed { until }, None),
+            Self::Pinned => (SessionMark::Pinned { at: now }, None),
+            Self::PinnedAt(place) => {
+                let at = match before.mark {
+                    Some(SessionMark::Pinned { at }) => at,
+                    _ => now,
+                };
+                (SessionMark::Pinned { at }, Some(place))
+            }
+            Self::Kept => (SessionMark::Kept { at: now }, None),
+        };
+        Arranged {
+            mark: Some(mark),
+            place: place.or(before.place),
+        }
+    }
+}
+
+/// A session before and after a change of its mark or place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub before: Arranged,
+    pub after: Arranged,
 }
 
 impl Session {
@@ -159,21 +190,21 @@ impl Session {
         }))
     }
 
-    /// Replaces the mark of the session saved under exactly `id`, in
-    /// whichever workspace, among the sessions `rho_home` keeps, open or not,
-    /// with what `change` makes of the one it has and of the time now, on the
-    /// clock that stamps its saves. The session's `updated_at` stays as it
-    /// was. `None` when nothing is saved under it.
-    pub fn change_mark_of(
+    /// Replaces the mark and the place of the session saved under exactly
+    /// `id`, in whichever workspace, among the sessions `rho_home` keeps, open
+    /// or not, with what `change` makes of those it has and of the time now,
+    /// on the clock that stamps its saves. The session's `updated_at` stays as
+    /// it was. `None` when nothing is saved under it.
+    pub fn arrange(
         rho_home: &Path,
         id: &str,
-        change: impl FnOnce(Option<SessionMark>, u64) -> Option<SessionMark>,
-    ) -> anyhow::Result<Option<MarkChange>> {
+        change: impl FnOnce(Arranged, u64) -> Arranged,
+    ) -> anyhow::Result<Option<Change>> {
         let root = session_root_in(rho_home);
         let Some(cwd) = SessionStore::workspace_of(&root, id)? else {
             return Ok(None);
         };
-        match change_mark(&root, &workspace_key(&cwd), id, change) {
+        match arrange(&root, &workspace_key(&cwd), id, change) {
             Ok(change) => Ok(Some(change)),
             // Deleted since the lookup.
             Err(error) if error.is::<NoSessionFound>() => Ok(None),
@@ -214,48 +245,51 @@ fn listed(
     Ok(row)
 }
 
-/// Reads and replaces the mark of the row `workspace_key` and `id` name in
-/// one write transaction, so two changes at once, from this process or
-/// another, each see the other's mark or come before it.
-fn change_mark(
+/// Reads and replaces the mark and the place of the row `workspace_key` and
+/// `id` name in one write transaction, so two changes at once, from this
+/// process or another, each see the other's or come before it.
+fn arrange(
     session_root: &Path,
     workspace_key: &str,
     id: &str,
-    change: impl FnOnce(Option<SessionMark>, u64) -> Option<SessionMark>,
-) -> anyhow::Result<MarkChange> {
+    change: impl FnOnce(Arranged, u64) -> Arranged,
+) -> anyhow::Result<Change> {
     let connection = open_index(session_root)?;
     let mut connection = connection
         .lock()
         .expect("session index connection poisoned");
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let column = transaction
+    let columns: (Option<String>, Option<String>) = transaction
         .query_row(
-            "select mark from sessions where workspace_key = ?1 and id = ?2",
+            "select mark, place from sessions where workspace_key = ?1 and id = ?2",
             params![workspace_key, id],
-            |row| row.get::<_, Option<String>>(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
         .ok_or_else(|| NoSessionFound {
             id_prefix: id.to_owned(),
         })?;
-    let before = SessionMark::decode(column.clone());
+    let before = Arranged::decode(columns.0.clone(), columns.1.clone());
     let after = change(before.clone(), unix_timestamp_secs());
-    let saved = after.as_ref().map(serde_json::to_string).transpose()?;
+    let saved = (
+        (after.mark.as_ref().map(serde_json::to_string)).transpose()?,
+        after.place.clone().map(String::from),
+    );
     // Compared as saved, so clearing a mark this Rho cannot read removes it.
-    let written = saved != column;
+    let written = saved != columns;
     if written {
         transaction.execute(
-            "update sessions set mark = ?3 where workspace_key = ?1 and id = ?2",
-            params![workspace_key, id, saved],
+            "update sessions set mark = ?3, place = ?4 where workspace_key = ?1 and id = ?2",
+            params![workspace_key, id, saved.0, saved.1],
         )?;
     }
     transaction.commit()?;
-    // Also when nothing was written, so asking again for a mark whose flush
-    // failed flushes it. The mark is already visible; say so rather than
-    // imply it was lost.
+    // Also when nothing was written, so asking again for a change whose flush
+    // failed flushes it. It is already visible; say so rather than imply it
+    // was lost.
     sync_committed_writes(connection)
-        .map_err(|error| error.context("mark saved but could not be flushed to disk"))?;
-    Ok(MarkChange { before, after })
+        .map_err(|error| error.context("change saved but could not be flushed to disk"))?;
+    Ok(Change { before, after })
 }
 
 #[cfg(test)]

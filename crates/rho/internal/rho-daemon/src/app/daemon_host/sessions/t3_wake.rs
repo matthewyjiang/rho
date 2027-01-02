@@ -21,6 +21,8 @@
 //! The parent's lock is held by the daemon, so a watcher sees its parent
 //! end once the parent session is unloaded or deleted, or the daemon dies.
 
+// NEXT_MAJOR(cli): remove this module with `rho acp --t3code`, its only user (#3526).
+
 use std::{
     future::Future,
     num::NonZeroUsize,

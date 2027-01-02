@@ -122,6 +122,7 @@ impl ServiceCall {
             | Self::RefreshSessionCommands(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
+            | Self::PlaceSession(_)
             | Self::SeeSession(_)
             | Self::DeleteSession(_)
             | Self::DeleteWorktrees(_)

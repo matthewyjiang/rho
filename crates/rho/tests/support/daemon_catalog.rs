@@ -20,13 +20,15 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, Method, SessionAttach, SessionCancel, SessionDelete, SessionList,
-        SessionListDetailed, SessionMarkMethod, SessionNew, SessionRename, SessionSearch,
+        SessionListDetailed, SessionMarkMethod, SessionNew, SessionPlace, SessionRename,
+        SessionSearch,
     },
     Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobKind, JobListParams,
     NewSessionMark, Notifications, Place, RpcError, SessionAttachParams, SessionCancelParams,
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
-    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSetup, SessionSummary,
+    SessionPlaceParams, SessionPlaceResponse, SessionRenameParams, SessionRenameResponse,
+    SessionSearchParams, SessionSetup, SessionSummary,
 };
 
 use super::sessions::{
@@ -256,7 +258,7 @@ async fn the_list_holds_every_workspace_or_one() {
 // with another mark dropped without a word rather than refused.
 // Owner: daemon session catalog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pinned_sessions_place_is_listed_and_only_a_pinned_one_has_one() {
+async fn a_pin_takes_a_place_and_no_other_mark_does() {
     let sandbox = Sandbox::new();
     let (_daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
     let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
@@ -298,6 +300,81 @@ async fn a_pinned_sessions_place_is_listed_and_only_a_pinned_one_has_one() {
             vec![(pinned.mark.clone(), Some(place))]
         )
     );
+}
+
+// Covers: a session the person moved back where it was, or anywhere else, by
+// what isn't a move: a mark, one cleared, a turn, or a restart; one that is not
+// pinned refused a place; an attached client that never hears of the move; a
+// move that changes the mark; and a session listed as created at another time
+// than it was, by which those never moved are ordered.
+// Owner: daemon session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_session_stays_at_its_place_until_it_is_moved() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let arranged = async |client: &Client| {
+        let listed = call::<SessionListDetailed>(client, &SessionListParams::default())
+            .await
+            .unwrap();
+        let [row] = <[_; 1]>::try_from(listed.sessions).expect("one session is listed");
+        (row.place, row.created_at, row.mark)
+    };
+    let (unmoved, created_at, _) = arranged(&client).await;
+    assert!(unmoved.is_none() && created_at.is_some(), "{created_at:?}");
+    let place = |at| Place::since(at, session.as_str());
+    let put = async |at| {
+        let params = SessionPlaceParams::new(session.clone(), place(at));
+        call::<SessionPlace>(&client, &params).await
+    };
+
+    let (watcher, mut notifications) = follow(&sandbox, &session).await;
+    let moved = put(1_792_133_980).await;
+    let told = next_notification(&mut notifications, |notification| match notification {
+        DaemonNotification::SessionEvent(params) => match params.event {
+            SessionEvent::MarkChanged { mark } => Some(mark),
+            _ => None,
+        },
+        notification => panic!("expected the session's events, got {notification:?}"),
+    })
+    .await;
+    assert_eq!((moved, told), (Ok(SessionPlaceResponse::default()), None));
+    drop((watcher, notifications));
+
+    let stays = (Some(place(1_792_133_980)), created_at);
+    for mark in [
+        Some(NewSessionMark::Done),
+        // Far past any run of this test.
+        Some(NewSessionMark::Snoozed {
+            until: 4_102_444_800,
+        }),
+        Some(NewSessionMark::Kept),
+        None,
+        Some(NewSessionMark::Pinned),
+        Some(NewSessionMark::Kept),
+    ] {
+        let params = SessionMarkParams::new(session.clone(), mark.clone());
+        call::<SessionMarkMethod>(&client, &params).await.unwrap();
+        let (place, created_at, _) = arranged(&client).await;
+        assert_eq!((place, created_at), stays, "{mark:?}");
+    }
+    answer(&sandbox, &client, &session).await;
+    let (place_after, created_after, kept) = arranged(&client).await;
+    assert_eq!((place_after, created_after), stays, "a turn");
+
+    put(1_792_133_990).await.unwrap();
+    let again = (Some(place(1_792_133_990)), created_at, kept);
+    assert_eq!(arranged(&client).await, again);
+    drop(client);
+    let stop = sandbox
+        .rho("fixed")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    assert_eq!(arranged(&client).await, again);
 }
 
 /// Each session `rho/session/list_detailed` lists, in every workspace: its

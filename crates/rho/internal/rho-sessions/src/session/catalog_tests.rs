@@ -38,6 +38,7 @@ fn summary(id: &str, cwd: &Path, updated_at: u64, message_count: u64) -> Session
         started_by: None,
         runs_on: None,
         mark: None,
+        place: None,
     }
 }
 

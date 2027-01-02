@@ -59,6 +59,14 @@ pub trait SettingsService: Send + Sync {
         unsupported(SESSION_STARTED_INHERIT)
     }
 
+    /// Save where a person put a session and tell the clients attached to it. See [`SESSION_PLACE`].
+    fn place_session(
+        &self,
+        _params: SessionPlaceParams,
+    ) -> impl Future<Output = Result<SessionPlaceResponse, RpcError>> + Send {
+        unsupported(SESSION_PLACE)
+    }
+
     /// Subscribe before reading the snapshot so changes during the read
     /// still trigger [`SHARED_CHANGED`].
     fn shared_get(

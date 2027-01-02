@@ -144,6 +144,7 @@ impl ServiceCall {
             | Self::SearchSessions(_)
             | Self::RenameSession(_)
             | Self::MarkSession(_)
+            | Self::PlaceSession(_)
             | Self::SeeSession(_)
             | Self::PruneWorktrees(_)
             | Self::ListWorktrees(_)
