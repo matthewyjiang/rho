@@ -84,4 +84,4 @@ mod text;
 pub use text::Text;
 
 mod pane;
-pub use pane::Pane;
+pub use pane::{Pane, PaneLook};

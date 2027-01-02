@@ -481,6 +481,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     hover_clicks::OVERLAY_PICKER_DOUBLE_CLICK_SCENARIO,
     panel_pointer::PANEL_POINTER_SCENARIO,
     panel_pointer::SIDE_POINTER_SCENARIO,
+    panel_pointer::DOCKED_POINTER_SCENARIO,
     status_clicks::STATUSLINE_MODEL_CLICK_SCENARIO,
     #[cfg(unix)]
     pull_request_status::SCENARIO,

@@ -74,8 +74,13 @@ impl App {
             PointerMap::Session(ctx) => self.window.route(&ctx.columns, kind, column),
             _ => Route::HitTest,
         };
-        if route == Route::Handled {
-            return Ok(());
+        match route {
+            Route::Handled => return Ok(()),
+            Route::Side(side) => {
+                self.drag_in_dock(side, at, kind);
+                return Ok(());
+            }
+            Route::HitTest | Route::Main => {}
         }
         if route == Route::HitTest {
             for hits in map.docks() {

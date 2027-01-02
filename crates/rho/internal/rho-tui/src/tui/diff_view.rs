@@ -228,12 +228,19 @@ impl DiffView {
         }
     }
 
-    fn draw_files(&mut self, frame: &mut Frame<'_>, area: Rect, paint: Paint<'_, Self>) {
+    fn draw_files(
+        &mut self,
+        frame: &mut Frame<'_>,
+        pane: &Pane,
+        area: Rect,
+        paint: Paint<'_, Self>,
+    ) {
         let Some(Ok(WorktreeStatus { files, .. })) = &self.changes else {
             return;
         };
         let list = measured(files);
         let viewport = list.viewport(area, &mut self.files, Some(self.selected), /*extra*/ 0);
+        pane.bar(frame, area, &mut self.files);
         let width = usize::from(area.width);
         let count_width = |count: fn((u64, u64)) -> u64| {
             let counts = files.iter().filter_map(|file| file.stats).map(count);
@@ -289,11 +296,15 @@ impl DiffView {
 
 impl View for DiffView {
     fn scroll(&mut self, at: Position) -> &mut Scroll {
-        if !self.alone && self.files_area.contains(at) {
+        if !self.alone && at.y < self.files_area.bottom() {
             &mut self.files
         } else {
             &mut self.patch_text.scroll
         }
+    }
+
+    fn text_at(&mut self, _at: Position) -> Option<&mut Text> {
+        self.patch.is_some().then_some(&mut self.patch_text)
     }
 
     /// Keeps the patch apart from the footer.
@@ -378,7 +389,7 @@ impl Panel for DiffView {
         .areas(pane.body);
         pane.lines(frame, &[totals_line(files)]);
         self.files_area = list;
-        self.draw_files(frame, list, paint);
+        self.draw_files(frame, pane, list, paint);
         pane.body = rule;
         let rule = Line::styled("─".repeat(width), Theme::dim());
         pane.lines(frame, &[Line::default(), rule]);

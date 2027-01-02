@@ -139,6 +139,9 @@ impl App {
         {
             let hits = self.draw_docks(frame, &columns, now).pop();
             if let Some(hits) = hits {
+                if let Some(notice) = self.chat.copy_notice() {
+                    render_copy_notice(frame, area, notice, now);
+                }
                 self.input_ui
                     .record_pointer_map(PointerMap::Dock(hits.into()));
                 return;

@@ -27,7 +27,7 @@ fn docks_yield_to_the_focused_view() {
 }
 
 // Covers: crossing the opposite divider cannot resize it or rewrap the chat
-// during a drag. Owner: window pointer capture.
+// during a drag, and a drag that leaves a panel stays the panel's. Owner: window pointer capture.
 #[test]
 fn drag_changes_only_the_grabbed_width_on_release() {
     let mut window = Window::new(());
@@ -40,6 +40,15 @@ fn drag_changes_only_the_grabbed_width_on_release() {
         window.route(&before, MouseEventKind::Down(button), before.main.x);
         for kind in [MouseEventKind::Drag(button), MouseEventKind::Up(button)] {
             assert_eq!(window.route(&before, kind, edge), Route::Main);
+        }
+    }
+    for (x, side) in [(0, Side::Left), (147, Side::Right)] {
+        window.route(&before, MouseEventKind::Down(button), x);
+        for kind in [MouseEventKind::Drag(button), MouseEventKind::Up(button)] {
+            assert_eq!(
+                window.route(&before, kind, before.main.x),
+                Route::Side(side)
+            );
         }
     }
     assert_eq!(

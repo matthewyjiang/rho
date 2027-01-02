@@ -190,6 +190,7 @@ impl SessionsView {
             pane.empty(frame, self.empty_line());
         }
         let (viewport, detail) = self.list_frame(pane.body, now);
+        pane.bar(frame, pane.body, &mut self.scroll.list);
         if !focused {
             self.mark_ask(/*on_screen*/ false, now);
         }

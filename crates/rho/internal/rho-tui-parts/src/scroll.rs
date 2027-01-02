@@ -38,6 +38,11 @@ impl Scroll {
         self.detached = false;
     }
 
+    /// The first row the last frame showed.
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
     /// How many rows the last frame showed.
     pub fn height(&self) -> usize {
         self.height
