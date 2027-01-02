@@ -469,16 +469,17 @@ fn selection_rejections_report_the_failing_rule() {
 // Owner: model catalog
 #[test]
 fn preferred_cached_default_prefers_descriptor_default_when_present() {
+    let preferred = descriptor_default_model("anthropic").unwrap();
     with_cached_provider_models(
         "anthropic",
         vec![
-            provider_model("anthropic", "claude-haiku-4-5"),
-            provider_model("anthropic", "claude-sonnet-4-5"),
+            provider_model("anthropic", "a-first-model"),
+            provider_model("anthropic", preferred),
         ],
         || {
             assert_eq!(
                 default_model_for_provider("anthropic").as_deref(),
-                Some("claude-sonnet-4-5")
+                Some(preferred)
             );
         },
     );
