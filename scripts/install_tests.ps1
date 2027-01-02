@@ -91,7 +91,7 @@ Set-Content $Broken "not a program"
 if ($env:OS -eq "Windows_NT") {
     $Old, $New, $Wait = "$env:SystemRoot\System32\PING.EXE", "$env:SystemRoot\System32\curl.exe", @("-n", "60", "127.0.0.1")
 } else {
-    $Old, $New, $Wait = (Get-Command sleep).Source, (Get-Command curl).Source, @("60")
+    $Old, $New, $Wait = (Get-Command sh).Source, (Get-Command curl).Source, @("-c", '"while :; do sleep 1; done"')
 }
 Copy-Item $Old $Installed
 $Running = Start-Process $Installed $Wait -PassThru

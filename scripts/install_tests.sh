@@ -156,10 +156,11 @@ for row in \
 done
 
 # Covers: a rho that doesn't run never takes the place of one that does, and one
-# that runs takes it even while the old one is running.
+# that runs takes it even while the old one is running. A shell stands in for the
+# old one: `sleep` can be a link to a program that goes by the name it runs under.
 install_dir="$(mktemp -d)"
-cp "$(command -v sleep)" "$install_dir/rho"
-"$install_dir/rho" 60 &
+cp "$(command -v sh)" "$install_dir/rho"
+"$install_dir/rho" -c 'while :; do sleep 1; done' &
 running=$!
 for row in "1 kept" "0 replaced"; do
   # shellcheck disable=SC2086 # split the row into fields
