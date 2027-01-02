@@ -23,6 +23,17 @@ const docsSidebar: Group[] = [
       { label: 'Getting started', link: '/getting-started' },
       { label: 'Installation', link: '/installation' },
       { label: 'Authentication and models', link: '/authentication-and-models' },
+      {
+        label: 'Moving to 4.0',
+        collapsed: true,
+        items: [
+          { label: 'For everyone', link: '/moving-to-4' },
+          { label: 'Files you wrote', link: '/moving-to-4/files' },
+          { label: 'Scripts and services', link: '/moving-to-4/scripts' },
+          { label: 'Rust crates and protocol', link: '/moving-to-4/crates' },
+          { label: 'Renamed in the crates', link: '/moving-to-4/renamed' },
+        ],
+      },
       { label: 'Upgrading to Rho 3', link: '/upgrading-to-3' },
     ],
   },
