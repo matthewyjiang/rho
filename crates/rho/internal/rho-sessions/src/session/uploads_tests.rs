@@ -86,10 +86,10 @@ fn locked_retirement_is_recoverable_at_startup() -> io::Result<()> {
 #[test]
 fn pending_intent_is_not_a_deletion() -> io::Result<()> {
     let [temp, moved] = [tempfile::tempdir()?, tempfile::tempdir()?];
-    for name in ["sessions", ROOT] {
-        rho_atomic_file::create_private_dir(&moved.path().join("state").join(name))?;
-    }
-    fs::write(moved.path().join("state/home.lock"), "")?;
+    let state = moved.path().canonicalize()?.join("state");
+    rho_atomic_file::create_private_dir(&state.join("sessions"))?;
+    drop(ensure(&Dir::home(&state)?, ROOT)?);
+    fs::write(state.join("home.lock"), "")?;
     for home in [&temp, &moved] {
         deletes_only_with_evidence(&home.path().canonicalize()?)?;
     }
