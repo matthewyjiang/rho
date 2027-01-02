@@ -31,12 +31,12 @@ use starlark::{
     environment::{FrozenModule, GlobalsBuilder, Module},
     eval::Evaluator,
     syntax::Dialect,
-    values::structs::AllocStruct,
+    values::{structs::AllocStruct, Heap, Value},
 };
 
-pub use functions::{provider, state};
+pub use functions::{command, provider, state, Log};
 pub use limits::EngineLimits;
-pub use reader::read;
+pub use reader::{declared, read};
 pub use starlark::{environment::Globals, syntax::AstModule};
 pub use things::{Call, Function};
 
@@ -84,8 +84,25 @@ pub type Runner = Arc<dyn Fn(Run) -> BoxFuture<'static, anyhow::Result<Ran>> + S
 pub enum Argument {
     /// As JSON: `ask["number"]`.
     Data(Json),
-    /// Its outermost fields by name: `cmd.text`. What they hold is data.
-    Fields(Map<String, Json>),
+    /// Its fields by name: `cmd.text`.
+    Fields(Vec<(&'static str, Argument)>),
+    /// Like [`Self::Fields`], whose names the file chose:
+    /// `cmd.settings.show_note`.
+    Named(Map<String, Json>),
+}
+
+impl Argument {
+    fn alloc<'v>(self, heap: Heap<'v>) -> Value<'v> {
+        match self {
+            Self::Data(data) => heap.alloc(data),
+            Self::Named(fields) => heap.alloc(AllocStruct(fields)),
+            Self::Fields(fields) => {
+                let fields = fields.into_iter();
+                let fields: Vec<_> = fields.map(|(name, it)| (name, it.alloc(heap))).collect();
+                heap.alloc(AllocStruct(fields))
+            }
+        }
+    }
 }
 
 /// One question for a [`Script`].
@@ -218,10 +235,7 @@ impl Script {
             let arguments: Vec<_> = question
                 .arguments
                 .into_iter()
-                .map(|argument| match argument {
-                    Argument::Data(data) => heap.alloc(data),
-                    Argument::Fields(fields) => heap.alloc(AllocStruct(fields)),
-                })
+                .map(|argument| argument.alloc(heap))
                 .collect();
             let value = eval
                 .eval_function(heap.access_owned_frozen_value(&function), &arguments, &[])

@@ -33,6 +33,13 @@ fn rho_reads_every_example_on_the_page() {
         let (source, _) = example.split_once("```").unwrap();
         crate::read("example.star", source.to_owned()).unwrap();
         let ast = crate::parse("example.star", source.to_owned()).unwrap();
-        crate::Script::load_with(ast, &crate::globals(crate::provider)).unwrap();
+        crate::Script::load_with(
+            ast,
+            &crate::globals(|builder| {
+                crate::provider(builder);
+                crate::command(builder);
+            }),
+        )
+        .unwrap();
     }
 }

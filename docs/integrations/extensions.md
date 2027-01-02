@@ -104,7 +104,7 @@ def after_command(cmd, result):
         return note("Git status includes the branch")
 ```
 
-Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`bash` or `powershell`), `cwd`, `env`, `settings` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
+Return nothing to leave the command or result alone. `cmd` has `text`, `shell` (`Shell.BASH` or `Shell.POWERSHELL`), `cwd`, `env`, `settings` and `changed`. `result` has `id`, `output_bytes` (result text before notes), `failed` and `finished`. Notes appear above the model's result, not in the card or structured stdout. If a command [moves to the background](/tools-workspace/background-processes), `finished` is false and its note travels with it. The callback runs once, not again at completion. For a success-only note, check `result.finished and not result.failed`: a command handed to the background has not failed, but has not succeeded yet.
 
 `before_command` and `after_command` apply to `bash` and `powershell`, including calls from [codemode](/tools-workspace/codemode). They do not apply to `process start` or commands you type in inline shell mode. `guard_command` covers `bash`, `powershell`, and `process start` (see **Guard commands** below). See the [RTK extension](/integrations/rtk) for a working example.
 
@@ -142,15 +142,14 @@ Use `stop(reason)` when a command shouldn't run at all, such as `return stop("Th
 Declare settings in `extension()` as literals. For example, add this argument to the command extension declaration:
 
 ```python
-    settings = [
-        setting(name = "show_note", type = "bool", default = True,
-                description = "Explain changes to Git status"),
-    ],
+    settings = {
+        "show_note": boolean("Explain changes to Git status", default = True),
+    },
 ```
 
-Then use `if cmd.changed and cmd.settings["show_note"]:` in `after_command`. Each command reads the settings once. Both callbacks see the same values, even if someone saves an edit while the command runs. `rho extensions check` uses the declared defaults, not your saved settings.
+Then use `if cmd.changed and cmd.settings.show_note:` in `after_command`. Each command reads the settings once. Both callbacks see the same values, even if someone saves an edit while the command runs. `rho extensions check` uses the declared defaults, not your saved settings.
 
-Each setting needs a unique name, a `type` (`"bool"`, `"int"` or `"string"`), a matching `default` and a description. Strings may also specify `choices = ["short", "full"]`; include the default in the list. Use signed 64-bit integers. **Don't store secrets here.** The values are plain text, visible to the extension and clients that can list it. Don't use a setting to select a program or log folder outside `runs` or `writes`.
+Each setting uses a unique identifier (letters, digits, and `_`, not starting with a digit) and is declared with `boolean()`, `number()`, `text()`, or `choice()`. Give each a description and a `default`. For `choice(["short", "full"], description = "How much to show", default = "short")`, pass the allowed values first and make sure `default` is in that list. Numbers are signed 64-bit integers. **Don't store secrets here.** Values are stored as plain text and are visible to the extension and any client that lists it. Don't use a setting to pick a program or log folder outside `runs` or `writes`.
 
 Open `/extensions`, select the extension and choose **Settings**. Toggle a boolean, pick a choice or type a value. To reset, toggle back to the default, choose **Default** from the list, or clear the input and press Enter. Saving doesn't turn the extension on or change its permissions. An invalid override stops the extension until you reset or correct the value. Rho keeps settings no longer in the declaration and lists their names as unused. If an update removes all settings, the extension no longer reads that file. `/extensions` still reports file errors, but they no longer stop the extension.
 

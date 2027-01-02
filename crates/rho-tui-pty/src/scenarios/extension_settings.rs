@@ -15,12 +15,12 @@ fn setup(home: &IsolatedHome) -> Result<()> {
     fs::create_dir_all(&extensions)?;
     fs::write(
         extensions.join("build.star"),
-        r#"extension(api="experimental-1",name="Build",version="0.1.0",description="Summarize build failures",settings=[
-    setting(name="show_note",type="bool",default=True,description="Add a note after each build"),
-    setting(name="format",type="string",default="short",choices=["short","full"],description="How much to show"),
-    setting(name="lines",type="int",default=5,description="Lines to keep"),
-    setting(name="prefix",type="string",default="Build",description="Start notes with this text"),
-])
+        r#"extension(api="experimental-1",name="Build",version="0.1.0",description="Summarize build failures",settings={
+    "show_note": boolean("Add a note after each build", default=True),
+    "format": choice(["short","full"], description="How much to show", default="short"),
+    "lines": number("Lines to keep", default=5),
+    "prefix": text("Start notes with this text", default="Build"),
+})
 "#,
     )?;
     let overrides = home.rho_home().join("state/extensions/user/build");

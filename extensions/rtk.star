@@ -8,7 +8,7 @@ extension(
 )
 
 def off(cmd):
-    return "$env:RTK_DISABLED=1" if cmd.shell == "powershell" else "RTK_DISABLED=1"
+    return "$env:RTK_DISABLED=1" if cmd.shell == Shell.POWERSHELL else "RTK_DISABLED=1"
 
 def before_command(cmd):
     text = cmd.text.strip()

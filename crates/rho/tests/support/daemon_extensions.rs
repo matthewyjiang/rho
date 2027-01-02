@@ -321,7 +321,7 @@ async fn setting_edits_only_change_the_reviewed_override_file() {
     for name in ["demo", "other"] {
         let dir = sandbox.isolated.rho_home().join("extensions").join(name);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("extension.star"),r#"extension(api="experimental-1",name="Demo",version="0.1.0",settings=[setting(name="style",type="string",default="short",choices=["short","full"],description="Output format")])
+        fs::write(dir.join("extension.star"),r#"extension(api="experimental-1",name="Demo",version="0.1.0",settings={"style": choice(["short","full"], description="Output format", default="short")})
 fail("must not evaluate during settings review")
 "#).unwrap();
     }

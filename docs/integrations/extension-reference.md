@@ -4,13 +4,35 @@ title: Extension reference
 
 <!-- Made by `cargo run -p rho-script --example extension_reference page`. Change `crates/rho-script/src/language.rs` or `crates/rho-script/reference/intro.md` instead. -->
 
-This page lists every declaration and option available in a model provider extension file. Command extensions, settings, and Git hosts will be added here later; until then, see [Experimental extensions](/integrations/extensions).
+This page lists every declaration and option available in an extension file. See [Experimental extensions](/integrations/extensions) for how command extensions work, and [Git host scripts](/integrations/forge-adapters#git-host-scripts) for `git_hosts`.
 
 Rho's built-in providers use this format; loading custom user provider files is not supported yet.
 
 Extension files are written in [Starlark](https://github.com/bazelbuild/starlark), a Python-like language. Every file starts with `extension()`. Rho reads that declaration without executing the file, so its arguments must be literal values (no expressions or calls to your own functions). Where a field takes a function, write its name, as in `read = read_limits` below.
 
-Write every field with its name. Only the first field of `level()` can go without it: `level(ReasoningLevel.OFF)`.
+Pass every argument by keyword; only the first argument of `level()`, `boolean()`, `number()`, `text()`, and `choice()` may be passed positionally (for example, `level(ReasoningLevel.OFF)`).
+
+A command extension with a setting:
+
+```python
+extension(
+    name = "Demo",
+    version = "0.1.0",
+    api = "experimental-1",
+    description = "Show the branch in short Git status",
+    settings = {
+        "show_note": boolean("Explain changes to Git status", default = True),
+    },
+)
+
+def before_command(cmd):
+    if cmd.text == "git status --short":
+        return change("git status --short --branch")
+
+def after_command(cmd, result):
+    if cmd.changed and cmd.settings.show_note:
+        return note("Git status includes the branch")
+```
 
 A provider with an API key:
 
@@ -71,8 +93,13 @@ Declares the extension at the top of every file and what it adds to Rho.
 | `name` | text | The name people see. |
 | `version` | text | The extension's version, such as `0.1.0`. |
 | `api` | text | The extension API version this file is written for: `experimental-1`. |
-| `description` | text | Short one-sentence summary of what the extension does. |
-| `providers` | list of [`provider()`](#provider) | The model providers it adds. |
+| `description` | text, optional | Short one-sentence summary of what the extension does. |
+| `providers` | list of [`provider()`](#provider), optional | The model providers it adds. |
+| `runs` | list of text, optional | Programs this extension's functions may start with `run()`, by name; they run with your permissions, without asking first. |
+| `writes` | list of text, optional | Fallback folders `append_log()` may write to, such as `"~/.logs/projects"` or `"$LOG_HOME/projects"`; Rho uses the first whose base is set. |
+| `settings` | names, each with [`boolean()`](#boolean), [`number()`](#number), [`text()`](#text) or [`choice()`](#choice), optional | Dictionary of user-configurable settings keyed by name, read in callbacks as `cmd.settings.show_note`. |
+| `git_hosts` | fields as JSON, optional | Git hosts this extension connects to; see [Git host scripts](/integrations/forge-adapters#git-host-scripts). |
+| `env` | list of text, optional | Environment variable names passed from your login environment to declared programs; requires `git_hosts`. |
 
 ### `provider()`
 
@@ -187,7 +214,76 @@ Endpoint and parser for reading remaining plan quota.
 | `url` | text | HTTPS URL to fetch usage from; Rho attaches the user's credentials automatically. |
 | `read` | function | Function that takes the parsed JSON response and returns a list of `bar()` entries (use `None` for a bar that couldn't be read). |
 
+### `boolean()`
+
+Boolean setting (`True` or `False`).
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Short description explaining what the setting does. |
+| `default` | True or False | Default value used until the user overrides it; required. |
+
+### `number()`
+
+Whole number setting (signed 64-bit integer).
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Short description explaining what the setting does. |
+| `default` | whole number | Default value used until the user overrides it; required. |
+
+### `text()`
+
+Text setting.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `description` | text | Short description explaining what the setting does. |
+| `default` | text | Default value used until the user overrides it; required. |
+
+### `choice()`
+
+String setting limited to a fixed list of values.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `values` | list of text | Non-empty list of distinct string options to choose from, such as `["short", "full"]`. |
+| `description` | text | Short description explaining what the setting does. |
+| `default` | text | Default value used until the user overrides it; required. |
+
 ## In your functions
+
+### `change()`
+
+Returned by `before_command` to replace the command.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `text` | text | Replacement command text to run. |
+
+### `ask()`
+
+Returned by `guard_command` to require human approval.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `reason` | text | Explanation shown to the user alongside the command. |
+
+### `stop()`
+
+Returned by `guard_command` to block the command.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `reason` | text | Explanation shown to both the model and the user. |
+
+### `note()`
+
+Returned by `after_command` to add a note for the model.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `text` | text | Note text placed above the command result the model reads. |
 
 ### `bar()`
 
@@ -252,5 +348,14 @@ Where a request includes reasoning from earlier assistant messages.
 | --- | --- |
 | `PastThinking.REASONING_CONTENT` | In the message's `reasoning_content` field. |
 | `PastThinking.CONTENT` | In a `thinking` part at the start of the message's `content`, as on Mistral. |
+
+### `Shell`
+
+Shell running the command, available as `cmd.shell`.
+
+| Value | Meaning |
+| --- | --- |
+| `Shell.BASH` | Bash (Linux and macOS). |
+| `Shell.POWERSHELL` | PowerShell (Windows). |
 
 </div>

@@ -360,7 +360,7 @@ It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and 
 
 ### Change what an extension file can say
 
-The types in `crates/rho-script/src/language.rs` describe everything a provider's file can say. Their comments are the text of the [extension reference](/integrations/extension-reference), so write them for extension authors. After a change, write the JSON and the page again; a test fails while they're stale:
+The types in `crates/rho-script/src/language.rs` describe everything an extension's file can say. Their comments are the text of the [extension reference](/integrations/extension-reference), so write them for extension authors. After a change, write the JSON and the page again; a test fails while they're stale:
 
 ```bash
 cargo run -p rho-script --example extension_reference > crates/rho-script/reference/extensions.json

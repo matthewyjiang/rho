@@ -1,16 +1,22 @@
 //! What a script's functions can call.
-use std::{any::Any, cell::OnceCell, sync::Arc, time::Duration};
+use std::{
+    any::Any,
+    cell::OnceCell,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use anyhow::{bail, ensure, Context, Result};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use rho_sdk::CancellationToken;
+use rho_sdk::{tool::ToolTextFilter, CancellationToken};
+use serde_json::Map;
 use starlark::{
     any::ProvidesStaticType,
     environment::GlobalsBuilder,
     eval::Evaluator,
     starlark_module,
     values::{
-        list::UnpackList,
+        list::{ListRef, UnpackList},
         none::{NoneOr, NoneType},
         structs::AllocStruct,
         Heap, Value,
@@ -19,6 +25,7 @@ use starlark::{
 
 use crate::{
     json::{from_json_text, to_json_text},
+    language::{Ask, Change, Note, Stop},
     things::Thing,
     End, EngineLimits, Ran, Run, Runner, Unanswered,
 };
@@ -196,6 +203,82 @@ pub fn provider(builder: &mut GlobalsBuilder) {
     fn bar<'v>(#[starlark(kwargs)] fields: Value<'v>, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
         made::<crate::language::Bar>(fields, heap)
     }
+}
+
+/// What an `after_command` asked to log. It is only written once that
+/// returned.
+pub struct Log {
+    filter: Box<dyn ToolTextFilter>,
+    asked: OnceLock<(String, String)>,
+}
+
+impl Log {
+    /// One whose records hold text only as `filter` leaves it.
+    pub fn new(filter: impl ToolTextFilter + 'static) -> Self {
+        Self {
+            filter: Box::new(filter),
+            asked: OnceLock::new(),
+        }
+    }
+
+    /// The folder and the lines for it.
+    pub fn asked(&self) -> Option<&(String, String)> {
+        self.asked.get()
+    }
+}
+
+/// What the functions of a command extension can call.
+#[starlark_module]
+pub fn command(builder: &mut GlobalsBuilder) {
+    fn change<'v>(text: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        says::<Change>("text", text, heap)
+    }
+
+    fn ask<'v>(reason: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        says::<Ask>("reason", reason, heap)
+    }
+
+    fn stop<'v>(reason: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        says::<Stop>("reason", reason, heap)
+    }
+
+    fn note<'v>(text: &str, heap: Heap<'v>) -> anyhow::Result<Value<'v>> {
+        says::<Note>("text", text, heap)
+    }
+
+    fn append_log<'v>(
+        directory: &str,
+        records: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let log: &Log = state(eval).context("append_log needs after_command")?;
+        let mut text = String::new();
+        let limit = EngineLimits::default().max_heap_bytes;
+        for value in ListRef::from_value(records)
+            .context("expected a list of log records")?
+            .iter()
+        {
+            text.push_str(&to_json_text(
+                value,
+                limit.saturating_sub(text.len()),
+                Some(&*log.filter),
+            )?);
+            text.push('\n');
+        }
+        let first = log.asked.set((directory.to_owned(), text)).is_ok();
+        ensure!(first, "append_log takes all records in one call");
+        Ok(NoneType)
+    }
+}
+
+/// A thing of one text.
+fn says<'v, T: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    field: &str,
+    text: &str,
+    heap: Heap<'v>,
+) -> anyhow::Result<Value<'v>> {
+    let fields = Map::from_iter([(field.to_owned(), text.into())]);
+    Ok(heap.alloc(Thing::of::<T>().call(fields)?))
 }
 
 /// A thing that a script makes, once its fields are right.
