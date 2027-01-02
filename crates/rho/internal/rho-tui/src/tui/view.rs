@@ -14,10 +14,10 @@ use super::window::Side;
 #[cfg(test)]
 use super::ActiveFrame;
 use super::{
-    composer_chrome::ComposerDividerSlot,
     composer_pointer::lift_hovered_hit,
     conversation::{Header, Rows},
     first_run::HeaderHints,
+    message_box::Pieces,
     palette::PaletteFrame,
     pointer_map::{Hits, PointerMap, SessionHits},
     render::truncate_one_line,
@@ -209,7 +209,13 @@ impl App {
         if let Some(request) = &mut ctx.request {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
-        self.draw_composer(frame, surface, &mut ctx.composer, &mut ctx.palette);
+        self.draw_composer(
+            frame,
+            surface,
+            &ctx.message_box,
+            &mut ctx.composer,
+            &mut ctx.palette,
+        );
         let docks = if columns.covers_main() {
             Vec::new()
         } else {
@@ -452,13 +458,6 @@ impl App {
                 paint_rail_highlight(frame, rect, row, state);
             }
         }
-        if layout.top_divider.height > 0 {
-            frame.render_widget(
-                Paragraph::new(vec![self.divider_line(width, ComposerDividerSlot::Top)])
-                    .style(Style::default()),
-                layout.top_divider,
-            );
-        }
         rails
     }
 
@@ -466,6 +465,7 @@ impl App {
         &mut self,
         frame: &mut Frame<'_>,
         surface: DrawSurface<'_>,
+        message_box: &Pieces,
         composer: &mut ComposerFrame,
         palette: &mut PaletteFrame,
     ) {
@@ -478,25 +478,8 @@ impl App {
         } = surface;
         let start = layout.composer_start;
         self.retain_composer_window(composer, start..start + usize::from(layout.composer.height));
-        let composer_visible = std::mem::take(&mut composer.lines)
-            .into_iter()
-            .skip(layout.composer_start)
-            .take(layout.composer.height as usize)
-            .collect::<Vec<_>>();
-        frame.render_widget(
-            Paragraph::new(
-                std::mem::take(&mut palette.lines)
-                    .into_iter()
-                    .take(layout.commands.height as usize)
-                    .collect::<Vec<_>>(),
-            )
-            .style(Style::default()),
-            layout.commands,
-        );
-        frame.render_widget(
-            Paragraph::new(composer_visible).style(Style::default()),
-            layout.composer,
-        );
+        let lines = self.message_box_lines(message_box, layout, composer, palette);
+        frame.render_widget(Paragraph::new(lines), layout.message_box);
         // Hover is one pass over the painted rows, from the same hits clicks
         // resolve against, so renderers never know where the pointer is.
         lift_hovered_hit(
@@ -513,14 +496,7 @@ impl App {
             layout.composer_start,
             self.last_mouse_position,
         );
-        self.render_composer_images(frame, layout.composer, width, layout.composer_start);
-        if layout.bottom_divider.height > 0 {
-            frame.render_widget(
-                Paragraph::new(vec![self.divider_line(width, ComposerDividerSlot::Bottom)])
-                    .style(Style::default()),
-                layout.bottom_divider,
-            );
-        }
+        self.render_composer_images(frame, layout.attachments);
         let statusline_height = layout.statusline.height as usize;
         self.sync_statusline_hover(area, layout.statusline, width);
         for (index, line) in self
@@ -636,8 +612,8 @@ impl App {
             },
             &ctx.live_history.lines,
         );
-        let palette = ctx.palette;
-        let composer = ctx.composer;
+        let mut palette = ctx.palette;
+        let mut composer = ctx.composer;
         lines.resize(layout.history.height as usize, Line::default());
         if let Some(activity_rail) = layout.activity_rail {
             lines[activity_rail.y.saturating_sub(layout.history.y) as usize] =
@@ -671,25 +647,12 @@ impl App {
                     .take(height),
             );
         }
-        if layout.top_divider.height > 0 {
-            lines.push(self.divider_line(width, ComposerDividerSlot::Top));
-        }
-        lines.extend(
-            palette
-                .lines
-                .into_iter()
-                .take(layout.commands.height as usize),
-        );
-        lines.extend(
-            composer
-                .lines
-                .into_iter()
-                .skip(layout.composer_start)
-                .take(layout.composer.height as usize),
-        );
-        if layout.bottom_divider.height > 0 {
-            lines.push(self.divider_line(width, ComposerDividerSlot::Bottom));
-        }
+        lines.extend(self.message_box_lines(
+            &ctx.message_box,
+            &layout,
+            &mut composer,
+            &mut palette,
+        ));
         lines.extend(
             self.statusline_lines(width)
                 .iter()

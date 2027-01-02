@@ -79,14 +79,10 @@ impl App {
         else {
             return false;
         };
-        let Some(index) = attachment_target_at(
-            &attachments.layout,
-            layout.composer,
-            layout.composer_start,
-            column,
-            row,
-        )
-        .map(|target| target.attachment) else {
+        let Some(index) =
+            attachment_target_at(&attachments.layout, layout.attachments, column, row)
+                .map(|target| target.attachment)
+        else {
             return false;
         };
         // Removal reflows the row, so the next attachment's button can land

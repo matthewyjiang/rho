@@ -3,8 +3,8 @@ use ratatui::layout::Rect;
 
 use super::{
     bottom_chrome_heights, split_interactive_budget, terminal_meets_minimum,
-    visible_composer_start, BottomChrome, InteractiveBudget, ScreenLayout, StackedBand,
-    MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH,
+    visible_composer_start, InteractiveBudget, ScreenLayout, StackedBand, MIN_TERMINAL_HEIGHT,
+    MIN_TERMINAL_WIDTH,
 };
 
 /// Lay the stacked bands out below a fixed history panel, mirroring the
@@ -24,7 +24,8 @@ fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> Screen
     let pending_input = place(pending);
     let request_divider = place(0);
     let request = place(0);
-    let top_divider = place(1);
+    let message_box = place(3);
+    let inside = |top: u16, height: u16| Rect::new(0, message_box.y + top, WIDTH, height);
     ScreenLayout {
         history,
         history_content: history,
@@ -39,11 +40,11 @@ fn layout_with_band_heights(agents: u16, processes: u16, pending: u16) -> Screen
         request_divider,
         request,
         request_start: 0,
-        top_divider,
-        composer: place(1),
-        bottom_divider: place(1),
+        message_box,
+        commands: inside(/*top*/ 1, /*height*/ 0),
+        attachments: inside(/*top*/ 1, /*height*/ 0),
+        composer: inside(/*top*/ 1, /*height*/ 1),
         statusline: place(2),
-        commands: Rect::new(0, y, WIDTH, 0),
         composer_start: 0,
         history_len: 0,
     }
@@ -86,90 +87,23 @@ fn terminal_minimum_rejects_short_or_narrow_areas() {
 // Owner: pure layout
 #[test]
 fn bottom_chrome_keeps_composer_row_before_statusline() {
-    let cases = [
-        (
-            4usize,
-            2usize,
-            1usize,
-            0usize,
-            BottomChrome {
-                statusline_height: 2,
-                bottom_divider_height: 1,
-                command_height: 0,
-            },
-        ),
-        (
-            3,
-            2,
-            1,
-            0,
-            BottomChrome {
-                statusline_height: 2,
-                bottom_divider_height: 0,
-                command_height: 0,
-            },
-        ),
-        (
-            2,
-            2,
-            1,
-            0,
-            BottomChrome {
-                statusline_height: 1,
-                bottom_divider_height: 0,
-                command_height: 0,
-            },
-        ),
-        (
-            1,
-            2,
-            1,
-            0,
-            BottomChrome {
-                statusline_height: 0,
-                bottom_divider_height: 0,
-                command_height: 0,
-            },
-        ),
-        (
-            6,
-            2,
-            1,
-            3,
-            BottomChrome {
-                statusline_height: 2,
-                bottom_divider_height: 1,
-                command_height: 2,
-            },
-        ),
-        (
-            4,
-            2,
-            0,
-            0,
-            BottomChrome {
-                statusline_height: 2,
-                bottom_divider_height: 1,
-                command_height: 0,
-            },
-        ),
-    ];
-
-    for (height, desired_statusline, composer_lines, command_lines, expected) in cases {
+    // Height, statusline wanted, composer lines, rigid rows of the box; then
+    // what the statusline and those rows get.
+    for (height, desired_statusline, composer_lines, box_rows, expected) in [
+        (5, 2, 1, 2, (2, 2)),
+        (4, 2, 1, 2, (2, 1)),
+        (3, 2, 1, 2, (2, 0)),
+        (2, 2, 1, 2, (1, 0)),
+        (1, 2, 1, 2, (0, 0)),
+        (6, 2, 1, 5, (2, 3)),
+        (4, 2, 0, 1, (2, 1)),
+    ] {
+        let chrome = bottom_chrome_heights(height, desired_statusline, composer_lines, box_rows);
         assert_eq!(
-            bottom_chrome_heights(height, desired_statusline, composer_lines, command_lines),
+            (chrome.statusline_height, chrome.box_height),
             expected,
-            "height={height} statusline={desired_statusline} composer={composer_lines} commands={command_lines}"
+            "height={height} statusline={desired_statusline} composer={composer_lines} box={box_rows}"
         );
-        let reserved =
-            expected.statusline_height + expected.bottom_divider_height + expected.command_height;
-        let available_above = height.saturating_sub(reserved);
-        if composer_lines > 0 {
-            assert!(
-                available_above >= 1,
-                "composer lost its row at height={height}"
-            );
-        }
     }
 }
 

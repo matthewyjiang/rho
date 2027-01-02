@@ -85,3 +85,6 @@ pub use text::Text;
 
 mod pane;
 pub use pane::{Pane, PaneLook};
+
+mod part;
+pub use part::{Fit, Measured, Part, Piece, Spots};

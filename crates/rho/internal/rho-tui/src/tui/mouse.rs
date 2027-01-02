@@ -130,7 +130,7 @@ impl App {
         // A press on the message goes to it from the request above it.
         if kind == MouseEventKind::Down(MouseButton::Left)
             && self.input_ui.message_below_request()
-            && ctx.layout.composer.contains(Position { x: column, y: row })
+            && ctx.layout.message_contains(Position { x: column, y: row })
         {
             self.go_to_message();
         }

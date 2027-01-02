@@ -172,6 +172,7 @@ mod mcp_picker;
 mod mcp_resource;
 mod mcp_source;
 mod media_attach;
+mod message_box;
 mod message_history;
 mod message_queue;
 mod message_render;

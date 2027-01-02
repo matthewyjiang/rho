@@ -143,7 +143,7 @@ fn minimum_terminal_layout_keeps_composer_visible() {
         layout.composer.height
     );
     assert_eq!(layout.statusline.height, 2);
-    assert_eq!(layout.bottom_divider.height, 1);
+    assert_eq!(layout.message_box.bottom(), layout.composer.bottom() + 1);
 }
 
 #[test]

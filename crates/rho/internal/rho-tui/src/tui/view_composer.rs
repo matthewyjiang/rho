@@ -10,15 +10,12 @@ use ratatui::{
 use super::{
     approval::Page,
     approval_frame,
-    composer_chrome::ComposerDividerSlot,
     composer_layout::{content_width, prompt_width, PROMPT_PREFIX},
     composer_pointer::{ComposerChoice, ComposerHit},
     composer_vim::{normal_cursor, VimMode},
     conversation::Focus,
     copy_interaction::CopyHit,
-    display_width,
-    divider::{labeled_divider_line, DividerCaption},
-    file_picker,
+    display_width, file_picker,
     inline_choice::inline_choice_frame,
     inline_shell, input_frame,
     line_editor_view::{EditorViewport, EditorWindow},
@@ -26,7 +23,6 @@ use super::{
     login_presentation::login_composer_view,
     palette::{ActivePalette, PaletteFrame, PaletteRow},
     questionnaire_frame,
-    request_band::TO_MESSAGE,
     secret_ask::secret_ask_frame,
     setup_screen::SETUP_ESCAPE_VERB,
     styled_line,
@@ -150,71 +146,9 @@ impl App {
         }
     }
 
-    pub(super) fn divider_line(&self, width: usize, slot: ComposerDividerSlot) -> Line<'static> {
-        let width = width.max(1);
-        let style = match self.input_ui.composer() {
-            // The message's own rules, while the request above it has the
-            // keyboard.
-            _ if self.window.panel().is_some() || !self.chat.focus.on_composer() => {
-                Theme::input_prompt()
-            }
-            _ if self.input_ui.message_below_request() => Theme::dim(),
-            ComposerMode::Input => Theme::reasoning_input_border(self.info.runtime.reasoning),
-            ComposerMode::Picker(_)
-            | ComposerMode::Side
-            | ComposerMode::Questionnaire(_)
-            | ComposerMode::Approval(_)
-            | ComposerMode::SecretAsk(_)
-            | ComposerMode::InlineChoice(_) => Theme::input_prompt(),
-            ComposerMode::ProxyMonitor(_)
-            | ComposerMode::TextInput(_)
-            | ComposerMode::InteractivePending(_) => Theme::dim(),
-        };
-        let left = (slot == ComposerDividerSlot::Top)
-            .then(|| self.composer_mode_captions())
-            .and_then(|captions| {
-                let style = if self.input_ui.message_below_request() {
-                    Theme::input_prompt()
-                } else {
-                    style
-                };
-                DividerCaption::new(captions, style)
-            });
-        let calls = (slot == ComposerDividerSlot::Top)
-            .then(|| self.session_calls_caption())
-            .flatten();
-        let left = DividerCaption::joined(left, calls);
-        // Stay on the top rule in every composer mode so overlays do not hide
-        // the reviewer. Follow the rule color; warning only when no model.
-        let right = (slot == ComposerDividerSlot::Top)
-            .then(|| self.advisor_status())
-            .and_then(|status| {
-                DividerCaption::new(
-                    status.divider_labels(),
-                    if status.needs_model() {
-                        Theme::warning()
-                    } else {
-                        style
-                    },
-                )
-            });
-        let missing_hooks = (slot == ComposerDividerSlot::Top)
-            .then(|| self.missing_hooks_caption())
-            .flatten();
-        let right = DividerCaption::joined(missing_hooks, right);
-        labeled_divider_line(left, right, style, width)
-    }
-
     /// Longest-first left captions for the top rule: the vim mode, the
     /// shell mode, or both, while the free-text composer is showing.
-    fn composer_mode_captions(&self) -> Vec<String> {
-        if self.input_ui.message_below_request() {
-            return self
-                .tab_goes_to_message()
-                .then(|| TO_MESSAGE.to_owned())
-                .into_iter()
-                .collect();
-        }
+    pub(super) fn composer_mode_captions(&self) -> Vec<String> {
         if !self.message_focused() {
             return Vec::new();
         }
@@ -312,17 +246,13 @@ impl App {
         }
     }
 
-    /// The message box: its attachments, then its text.
+    /// The text of the message.
     fn message_frame(&self, width: usize) -> ComposerFrame {
         let focused_paste = self
             .focused_paste_segment()
             .map(|segment| segment.start..segment.end());
         let highlighted = self.input_ui.selection_range().or(focused_paste);
-        let mut lines = self.composer_attachment_lines(width);
-        let InputFrame {
-            lines: text_lines,
-            cursor,
-        } = input_frame(
+        let InputFrame { mut lines, cursor } = input_frame(
             self.input_ui.text(),
             if self.composer_vim_mode() == Some(VimMode::Normal) {
                 normal_cursor(self.input_ui.buffer())
@@ -332,8 +262,7 @@ impl App {
             content_width(width),
             highlighted,
         );
-        let mut text_lines = text_lines;
-        for (index, line) in text_lines.iter_mut().enumerate() {
+        for (index, line) in lines.iter_mut().enumerate() {
             line.spans.insert(
                 0,
                 if index == 0 {
@@ -344,7 +273,7 @@ impl App {
             );
         }
         if self.input_ui.text().is_empty() && self.input_ui.shell_mode().is_none() {
-            let row = &mut text_lines[0].spans;
+            let row = &mut lines[0].spans;
             if self.composer_shows_abort_hint() {
                 if self.esc_cancels_command() {
                     row.push(Span::styled("Esc cancel", Theme::dim()));
@@ -359,14 +288,11 @@ impl App {
                 row.push(Span::styled(hint, Theme::dim()));
             }
         }
-        lines.extend(text_lines);
         ComposerFrame::new(
             lines,
             Position {
                 x: (cursor.x + prompt_width() as u16).min(width.saturating_sub(1) as u16),
-                y: cursor
-                    .y
-                    .saturating_add(self.composer_attachment_row_count(width) as u16),
+                y: cursor.y,
             },
         )
     }

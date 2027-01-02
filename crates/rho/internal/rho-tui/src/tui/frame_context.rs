@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use super::{
     conversation::LiveHistory,
     history_cache::HistoryRenderSettings,
+    message_box::Pieces,
     palette::PaletteFrame,
     request_band::desired_rows,
     screen_layout::{interactive_chrome, ChromeRails, ScreenLayout},
@@ -19,6 +20,8 @@ use super::{
 pub(super) struct FrameContext {
     pub(super) width: usize,
     pub(super) composer: ComposerFrame,
+    /// What `layout.message_box` holds, from the top down.
+    pub(super) message_box: Pieces,
     /// An open request drawn above the composer, into `layout.request`.
     pub(super) request: Option<ComposerFrame>,
     /// Palette rows painted into `layout.commands`, with their pointer hits.
@@ -39,13 +42,15 @@ impl App {
         let width = area.width as usize;
         let height = area.height as usize;
         let composer = self.composer_frame(width, height);
-        let request = self.request_band_frame(width, height, composer.lines.len());
         let palette = self.command_suggestion_lines(width);
+        let message_box = self.measure_message_box(&composer, palette.lines.len(), width);
+        let message_rows = message_box.flexible();
+        let request = self.request_band_frame(width, height, message_rows);
         let chrome = interactive_chrome(ChromeRails {
             height,
             desired_statusline_height: self.statusline.height(),
-            composer_line_count: composer.lines.len(),
-            command_line_count: palette.lines.len(),
+            composer_line_count: message_rows,
+            box_rows: message_box.rigid(),
             message_rows_kept: usize::from(self.lets_request_wait()),
             desired_request: desired_rows(request.as_ref()),
             desired_pending: self.pending_input_height(),
@@ -69,11 +74,18 @@ impl App {
             .committed_len()
             .saturating_add(live_history.lines.len());
         self.reveal_surface_focus(&live_history, history_len, content_height, settings);
-        let layout =
-            self.build_screen_layout(area, history_len, &composer, request.as_ref(), chrome);
+        let (layout, message_box) = self.build_screen_layout(
+            area,
+            history_len,
+            &composer,
+            request.as_ref(),
+            message_box,
+            chrome,
+        );
         FrameContext {
             width,
             composer,
+            message_box,
             request,
             palette,
             settings,

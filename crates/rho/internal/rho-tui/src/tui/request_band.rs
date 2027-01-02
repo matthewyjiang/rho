@@ -81,7 +81,8 @@ impl App {
         if !self.input_ui.message_below_request() {
             return self.viewport_under_rails(height);
         }
-        viewport_beside(self.composer_frame(width, height).lines.len(), height)
+        let text_rows = self.composer_frame(width, height).lines.len();
+        viewport_beside(text_rows + self.attachment_rows(width), height)
     }
 
     /// A screen `height` rows high without those of the rails, which come
