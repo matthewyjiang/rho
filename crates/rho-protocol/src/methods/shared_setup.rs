@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, num::NonZeroU64};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{DaemonId, ModelSelection, SettingChange, SettingKey, SettingSpec};
+use super::{DaemonId, ModelSelection, SettingChange, SettingKey};
 
 /// Read this machine's values, even before sharing, and subscribe to [`SHARED_CHANGED`].
 pub const SHARED_GET: &str = "rho/shared/get";
@@ -76,28 +76,6 @@ impl SharedLocal {
     pub fn new(value: SharedValue, revision: Option<String>) -> Self {
         Self { value, revision }
     }
-}
-
-/// Whether ordered values would have the same effect with these defaults.
-/// Display only: a reset and an explicit default remain different choices.
-/// A setting of [`crate::ConfigSchemaAnswer::automatic`] has no default to
-/// compare a reset with, so there the two always differ.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): remove same_shared_effect; only the machine knows what a reset leaves an automatic setting at.
-pub fn same_shared_effect(a: &SharedValue, b: &SharedValue, specs: &[SettingSpec]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| match (a, b) {
-            (SettingChange::Set { key, value }, SettingChange::Reset { key: other })
-            | (SettingChange::Reset { key: other }, SettingChange::Set { key, value }) => {
-                key == other
-                    && specs
-                        .iter()
-                        .any(|s| s.key == *key && s.default.as_ref() == Some(value))
-            }
-            _ => a == b,
-        })
 }
 
 /// One change stamped once, wherever it is delivered. `item` is a setting
