@@ -243,7 +243,10 @@ async fn a_successful_tea_process_can_still_report_an_http_error() {
 async fn a_fork_and_an_unrelated_head_cannot_hide_the_newest_local_pull() {
     let mut other = candidate(/*number*/ 4, /*repo_id*/ 1);
     other["head"]["ref"] = "another".into();
-    let pulls = json!([other, candidate(3, 2), candidate(2, 1), candidate(1, 1)]);
+    let second = candidate(/*number*/ 3, /*repo_id*/ 2);
+    let third = candidate(/*number*/ 2, /*repo_id*/ 1);
+    let fourth = candidate(/*number*/ 1, /*repo_id*/ 1);
+    let pulls = json!([other, second, third, fourth]);
     let fixture = Fixture::codeberg().api(&page("open", 1), OK, &pulls);
     let Found::Pr(pr) = fixture.branch("a/b&c").await.unwrap() else {
         panic!("missing local pull")
@@ -277,7 +280,7 @@ async fn an_incomplete_open_search_cannot_fall_back_to_closed_or_missing() {
 // Owner: the Gitea script
 #[tokio::test]
 async fn the_default_branch_has_no_pull_request() {
-    let mut other = candidate(1, /*repo_id*/ 2);
+    let mut other = candidate(/*number*/ 1, /*repo_id*/ 2);
     other["base"]["repo"] = json!({"default_branch": "a/b&c"});
     let fixture = Fixture::codeberg().api(&page("open", 1), OK, &json!(vec![other; 50]));
     assert_eq!(fixture.branch("a/b&c").await.unwrap(), Found::None);
@@ -299,7 +302,7 @@ async fn a_quiet_pull_request_keeps_its_pace() {
     let fixture = Fixture::codeberg().api(
         "/repos/team/project/pulls/1",
         OK,
-        &candidate(1, /*repo_id*/ 1),
+        &candidate(/*number*/ 1, /*repo_id*/ 1),
     );
     let service = PullRequests::open(&fixture.home.path().join("state"), forges(&fixture.login));
     let inbox = service.inbox(&SessionId::new(), fixture.home.path());
