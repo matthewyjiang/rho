@@ -47,8 +47,8 @@ pub struct ForgeRegistry {
     login: Arc<UserLogin>,
     /// Asked before every answer, so an edit applies at once.
     config: Option<ReadForges>,
-    /// Asked too. Without it, the built-in scripts are on.
-    scripts: Option<ReadScripts>,
+    /// Asked too. The built-in scripts are on unless it says otherwise.
+    scripts: ReadScripts,
     /// The entries, as last read: each keeps where its program was found.
     entries: Mutex<Arc<Entries>>,
 }
@@ -60,6 +60,7 @@ struct Entries {
     scripts: Arc<Scripts>,
 }
 
+#[derive(Default)]
 struct Scripts {
     files: Vec<ScriptFile>,
     by_host: BTreeMap<String, (ScriptOrigin, Arc<dyn Forge>)>,
@@ -93,17 +94,19 @@ impl ForgeRegistry {
                 Arc::new(GitLabForge(Arc::clone(&login))) as Arc<dyn Forge>,
             ),
         ]);
+        // No script is loaded here: this may run on the main thread, whose
+        // stack is 1 MiB on Windows. The first answer loads them.
         let entries = Entries {
             config: ForgesConfig::default(),
             by_host: BTreeMap::new(),
-            scripts: Arc::new(Scripts::read(built_in(), &login)),
+            scripts: Arc::default(),
         };
         Self {
             gh,
             builtins,
             login,
             config: None,
-            scripts: None,
+            scripts: always(built_in()),
             entries: Mutex::new(Arc::new(entries)),
         }
     }
@@ -123,22 +126,20 @@ impl ForgeRegistry {
 
     /// This registry, with the hosts of the scripts `scripts` reads.
     pub fn with_scripts(self, scripts: ReadScripts) -> Self {
-        Self {
-            scripts: Some(scripts),
-            ..self
-        }
+        Self { scripts, ..self }
     }
 
     /// This registry with the entries the config has now, for one search that
     /// asks of many repositories: each answer of `self` reads the config.
     pub async fn as_of_now(&self) -> Self {
+        let entries = self.entries().await;
         Self {
             gh: Arc::clone(&self.gh),
             builtins: self.builtins.clone(),
             login: Arc::clone(&self.login),
             config: None,
-            scripts: None,
-            entries: Mutex::new(self.entries().await),
+            scripts: always(entries.scripts.files.clone()),
+            entries: Mutex::new(entries),
         }
     }
 
@@ -252,10 +253,7 @@ impl ForgeRegistry {
             Some(read) => Some(read().await),
             None => None,
         };
-        let scripts = match &self.scripts {
-            Some(read) => self.scripts_of(read().await).await,
-            None => None,
-        };
+        let scripts = self.scripts_of((self.scripts)().await).await;
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(config) = config.filter(|config| *config != entries.config) {
             *entries = Arc::new(entries.edited(config, &self.login));
@@ -279,7 +277,7 @@ impl ForgeRegistry {
             }
         }
         let login = Arc::clone(&self.login);
-        // A file's own statements may take a moment.
+        // A file's own statements may take a moment, and need stack.
         tokio::task::spawn_blocking(move || Arc::new(Scripts::read(files, &login)))
             .await
             .inspect_err(|error| tracing::warn!(%error, "could not load Git host scripts"))
@@ -292,7 +290,7 @@ impl ForgeRegistry {
         let entries = Entries {
             config: ForgesConfig::default(),
             by_host: BTreeMap::from([(host.to_owned(), forge)]),
-            scripts: Arc::new(Scripts::read(built_in(), &self.login)),
+            scripts: Arc::default(),
         };
         Self {
             entries: Mutex::new(Arc::new(entries)),
@@ -357,6 +355,11 @@ impl Scripts {
         }
         Self { files, by_host }
     }
+}
+
+/// Reads `files` each time.
+fn always(files: Vec<ScriptFile>) -> ReadScripts {
+    Box::new(move || Box::pin(std::future::ready(files.clone())))
 }
 
 /// Why nothing can be done on `host`, which no forge serves, for people.
