@@ -195,6 +195,27 @@ fn idle_key_event_text_is_inserted_without_paste_marker() {
     assert!(app.input_ui.paste_segments().is_empty());
 }
 
+// Covers: Enter right after quick typing adds a line instead of sending, though
+// a key between them says that nothing was pasted; or a tab in a paste that
+// comes as single keys lets the paste send.
+// Owner: paste burst timing, which a PTY cannot hold open.
+#[test]
+fn a_key_no_paste_has_ends_the_wait_for_enter() {
+    for (between, pasted) in [
+        (KeyCode::Up, false),
+        (KeyCode::Esc, false),
+        (KeyCode::Tab, true),
+    ] {
+        let mut app = test_app();
+        let now = Instant::now();
+        let mut press =
+            |code| app.handle_paste_burst_key_at(KeyEvent::new(code, KeyModifiers::NONE), now);
+        assert!(press(KeyCode::Char('a')) && press(KeyCode::Char('b')));
+        assert!(!press(between));
+        assert_eq!(press(KeyCode::Enter), pasted, "{between:?}");
+    }
+}
+
 #[test]
 fn single_character_fast_enter_is_buffered_as_paste() {
     let start = Instant::now();
