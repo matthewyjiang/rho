@@ -57,8 +57,7 @@ impl Update {
     }
 
     pub fn enabled(&self, root: &Root, grant: Option<&[u8]>) -> bool {
-        grant.and_then(|bytes| Grant::approved_digest(root.scope, bytes))
-            == Some(self.installed.script_digest)
+        grant.and_then(Grant::approved_digest) == Some(self.installed.script_digest)
     }
 
     pub fn comparison(self, root: &Root, grant: Option<&[u8]>, next: &Receipt) -> ExtensionUpdate {

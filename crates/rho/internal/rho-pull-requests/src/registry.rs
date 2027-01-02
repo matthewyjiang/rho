@@ -16,7 +16,7 @@ use super::{
     gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
     script::{
-        host::{HostScript, ScriptFile},
+        host::{built_in_for, HostScript, ScriptFile},
         ScriptForge,
     },
 };
@@ -353,6 +353,10 @@ impl Scripts {
 
 /// Why nothing can be done on `host`, which no forge serves, for people.
 pub(crate) fn no_forge(host: &str) -> String {
+    // One that is on would serve it.
+    if let Some((file, name)) = built_in_for(host) {
+        return format!("{name} is turned off, so Rho can't read pull requests on {host}. Turn it on in Settings → Git or run `rho extensions enable {file}`.");
+    }
     format!(
         "Nothing on this machine serves pull requests on {host}. If it is a GitHub Enterprise host, sign gh in to it with `gh auth login --hostname {host}`. For any other forge, add or turn on an extension for it."
     )

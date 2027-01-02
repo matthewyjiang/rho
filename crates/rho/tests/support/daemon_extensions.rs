@@ -125,47 +125,21 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
         fs::read_to_string(config).unwrap()
     );
     fs::write(config, &original).unwrap();
-    let user = sandbox.isolated.rho_home().join("extensions");
-    let project = sandbox.workspace.join(".rho/extensions");
+    let dir = sandbox.isolated.rho_home().join("extensions");
     let script = "extension(api='experimental-1',name='Demo',version='0.1.0',runs=['cargo'])\nfail('not during review')\n";
-    for dir in [&user, &project] {
-        fs::create_dir_all(dir).unwrap();
-        fs::write(dir.join("demo.star"), script).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    for file in ["demo.star", "other.star"] {
+        fs::write(dir.join(file), script).unwrap();
     }
-    let ambiguous = sandbox
-        .rho("fixed")
-        .args(["extensions", "enable", "demo", "--yes"])
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .unwrap();
-    assert!(!ambiguous.status.success());
-    let error = String::from_utf8(ambiguous.stderr).unwrap();
-    assert!(
-        error.contains("project/demo") && error.contains("user/demo"),
-        "{error}"
-    );
     let client = sandbox.start_daemon("fixed").await;
     let agent = sandbox.connect_as_agent().await;
-    let home = agent
-        .request::<ExtensionsList>(&ExtensionsListParams::new(/*workspace*/ None))
-        .await
-        .unwrap();
-    let own = home.entries.iter().filter(|entry| entry.path.is_some());
-    assert_eq!(own.count(), 1);
-    assert_eq!(home.entries[0].id, "user/demo");
-    assert_eq!(home.entries[0].display_name, "Demo");
-    let workspace = Some(sandbox.workspace.clone());
-    let params = ExtensionsListParams::new(workspace.clone());
+    let params = ExtensionsListParams {};
     let list = agent.request::<ExtensionsList>(&params).await.unwrap();
     let entry = &list.entries[0];
-    assert_eq!(entry.id, "project/demo");
-    assert_eq!(entry.display_name, "Demo (project/demo)");
+    assert_eq!(entry.id, "user/demo");
+    assert_eq!(entry.display_name, "Demo (demo)");
     assert_eq!(entry.status, Status::Disabled);
-    let approve = Set::enable(
-        workspace.clone(),
-        entry.id.clone(),
-        entry.revision.clone().unwrap(),
-    );
+    let approve = Set::enable(entry.id.clone(), entry.revision.clone().unwrap());
     let code = |err| match err {
         ClientError::Rpc { error, .. } => error.error_code().unwrap(),
         other => panic!("{other}"),
@@ -179,7 +153,7 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
         ),
         ErrorCode::CapabilityRequired
     );
-    let file = project.join("demo.star");
+    let file = dir.join("demo.star");
     fs::write(&file, format!("{script}# edited\n")).unwrap();
     assert_eq!(
         code(
@@ -209,7 +183,7 @@ async fn approvals_are_scoped_to_the_review_and_leave_config_alone() {
     );
     fs::write(&file, "broken(").unwrap();
     let disabled = client
-        .request::<ExtensionsSetEnabled>(&Set::disable(workspace, entry.id.clone()))
+        .request::<ExtensionsSetEnabled>(&Set::disable(entry.id.clone()))
         .await
         .unwrap();
     assert!(matches!(
@@ -262,7 +236,7 @@ async fn a_built_in_host_goes_off_and_on_at_once() {
 
     let id = "built-in/gitea".to_owned();
     let off = client
-        .request::<ExtensionsSetEnabled>(&Set::disable(/*workspace*/ None, id.clone()))
+        .request::<ExtensionsSetEnabled>(&Set::disable(id.clone()))
         .await
         .unwrap();
     let entry = off.entries.iter().find(|entry| entry.id == id).unwrap();
@@ -286,49 +260,17 @@ async fn a_built_in_host_goes_off_and_on_at_once() {
     }
 
     let listed = client
-        .request::<ExtensionsList>(&ExtensionsListParams::new(/*workspace*/ None))
+        .request::<ExtensionsList>(&ExtensionsListParams {})
         .await
         .unwrap();
     let entry = listed.entries.iter().find(|entry| entry.id == id).unwrap();
     let revision = entry.revision.clone().unwrap();
     client
-        .request::<ExtensionsSetEnabled>(&Set::enable(/*workspace*/ None, id, revision))
+        .request::<ExtensionsSetEnabled>(&Set::enable(id, revision))
         .await
         .unwrap();
     assert!(codeberg().await);
     assert_eq!(fs::read(&sandbox.isolated.config_path).unwrap(), config);
-}
-
-// Covers: losing a project directory must not hide user approvals.
-// Owner: extension inventory on the wire.
-#[tokio::test]
-async fn user_inventory_survives_a_missing_workspace() {
-    use rho_protocol::{
-        methods::{ExtensionsList, ExtensionsSetEnabled},
-        ExtensionStatus, ExtensionsListParams, ExtensionsSetEnabledParams,
-    };
-    let sandbox = Sandbox::new();
-    let dir = sandbox.isolated.rho_home().join("extensions");
-    fs::create_dir_all(&dir).unwrap();
-    let source = "extension(api='experimental-1',name='User',version='0.1.0')\n";
-    fs::write(dir.join("demo.star"), source).unwrap();
-    let client = sandbox.start_daemon("fixed").await;
-    let workspace = Some(sandbox.workspace.join("pruned"));
-    let list = client
-        .request::<ExtensionsList>(&ExtensionsListParams::new(workspace.clone()))
-        .await
-        .unwrap();
-    let entry = &list.entries[0];
-    assert_eq!(entry.id, "user/demo");
-    let approved = client
-        .request::<ExtensionsSetEnabled>(&ExtensionsSetEnabledParams::enable(
-            workspace,
-            entry.id.clone(),
-            entry.revision.clone().unwrap(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(approved.entries[0].status, ExtensionStatus::Enabled);
 }
 
 // Covers: a user symlink to a non-Unicode path breaks the entire JSON response.
@@ -353,15 +295,15 @@ async fn a_non_unicode_target_does_not_break_the_inventory() {
     symlink(target, dir.join("linked.star")).unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let list = client
-        .request::<ExtensionsList>(&ExtensionsListParams::default())
+        .request::<ExtensionsList>(&ExtensionsListParams {})
         .await
         .unwrap();
     assert_eq!(list.entries[0].id, "user/linked");
 }
 
 // Covers: an edit must not use stale settings, change approvals or config.toml,
-// erase a removed setting, or reach another project's copy of the same script.
-// Owner: workspace-scoped setting edits over the daemon socket.
+// erase a removed setting, or reach another copy of the same script.
+// Owner: setting edits over the daemon socket.
 #[tokio::test]
 async fn setting_edits_only_change_the_reviewed_override_file() {
     use rho_protocol::{
@@ -376,16 +318,15 @@ async fn setting_edits_only_change_the_reviewed_override_file() {
         fs::read_to_string(config).unwrap()
     );
     fs::write(config, &original).unwrap();
-    let other = sandbox.isolated.path().join("other");
-    for root in [&sandbox.workspace, &other] {
-        let dir = root.join(".rho/extensions/demo");
+    for name in ["demo", "other"] {
+        let dir = sandbox.isolated.rho_home().join("extensions").join(name);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("extension.star"),r#"extension(api="experimental-1",name="Demo",version="0.1.0",settings=[setting(name="style",type="string",default="short",choices=["short","full"],description="Output format")])
 fail("must not evaluate during settings review")
 "#).unwrap();
     }
     let client = sandbox.start_daemon("fixed").await;
-    let params = ExtensionsListParams::new(Some(sandbox.workspace.clone()));
+    let params = ExtensionsListParams {};
     let list = client.request::<ExtensionsList>(&params).await.unwrap();
     let entry = &list.entries[0];
     let settings = entry.settings.as_ref().unwrap();
@@ -395,11 +336,10 @@ fail("must not evaluate during settings review")
             .rho_home()
             .canonicalize()
             .unwrap()
-            .join("state/extensions/project")
+            .join("state/extensions/user/demo")
     ));
     let edit = |revision: &str, value: Option<&str>| {
         Set::new(
-            params.workspace.clone(),
             entry.id.clone(),
             revision.into(),
             "style".into(),
@@ -409,10 +349,10 @@ fail("must not evaluate during settings review")
     let set = edit(&settings.revision, Some("full"));
     let agent = sandbox.connect_as_agent().await;
     assert!(agent.request::<ExtensionsSetSetting>(&set).await.is_err());
-    let mut wrong_project = set.clone();
-    wrong_project.workspace = Some(other);
+    let mut wrong_copy = set.clone();
+    wrong_copy.id = "user/other".into();
     assert!(client
-        .request::<ExtensionsSetSetting>(&wrong_project)
+        .request::<ExtensionsSetSetting>(&wrong_copy)
         .await
         .is_err());
     assert!(!settings.path.exists());

@@ -173,7 +173,7 @@ impl TextInput {
         match &self.target {
             TextInputTarget::Machines { .. }
             | TextInputTarget::Extension {
-                edit: super::extensions::Input::Source { .. },
+                edit: super::extensions::Input::Source,
                 ..
             } => "Enter continue",
             TextInputTarget::SetupModel(_)
@@ -219,7 +219,7 @@ pub(super) fn text_input_frame(input: &TextInput, width: usize) -> ComposerFrame
         }
         TextInputTarget::Machines { .. } => ("enter ", "  "),
         TextInputTarget::Extension {
-            edit: super::extensions::Input::Source { .. },
+            edit: super::extensions::Input::Source,
             ..
         } => ("", super::composer_chrome::FOOTER_SEPARATOR),
         TextInputTarget::Extension { .. } => ("edit ", super::composer_chrome::FOOTER_SEPARATOR),

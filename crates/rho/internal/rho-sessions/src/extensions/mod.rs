@@ -54,10 +54,10 @@ pub(crate) static AUTHORING_SKILL: LazyLock<String> = LazyLock::new(|| {
     .concat()
 });
 
-pub(crate) fn for_session(cwd: &Path, secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
+pub(crate) fn for_session(secrets: SecretFilter) -> Option<Arc<dyn CommandHooks>> {
     match rho_other_agents::paths::rho_dir() {
         Ok(home) => Some(Arc::new(Extensions {
-            files: inventory::Active::new(&home, cwd),
+            files: inventory::Active::new(&home),
             secrets,
         })),
         Err(error) => {
@@ -141,7 +141,7 @@ impl Source {
         let Some(grant) = inventory::grant_bytes(&self.entry.grant)? else {
             return Ok(None);
         };
-        let approved = grant::Grant::approved_digest(self.entry.scope, &grant);
+        let approved = grant::Grant::approved_digest(&grant);
         if let Some(expected) = self.entry.guard {
             anyhow::ensure!(
                 approved == Some(expected) && digest == expected,

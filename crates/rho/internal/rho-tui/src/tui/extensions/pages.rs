@@ -21,15 +21,7 @@ pub(super) const WARNING: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum Page {
     Pending(Uuid),
-    List {
-        workspace: Option<PathBuf>,
-        project: Option<PathBuf>,
-        entries: Arc<[ExtensionEntry]>,
-    },
-    Scope {
-        workspace: Option<PathBuf>,
-        source: String,
-    },
+    List(Arc<[ExtensionEntry]>),
     Packages(rho_protocol::ExtensionsPrepareParams),
     Review(Box<install::Apply>),
     Manage(Selected),
@@ -42,7 +34,6 @@ pub(in crate::tui) enum Page {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) struct Selected {
-    pub(super) workspace: Option<PathBuf>,
     pub(super) entry: Arc<ExtensionEntry>,
     pub(super) filter: String,
 }
@@ -147,23 +138,15 @@ impl Action {
     }
 }
 
-fn is_built_in(entry: &ExtensionEntry) -> bool {
-    entry.origin == ExtensionOrigin::BuiltIn
-}
-
 pub(super) fn has_actions(entry: &ExtensionEntry) -> bool {
-    entry.install.is_some() || settings::has_page(entry) || is_built_in(entry)
+    entry.install.is_some() || settings::has_page(entry)
 }
 
-pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse) -> UiPicker {
-    let entries = response.entries;
+pub(super) fn list(response: ExtensionsListResponse) -> UiPicker {
+    let mut entries = response.entries;
+    // What ships with Rho shows where it's used.
+    entries.retain(|entry| entry.origin != ExtensionOrigin::BuiltIn);
     let row = |item: &ExtensionEntry| PickerItem {
-        section: match item.origin {
-            ExtensionOrigin::User => Some("User".into()),
-            ExtensionOrigin::Project => Some("Project".into()),
-            ExtensionOrigin::BuiltIn => Some("Built in".into()),
-            _ => None,
-        },
         selection_verb: Some(if has_actions(item) {
             "open"
         } else {
@@ -176,23 +159,17 @@ pub(super) fn list(workspace: Option<PathBuf>, response: ExtensionsListResponse)
             item.id.clone(),
         )
     };
-    let (built_in, own): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| is_built_in(entry));
-    let mut items: Vec<_> = own.into_iter().map(row).collect();
+    let mut items: Vec<_> = entries.iter().map(row).collect();
     items.push(PickerItem {
         selection_verb: Some("add"),
         detail: items.is_empty().then(|| "Extensions are small scripts that adjust shell commands or add notes for the model.".into()),
         ..PickerItem::new("Add extension…".into(), ADD.into())
     });
-    items.extend(built_in.into_iter().map(row));
     overlay(
         "extensions",
         "Extensions",
         items,
-        Page::List {
-            workspace,
-            project: response.project,
-            entries: entries.into(),
-        },
+        Page::List(entries.into()),
     )
 }
 
@@ -413,7 +390,7 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
     blocks.push(DetailBlock::Rule);
     let mut fields = vec![DetailField::new(
         "Name in commands",
-        entry.id.escape_debug().to_string(),
+        entry.name().escape_debug().to_string(),
         DetailTone::Normal,
     )];
     if let Some(path) = &entry.path {
@@ -422,11 +399,6 @@ fn details(entry: &ExtensionEntry) -> DetailSheet {
             path.to_string_lossy().escape_debug().to_string(),
             DetailTone::Normal,
         ));
-    }
-    if is_built_in(entry) {
-        blocks.push(DetailBlock::Muted(rho_sessions::extensions::replace_hint(
-            &entry.id,
-        )));
     }
     if let Some(definition) = &entry.definition {
         fields.push(DetailField::new(

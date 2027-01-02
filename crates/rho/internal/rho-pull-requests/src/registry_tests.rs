@@ -203,7 +203,7 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
 
 // Covers: which of two files answers for a host, the person's own before a
 // built-in one and `[forges]` before both, and a script turned off or on
-// counting at once.
+// counting at once, with the way to turn it on again.
 // Owner: forge registry
 #[tokio::test]
 async fn the_scripts_that_are_on_serve_their_hosts() {
@@ -237,6 +237,12 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     *entries.lock().unwrap() = ForgesConfig::default();
     on.lock().unwrap().clear();
     assert_eq!(source("codeberg.org").await, None);
+    let way_back = no_forge("codeberg.org");
+    assert!(
+        way_back.starts_with("Gitea and Codeberg is turned off")
+            && way_back.contains("`rho extensions enable gitea`"),
+        "{way_back}"
+    );
     assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
 }
 

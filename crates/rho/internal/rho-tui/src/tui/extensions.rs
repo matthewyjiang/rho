@@ -37,7 +37,7 @@ pub(super) struct Change {
 impl Change {
     pub(super) fn revoke(self) -> Self {
         Self {
-            params: ExtensionsSetEnabledParams::disable(self.params.workspace, self.params.id),
+            params: ExtensionsSetEnabledParams::disable(self.params.id),
             ..self
         }
     }
@@ -121,8 +121,7 @@ impl Request {
 
 impl App {
     pub(super) fn open_extensions(&mut self) {
-        let workspace = self.info.session.daemon.workspace().to_owned();
-        self.request_extensions(Request::List(ExtensionsListParams::new(Some(workspace))));
+        self.request_extensions(Request::List(ExtensionsListParams::default()));
     }
 
     pub(super) fn change_extension(&mut self, change: Change) {
@@ -193,13 +192,13 @@ impl App {
                 if !open {
                     return;
                 }
-                let mut picker = pages::list(apply.params.request.workspace, response);
+                let mut picker = pages::list(response);
                 Self::restore_picker_position(&mut picker, &apply.id, String::new());
                 picker
             }
-            Request::List(params) => {
+            Request::List(_) => {
                 self.set_status_quiet("Extensions");
-                pages::list(params.workspace, response)
+                pages::list(response)
             }
             Request::Setting(edit) => {
                 let verb = if edit.params.value.is_some() {
@@ -219,7 +218,7 @@ impl App {
                 if !open {
                     return;
                 }
-                let mut picker = pages::list(change.params.workspace, response);
+                let mut picker = pages::list(response);
                 Self::restore_picker_position(&mut picker, &change.params.id, change.filter);
                 picker
             }
@@ -233,19 +232,8 @@ impl App {
         };
         let selected = match page {
             Page::Pending(_) => return Ok(()),
-            Page::List {
-                workspace, project, ..
-            } if value == pages::ADD => {
-                self.open_extension_source(workspace, project);
-                return Ok(());
-            }
-            Page::Scope { workspace, source } => {
-                let origin = match value {
-                    "user" => rho_protocol::ExtensionOrigin::User,
-                    "project" => rho_protocol::ExtensionOrigin::Project,
-                    _ => return Ok(()),
-                };
-                self.prepare_add(workspace, source, origin);
+            Page::List(_) if value == pages::ADD => {
+                self.open_extension_source();
                 return Ok(());
             }
             Page::Packages(mut params) => {
@@ -263,14 +251,11 @@ impl App {
                 }
                 return Ok(());
             }
-            Page::List {
-                workspace, entries, ..
-            } => {
+            Page::List(entries) => {
                 let Some(entry) = entries.iter().find(|item| item.id == value) else {
                     return Ok(());
                 };
                 let selected = pages::Selected {
-                    workspace,
                     entry: entry.clone().into(),
                     filter: picker.filter.clone(),
                 };
@@ -288,8 +273,7 @@ impl App {
                     rho_protocol::ExtensionAction::Remove { id }
                 };
                 self.request_extensions(Request::Prepare(ExtensionsPrepareParams::new(
-                    selected.workspace,
-                    action,
+                    /*workspace*/ None, action,
                 )));
                 return Ok(());
             }
@@ -309,11 +293,7 @@ impl App {
                 return Ok(());
             }
         };
-        let pages::Selected {
-            workspace,
-            entry,
-            filter,
-        } = selected;
+        let pages::Selected { entry, filter } = selected;
         let name = entry.display_name.escape_debug().to_string();
         match pages::Action::for_entry(&entry) {
             pages::Action::Close => {
@@ -323,7 +303,7 @@ impl App {
             pages::Action::Disable => self.change_extension(Change {
                 name,
                 filter,
-                params: ExtensionsSetEnabledParams::disable(workspace, entry.id.clone()),
+                params: ExtensionsSetEnabledParams::disable(entry.id.clone()),
             }),
             pages::Action::Enable | pages::Action::Review => {
                 let (Some(revision), Some(definition)) = (&entry.revision, &entry.definition)
@@ -334,11 +314,7 @@ impl App {
                 let change = Change {
                     name,
                     filter,
-                    params: ExtensionsSetEnabledParams::enable(
-                        workspace,
-                        entry.id.clone(),
-                        revision.clone(),
-                    ),
+                    params: ExtensionsSetEnabledParams::enable(entry.id.clone(), revision.clone()),
                 };
                 self.open_choice_over_picker(
                     choice,

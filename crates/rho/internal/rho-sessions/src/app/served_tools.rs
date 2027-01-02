@@ -380,8 +380,7 @@ impl ToolsSetup {
                 subagent_pool,
                 environment.clone(),
             ));
-        options.command_hooks =
-            crate::extensions::for_session(&cwd, environment.secrets_view().filter());
+        options.command_hooks = crate::extensions::for_session(environment.secrets_view().filter());
         let mut set = AppToolSet::new(session_host, &config, diagnostics, options);
         if let Some(report) = &report {
             set.add_bundle(report_to_starter_bundle(report.clone()));

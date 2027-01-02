@@ -10,7 +10,7 @@ use rho_protocol::{
     methods::ForgeSource,
 };
 use rho_script::{
-    declaration::{data, fields, functions},
+    declaration::{data, fields, functions, literal},
     Argument, AstModule, End, Question, Run, Script, Unanswered,
 };
 use serde::Serialize;
@@ -109,6 +109,24 @@ pub(crate) fn built_in() -> Vec<ScriptFile> {
         from: ForgeSource::BuiltIn,
     };
     BUILT_IN.map(file).into()
+}
+
+/// The built-in script that connects `host`, by file name and the name people
+/// read.
+pub(crate) fn built_in_for(host: &str) -> Option<(&'static str, String)> {
+    BUILT_IN.iter().find_map(|(file, source)| {
+        let ast = rho_script::parse(file, (*source).to_owned()).ok()?;
+        let (hosts, _) = declared_hosts(&ast).ok()?;
+        let name = fields(&ast)
+            .ok()?
+            .into_iter()
+            .find(|(key, _)| *key == "name")?;
+        let name = literal(name.1).ok()?.to_owned();
+        hosts
+            .iter()
+            .any(|named| named == host)
+            .then_some((*file, name))
+    })
 }
 
 /// The hosts `ast` connects and the variables its programs get, if its

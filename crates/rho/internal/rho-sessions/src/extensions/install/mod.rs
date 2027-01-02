@@ -72,9 +72,7 @@ pub fn prepare(params: ExtensionsPrepareParams) -> Result<ExtensionsPrepareRespo
 
 pub fn apply_install(params: ExtensionsApplyParams) -> Result<ExtensionsListResponse> {
     match resolve(&params.request, Some(&params.revision))? {
-        ExtensionsPrepareResponse::Review { .. } => {
-            management::list(params.request.workspace.as_deref())
-        }
+        ExtensionsPrepareResponse::Review { .. } => management::list(),
         _ => bail!("choose an extension from the repository first"),
     }
 }
@@ -83,46 +81,32 @@ fn resolve(
     request: &ExtensionsPrepareParams,
     confirmation: Option<&str>,
 ) -> Result<ExtensionsPrepareResponse> {
-    let workspace = management::workspace_dir(request.workspace.as_deref())?;
-    let roots = Roots::new(&rho_other_agents::paths::rho_dir()?, workspace)?;
-    let (scope, name, package) = match &request.action {
+    let root = &Roots::new(&rho_other_agents::paths::rho_dir()?)?.own;
+    let (name, package) = match &request.action {
         ExtensionAction::Add {
             source,
             path,
             git_ref,
-            origin,
         } => {
-            let scope = match origin {
-                ExtensionOrigin::User => Scope::User,
-                ExtensionOrigin::Project => Scope::Project,
-                _ => bail!("unsupported extension location"),
-            };
+            let workspace = request.workspace.as_deref();
             match source::resolve(workspace, source, path.as_deref(), git_ref.as_deref())? {
                 Resolved::Select(names) => return Ok(ExtensionsPrepareResponse::Select { names }),
-                Resolved::Package(package) => (scope, package.name.clone(), Some(package)),
+                Resolved::Package(package) => (package.name.clone(), Some(package)),
             }
         }
         ExtensionAction::Remove { id } | ExtensionAction::Update { id } => {
-            let (prefix, name) = id
-                .split_once('/')
-                .context("expected an extension ID like user/<name> or project/<name>")?;
-            let scope = match prefix {
-                "user" => Scope::User,
-                "project" => Scope::Project,
-                "built-in" => {
-                    bail!(
-                        "{name} comes with Rho and updates with it; you can only turn it on or off"
-                    )
-                }
-                _ => bail!("unsupported extension location"),
-            };
-            (scope, name.to_owned(), None)
+            match id.split_once('/') {
+                Some(("user", name)) => (name.to_owned(), None),
+                Some(("built-in", name)) => bail!(
+                    "{name} comes with Rho and updates with it; you can only turn it on or off"
+                ),
+                _ => bail!("unknown extension {id:?}"),
+            }
         }
         _ => bail!("unsupported extension action"),
     };
     ensure!(source::valid_name(&name), "expected a plain extension name");
-    let root = roots.for_scope(scope)?;
-    let id = format!("{}/{name}", scope.prefix());
+    let id = format!("{}/{name}", root.scope.prefix());
     checked_parent(root)?;
     let action = match package {
         Some(package) => Action::Add(package),
@@ -157,7 +141,7 @@ fn resolve(
     };
     let destination = record.layout.destination(&root.dir, &name);
     if !matches!(action, Action::Remove) {
-        check_approved_links(roots.for_scope(Scope::User)?, &destination)?;
+        check_approved_links(root, &destination)?;
     }
     let settings = root.settings(&name);
     let kept = (matches!(action, Action::Remove) && settings.try_exists()?).then_some(settings);
@@ -197,11 +181,7 @@ fn resolve(
 }
 
 fn checked_parent(root: &Root) -> Result<&Path> {
-    // In a project both .rho and extensions can be supplied by a checkout.
-    let parent = root
-        .dir
-        .parent()
-        .context("expected an absolute workspace directory")?;
+    let parent = root.dir.parent().context("expected an extensions folder")?;
     for dir in [parent, &root.dir] {
         ensure!(
             !dir.is_symlink(),
@@ -267,13 +247,13 @@ fn managed(root: &Root, name: &str, verb: &str) -> Result<Receipt> {
     })
 }
 
-// A dangling user link can point into the new package, even in a project.
+// A dangling link can point into the new package.
 // It has its own approval; revoking only the destination would revive it.
-fn check_approved_links(user: &Root, destination: &Path) -> Result<()> {
-    if !user.dir.try_exists()? {
+fn check_approved_links(root: &Root, destination: &Path) -> Result<()> {
+    if !root.dir.try_exists()? {
         return Ok(());
     }
-    for item in fs::read_dir(&user.dir)? {
+    for item in fs::read_dir(&root.dir)? {
         let path = item?.path();
         let script = path.join("extension.star");
         let link = if path.is_symlink() {
@@ -292,7 +272,7 @@ fn check_approved_links(user: &Root, destination: &Path) -> Result<()> {
             .flatten()
             .filter_map(|n| n.to_str())
         {
-            if user.grant(name).is_file() {
+            if root.grant(name).is_file() {
                 ensure!(target.is_ok(), "turn off or remove the broken extension link at {path:?} before adding extensions");
                 bail!(
                     "turn off or remove the extension link at {path:?} before updating its target"

@@ -10,16 +10,6 @@ use std::{
 const PROGRAM_WARNING: &str =
     "Declared programs run with your permissions, without asking first. They are not sandboxed.";
 
-fn scope(id: &str) -> &'static str {
-    if id.starts_with("project/") {
-        "only this project"
-    } else if id.starts_with("built-in/") {
-        "comes with Rho"
-    } else {
-        "all projects"
-    }
-}
-
 fn plain(value: &str) -> String {
     let mut text = String::new();
     for ch in value.chars() {
@@ -46,14 +36,12 @@ pub(super) fn overview(out: &mut impl Write, entry: &Entry) -> io::Result<()> {
             "changed since you enabled it"
         }
     };
-    // A project's declaration can contain terminal controls or fake prompt lines.
+    // A declaration can contain terminal controls or fake prompt lines.
     let (title, name) = (entry.title(), entry.name());
-    write!(
-        out,
-        "{} ({status}) · {}",
-        title.escape_debug(),
-        scope(&entry.id)
-    )?;
+    write!(out, "{} ({status})", title.escape_debug())?;
+    if entry.location().is_none() {
+        write!(out, " · comes with Rho")?;
+    }
     let declared = entry.definition.as_ref().map(|script| &script.name);
     if declared.is_some_and(|declared| declared.to_lowercase() != name.to_lowercase()) {
         write!(out, " · {} in commands", name.escape_debug())?;
@@ -165,12 +153,7 @@ pub(super) fn review(
     if let Some(old) = old.filter(|old| old.version != current.version) {
         write!(out, "{} → ", old.version.escape_debug())?;
     }
-    writeln!(
-        out,
-        "{} ({})",
-        current.version.escape_debug(),
-        scope(&preview.id)
-    )?;
+    writeln!(out, "{}", current.version.escape_debug())?;
     if old.is_some_and(|old| {
         old.guard == current.guard
             && old.git_hosts == current.git_hosts
