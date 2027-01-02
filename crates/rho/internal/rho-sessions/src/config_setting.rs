@@ -309,13 +309,21 @@ pub fn unknown_keys<S>(
             .map(|leaf| [in_table, &[leaf.to_owned()][..]].concat())
             .into_iter()
             .filter(|leaf| settings.iter().any(|setting| setting.owns(leaf)));
-        let meant = settings
+        let known: Vec<Vec<String>> = settings
             .iter()
             .map(|setting| setting.key())
             .chain(tables.iter().copied())
             .map(|key| key.split('.').map(str::to_owned).collect())
             .chain(leaves)
-            .find(|known: &Vec<String>| is_slip(&path, known));
+            .collect();
+        // `[model]` is no slip of `[models]`: both are known.
+        let right = (0..=path.len())
+            .rev()
+            .find(|&len| known.iter().any(|key| key.starts_with(&path[..len])))
+            .unwrap_or(0);
+        let meant = known
+            .iter()
+            .find(|key| key.starts_with(&path[..right]) && is_slip(&path, key));
         let name = format!("unknown key `{}`", path.join("."));
         let path = path.iter().map(String::as_str).collect::<Vec<_>>();
         match meant {
