@@ -139,3 +139,101 @@ x-api-key: <minimax-api-key>
 => Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
 Model(OutputDelta("hello"))
 {"kind":"InvalidResponse","message":"the provider connection ended before the answer was complete","detail":"stream ended before message_stop","retryable":true,"retry_after":null,"status":null}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Off) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 274
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"disabled"},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Minimal) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":1024},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Low) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":2048},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Medium) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(High) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Xhigh) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}
+
+== minimax/minimax-api-key MiniMax-M3 Thinking(Max) ==
+POST https://api.minimax.io/anthropic/v1/messages
+accept: */*
+anthropic-version: 2023-06-01
+content-length: 294
+content-type: application/json
+host: api.minimax.io
+x-api-key: <minimax-api-key>
+{"model":"MiniMax-M3","max_tokens":4096,"system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"hello","cache_control":{"type":"ephemeral"}}]}],"thinking":{"type":"enabled","budget_tokens":3072},"stream":true}
+=> Model(Usage(ModelUsage { input_tokens: Some(2), output_tokens: None, cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(2), context_window: None, cost_usd_micros: None }))
+Model(OutputDelta("hello"))
+Model(Usage(ModelUsage { input_tokens: None, output_tokens: Some(3), cache_read_tokens: None, cache_write_tokens: None, total_tokens: Some(3), context_window: None, cost_usd_micros: None }))
+{"assistant":[{"Text":"hello"}]}

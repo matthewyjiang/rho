@@ -243,7 +243,10 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
         "ollama" if index == 0 => cases.push(StreamError),
         _ => {}
     }
-    if matches!(name, "anthropic" | "openai" | "google" | "kimi-code") {
+    if matches!(
+        name,
+        "anthropic" | "openai" | "google" | "kimi-code" | "poolside" | "minimax"
+    ) {
         cases.extend(ReasoningLevel::ALL.map(Thinking));
     }
     let mut rows: Vec<_> = cases
@@ -252,6 +255,21 @@ fn cases(name: &str, index: usize) -> Vec<(&'static str, Format, Case)> {
         .collect();
     if name == "google" {
         rows.extend(ReasoningLevel::ALL.map(|l| ("gemini-3.1-flash-lite", format, Thinking(l))));
+    }
+    if name == "qwen-token-plan" {
+        // Qwen sends an effort only for levels the catalog lists.
+        let id = "qwen3-max";
+        write_cached_model_metadata_for_tests(
+            name,
+            id,
+            &ModelMetadata {
+                supported_reasoning_levels: Some(vec![ReasoningLevel::Low, ReasoningLevel::High]),
+                reasoning_capabilities_known: true,
+                reasoning_metadata_complete: true,
+                ..Default::default()
+            },
+        );
+        rows.extend(ReasoningLevel::ALL.map(|l| (id, format, Thinking(l))));
     }
     if matches!(name, "opencode" | "opencode-go") {
         for (id, npm, adapter) in [
