@@ -1,6 +1,6 @@
 use super::super::{
     CatalogReasoningPolicy, OpenAiCompatibleApi, ProviderAuthKind, ProviderModelSource,
-    ProviderRuntime, UnknownEffortPolicy,
+    ProviderRuntime,
 };
 use super::{
     custom_openai_compatible_provider, custom_openai_compatible_providers,
@@ -84,10 +84,6 @@ fn install_custom_providers_makes_openai_compatible_hosts() {
     );
     assert!(!composer.is_keyless());
     assert!(composer.has_none_auth());
-    assert_eq!(
-        composer.unknown_effort(),
-        UnknownEffortPolicy::SendRequested
-    );
     assert!(matches!(
         composer.default_auth().auth_kind,
         ProviderAuthKind::None

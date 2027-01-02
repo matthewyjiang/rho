@@ -132,11 +132,11 @@ fn chat_completions_sends_prompt_cache_key_only_where_dialect_declares_it() {
     let messages = [Message::user_text("hello")];
     for (dialect, prompt_cache_key, expected) in [
         (
-            OpenAiCompatibleDialect::Standard,
+            OpenAiCompatibleDialect::PLAIN,
             Some("rho:session-1"),
             Some("rho:session-1"),
         ),
-        (OpenAiCompatibleDialect::Standard, None, None),
+        (OpenAiCompatibleDialect::PLAIN, None, None),
         (OpenAiCompatibleDialect::Custom, Some("rho:session-1"), None),
     ] {
         let provider = OpenAiCompatibleProvider::new(
@@ -326,7 +326,7 @@ fn ollama_cloud_metadata_drives_top_level_reasoning_effort() {
         crate::reqwest_client(),
         "ollama-cloud",
         "glm-5.2".into(),
-        OpenAiCompatibleDialect::Standard,
+        OpenAiCompatibleDialect::PLAIN,
         CompatibleAuth::ApiKey("secret".into()),
         "https://ollama.com/v1".into(),
     );
@@ -459,11 +459,15 @@ fn standard_request_reasoning_effort(
     provider: &'static str,
     reasoning_level: crate::reasoning::ReasoningLevel,
 ) -> Option<String> {
+    let dialect = match crate::provider::provider_descriptor(provider).map(|it| it.runtime) {
+        Some(crate::provider::ProviderRuntime::OpenAiCompatible { dialect, .. }) => dialect,
+        _ => OpenAiCompatibleDialect::Custom,
+    };
     let client = OpenAiCompatibleProvider::new(
         crate::reqwest_client(),
         provider,
         "unlisted-local".into(),
-        OpenAiCompatibleDialect::Standard,
+        dialect,
         CompatibleAuth::None,
         "http://127.0.0.1:11434/v1".into(),
     );
@@ -495,7 +499,7 @@ fn request_body(
     reasoning_level: crate::reasoning::ReasoningLevel,
 ) -> serde_json::Value {
     let provider_name = match dialect {
-        OpenAiCompatibleDialect::Standard => "standard",
+        OpenAiCompatibleDialect::PLAIN => "standard",
         OpenAiCompatibleDialect::Custom => "composer",
         OpenAiCompatibleDialect::Declared { .. } => "declared",
     };
@@ -778,7 +782,7 @@ async fn standard_dialect_streams_without_auth_or_usage() {
         crate::reqwest_client(),
         "ollama",
         "qwen3-coder".into(),
-        OpenAiCompatibleDialect::Standard,
+        builtin_dialect("ollama"),
         CompatibleAuth::None,
         api_base,
     );
@@ -845,7 +849,7 @@ async fn standard_dialect_converts_tool_calls_and_http_errors() {
         crate::reqwest_client(),
         "ollama",
         "qwen3-coder".into(),
-        OpenAiCompatibleDialect::Standard,
+        OpenAiCompatibleDialect::PLAIN,
         CompatibleAuth::None,
         api_base,
     );

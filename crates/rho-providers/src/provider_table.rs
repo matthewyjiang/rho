@@ -5,97 +5,14 @@
 //! arms across the crate.
 
 use super::{
-    AuthMode, CatalogConstruction, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec,
-    OpenAiCompatibleApi, OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor,
-    ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, AWS_BEDROCK_API_KEY_ACCOUNT,
-    CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT, OLLAMA_API_BASE,
-    OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
-    OPENAI_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    AuthMode, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec, OpenAiCompatibleApi,
+    OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor, ProviderModelRefreshKind,
+    ProviderModelSource, ProviderRuntime, AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT,
+    GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT,
+    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
-use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
 pub(super) const IN_RUST: &[ProviderDescriptor] = &[
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Standard,
-            default_api_base: OLLAMA_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "ollama",
-        display_name: "Ollama",
-        auth_modes: &[
-        AuthMode {
-            id: "none",
-            login_label: "No authentication required",
-            auth_kind: ProviderAuthKind::None,
-        },
-        AuthMode {
-            id: "ollama-api-key",
-            login_label: "Ollama API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "RHO_OLLAMA_API_KEY",
-            account: OLLAMA_API_KEY_ACCOUNT,
-            entry_label: "Ollama API key",
-            missing_message: "missing Ollama API key; run /login ollama in the TUI or set RHO_OLLAMA_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::Ollama),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "ollama",
-        // Same OpenAI-compatible API as Ollama Cloud: reasoning_effort including "none".
-        // Local models are often missing from models.dev. Unknown models still send
-        // effort, constrained to Ollama's accepted values (low/medium/high/max/none).
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::OffAsNone,
-        default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::OpenAiCompatible {
-            dialect: OpenAiCompatibleDialect::Standard,
-            default_api_base: OLLAMA_CLOUD_API_BASE,
-            catalog_construction: CatalogConstruction::Runtime,
-        },
-        name: "ollama-cloud",
-        display_name: "Ollama Cloud",
-        auth_modes: &[
-        AuthMode {
-            id: "ollama-cloud-api-key",
-            login_label: "Ollama Cloud API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "OLLAMA_API_KEY",
-            account: OLLAMA_CLOUD_API_KEY_ACCOUNT,
-            entry_label: "Ollama Cloud API key",
-            missing_message: "missing Ollama Cloud API key; run /login ollama-cloud in the TUI or set OLLAMA_API_KEY as a CI/dev override",
-        },
-        },
-        AuthMode {
-            id: "ollama-cloud-device",
-            login_label: "Ollama Cloud device key",
-            auth_kind: ProviderAuthKind::OllamaDeviceKey {
-                missing_message: "not signed in to the Ollama Cloud device key; run /login ollama-cloud in the TUI and choose Device Key",
-            },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::OpenAiCompatible),
-        model_id_codec: ModelIdCodec::Plain,
-        // models.dev catalogs cloud models under `ollama-cloud`, not `ollama`.
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "ollama-cloud",
-        // Ollama's OpenAI-compatible API accepts reasoning_effort including "none".
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::OffAsNone,
-        default_model: None,
-    },
     ProviderDescriptor {
         runtime: ProviderRuntime::OpenAi {
             auth_mode: OpenAiRuntimeAuth::ApiKey,

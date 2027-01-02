@@ -23,6 +23,7 @@ pub(crate) static THINGS: LazyLock<Vec<Thing>> = LazyLock::new(|| {
         Thing::of::<BrowserKey>(),
         Thing::of::<Account>(),
         Thing::of::<AccountKey>(),
+        Thing::of::<DeviceKey>(),
         Thing::of::<Level>().first("level"),
         Thing::of::<Effort>(),
         Thing::of::<ListedThinking>(),
@@ -67,6 +68,9 @@ pub struct Provider {
     pub name: Option<String>,
     /// API request format the provider expects.
     pub format: Format,
+    /// Set to `True` for a self-hosted server that lists models like Ollama; `/login` then asks for its address, makes the key optional, and treats usage as free.
+    #[serde(default)]
+    pub local: bool,
     /// Set to `True` when models use different API formats; Rho checks models.dev per model and falls back to `format`.
     #[serde(default)]
     pub formats_by_model: bool,
@@ -215,6 +219,9 @@ pub struct Effort {
     /// Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `"*"` matches all models.
     #[serde(default)]
     pub send_unknown: Vec<String>,
+    /// Reasoning levels the provider accepts for models unlisted on models.dev; Rho sends the closest match.
+    #[serde(default)]
+    pub unknown_levels: Vec<ReasoningLevel>,
 }
 
 impl Effort {
@@ -258,6 +265,8 @@ pub enum Login {
     BrowserKey(BrowserKey),
     /// Sign in with an account by entering a short code on a web page.
     Account(Account),
+    /// Sign in by approving this computer's own key in the browser.
+    DeviceKey(DeviceKey),
 }
 
 /// Sign-in using an API key pasted by the user or read from an environment variable.
@@ -323,6 +332,14 @@ pub struct AccountKey {
     pub headers: BTreeMap<String, String>,
     /// Lifetime of each exchanged API key, in seconds.
     pub lasts: u32,
+}
+
+/// Sign-in using a local key stored on the machine that signs each request, as Ollama does.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename = "device_key", deny_unknown_fields)]
+pub struct DeviceKey {
+    /// URL of the page where users approve the key.
+    pub connect: String,
 }
 
 /// Reads reasoning capabilities from the provider's model list and fills in whether reasoning can be turned off when the list omits it.

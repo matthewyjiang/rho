@@ -492,7 +492,7 @@ fn intern(
         openai_compatible_api: api,
         // A borrowed catalog row is the host's vocabulary: Off is selectable
         // only where it advertises `none` (gpt-oss rejects it). Models with no
-        // row still send the selected level; see `unknown_effort`.
+        // row still send the selected level.
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
     }));

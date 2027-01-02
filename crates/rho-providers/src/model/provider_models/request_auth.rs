@@ -51,11 +51,11 @@ pub(super) async fn load(
             crate::auth::account_token::ensure_fresh(client, store, sign_in, &mut tokens).await?;
             Ok(ModelRequestAuth::Bearer(tokens.access_token))
         }
-        ProviderAuthKind::OllamaDeviceKey { missing_message } => {
-            Ok(ModelRequestAuth::OllamaDevice(
-                crate::auth::provider_credentials::load_ollama_device_key(store, missing_message)?,
-            ))
-        }
+        ProviderAuthKind::OllamaDeviceKey {
+            missing_message, ..
+        } => Ok(ModelRequestAuth::OllamaDevice(
+            crate::auth::provider_credentials::load_ollama_device_key(store, missing_message)?,
+        )),
         ProviderAuthKind::Command {
             provider,
             missing_message,

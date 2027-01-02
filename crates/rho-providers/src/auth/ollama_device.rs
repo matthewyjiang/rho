@@ -30,7 +30,6 @@ const DEFAULT_PRIVATE_KEY_NAME: &str = "id_ed25519";
 const DEFAULT_PUBLIC_KEY_NAME: &str = "id_ed25519.pub";
 const OPENSSH_PEM_BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
 const OPENSSH_PEM_END: &str = "-----END OPENSSH PRIVATE KEY-----";
-const CONNECT_BASE: &str = "https://ollama.com/connect";
 
 /// Owned Ed25519 material used to sign Ollama Cloud requests.
 #[derive(Clone)]
@@ -131,10 +130,10 @@ impl OllamaDeviceKey {
     }
 
     /// Builds the browser connect URL used by `ollama signin`.
-    pub fn connect_url(&self) -> Result<String, OllamaDeviceError> {
+    pub fn connect_url(&self, page: &str) -> Result<String, OllamaDeviceError> {
         let encoded_key =
             general_purpose::URL_SAFE_NO_PAD.encode(self.public_key_openssh.as_bytes());
-        let mut url = url::Url::parse(CONNECT_BASE)
+        let mut url = url::Url::parse(page)
             .map_err(|error| OllamaDeviceError::InvalidKey(error.to_string()))?;
         url.query_pairs_mut()
             .append_pair("name", &device_name())
@@ -202,9 +201,10 @@ pub struct OllamaDeviceLogin {
 /// callback to the client.
 pub async fn start_ollama_device_login(
     store: &dyn CredentialStore,
+    connect_page: &str,
 ) -> Result<OllamaDeviceLogin, OllamaDeviceError> {
     let key = OllamaDeviceKey::load_or_create_default(store)?;
-    let connect_url = key.connect_url()?;
+    let connect_url = key.connect_url(connect_page)?;
     Ok(OllamaDeviceLogin { connect_url })
 }
 

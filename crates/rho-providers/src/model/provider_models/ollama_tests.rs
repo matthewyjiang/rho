@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     model::{ReasoningCapabilities, ReasoningLevelSet},
-    provider::OLLAMA_UNKNOWN_REASONING_LEVELS,
+    provider,
     reasoning::ReasoningLevel,
 };
 
@@ -45,7 +45,10 @@ fn native_root_strips_a_trailing_v1_segment() {
 #[test]
 fn thinking_capability_maps_to_ollama_effort_levels() {
     let expected_levels = ReasoningCapabilities::Levels(ReasoningLevelSet::new(
-        OLLAMA_UNKNOWN_REASONING_LEVELS.to_vec(),
+        provider::provider_descriptor("ollama")
+            .unwrap()
+            .unknown_levels()
+            .unwrap(),
     ));
     let cases: [(Option<&[&str]>, ReasoningCapabilities); 4] = [
         (None, ReasoningCapabilities::Unknown),
@@ -67,7 +70,10 @@ fn thinking_capability_maps_to_ollama_effort_levels() {
                 .collect::<Vec<_>>()
         });
         assert_eq!(
-            reasoning_capabilities_from(owned.as_deref()),
+            reasoning_capabilities_from(
+                provider::provider_descriptor("ollama").unwrap(),
+                owned.as_deref(),
+            ),
             expected,
             "{input:?}"
         );
