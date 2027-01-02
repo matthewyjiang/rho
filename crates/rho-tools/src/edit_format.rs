@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// Hosts that import this type (or the `apply_patch` / `str_replace` modules) must
 /// depend on a published `rho-agent-tools` version that exports them. Bump this
 /// crate together with those consumers when the public edit surface changes so
-/// crates.io package verification path-patches the unpublished cut.
+/// crates.io package verification takes the unpublished cut from the workspace.
 ///
 /// Config identity, selector label, and model-facing tool name share one
 /// vocabulary per format: `apply_patch` exposes `apply_patch`, and

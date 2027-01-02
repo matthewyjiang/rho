@@ -1,8 +1,8 @@
 # Dependabot version updates. Commit prefixes keep PR titles Conventional
 # Commits compliant (see AGENTS.md); `build`/`ci` do not trigger release-please.
 #
-# fixtures/downstream and fixtures/publish-boundary are intentionally not
-# tracked: they are test fixtures with pinned lockfiles, not shipped code.
+# fixtures/downstream is intentionally not tracked: it is a test fixture with a
+# pinned lockfile, not shipped code.
 version: 2
 
 updates:

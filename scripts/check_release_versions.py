@@ -3,10 +3,10 @@
 
 Cargo may sit exactly one unpublished patch, minor, or major ahead of the Release
 Please manifest, or on a pre-release of that next version such as `3.0.0-alpha.dev`
-on an integration branch. Publish dry-run path-patches unpublished versions so a new public
-API can land before the next tag. The manifest must stay on the last tagged version;
-if it is pre-bumped without a tag, Release Please loses the baseline and can
-rewrite history as a false major.
+on an integration branch. The publish dry run takes unpublished versions from the
+checkout, so a new public API can land before the next tag. The manifest must stay
+on the last tagged version; if it is pre-bumped without a tag, Release Please loses
+the baseline and can rewrite history as a false major.
 """
 
 from __future__ import annotations

@@ -9,7 +9,8 @@
 # A rerun finishes what is left: versions that are already on crates.io are kept.
 #
 # scripts/crate_publish_prep.py asks crates.io. It tells "not published" from
-# "no answer", which stops this script, and picks the path patches for dry runs.
+# "no answer", which stops this script, and names the dependencies that a dry run
+# takes from this checkout.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -169,7 +170,7 @@ upload_crate() {
 publish_crate() {
   local name="$1"
   local version="$2"
-  local answer flags
+  local answer unpublished dependency
   local validation_flags=()
 
   # Exact crate versions are immutable on crates.io. Skip packaging work when
@@ -182,10 +183,10 @@ publish_crate() {
   fi
 
   if [[ "$dry_run" == true ]]; then
-    flags="$(python3 "$prep" --print-cargo-config "$name")" || exit 1
-    if [[ -n "$flags" ]]; then
-      mapfile -t validation_flags <<<"$flags"
-    fi
+    unpublished="$(python3 "$prep" --unpublished-dependencies "$name")" || exit 1
+    for dependency in $unpublished; do
+      validation_flags+=(-p "$dependency")
+    done
   else
     python3 "$prep" --wait-for-dependencies "$name" || exit 1
   fi
