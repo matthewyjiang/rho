@@ -36,11 +36,20 @@ fn listed(root: &Path, cwd: &Path) -> SessionSummary {
 }
 
 /// Asks for `asked` as session [`ID`]'s mark; `None` clears it.
-fn mark(root: &Path, cwd: &Path, asked: Option<NewMark>) -> MarkChange {
-    change_mark(root, &workspace_key(cwd), ID, |before, now| {
-        asked.map(|mark| mark.at(before.as_ref(), now))
+fn mark(root: &Path, cwd: &Path, asked: Option<NewMark>) -> Change {
+    arrange(root, &workspace_key(cwd), ID, |before, now| match asked {
+        Some(mark) => mark.on(before, now),
+        None => Arranged {
+            mark: None,
+            ..before
+        },
     })
     .unwrap()
+}
+
+/// A session marked `mark` that nobody moved.
+fn unmoved(mark: Option<SessionMark>) -> Arranged {
+    Arranged { mark, place: None }
 }
 
 // Covers: a mark is saved with the session and listed with it; setting,
@@ -58,7 +67,7 @@ fn a_mark_is_listed_and_leaves_the_rest_of_the_session_as_it_was() {
     let saved = listed(root, cwd);
 
     let done = mark(root, cwd, Some(NewMark::Done));
-    let Some(SessionMark::Done { at }) = done.after else {
+    let Some(SessionMark::Done { at }) = done.after.mark else {
         panic!("the session is marked done, not {:?}", done.after);
     };
     let marked = listed(root, cwd);
@@ -98,68 +107,56 @@ fn a_mark_is_listed_and_leaves_the_rest_of_the_session_as_it_was() {
         (
             (SAVED_AT, None, true),
             (
-                None,
+                unmoved(None),
                 SessionSummary {
-                    mark: done.after.clone(),
+                    mark: done.after.mark.clone(),
                     ..saved
                 }
             ),
-            MarkChange {
+            Change {
                 before: done.after,
-                after: snooze.clone(),
+                after: unmoved(snooze.clone()),
             },
             SessionSummary {
                 mark: snooze.clone(),
                 ..later.clone()
             },
-            MarkChange {
-                before: snooze,
-                after: None,
+            Change {
+                before: unmoved(snooze),
+                after: unmoved(None),
             },
             later,
         )
     );
 }
 
-// Covers: moving a pinned session taken for pinning it again, which puts it
-// on top for an older client; and one pinned again after the person put it
-// away going back to its old place instead of on top.
+// Covers: a pinned session's place that an earlier Rho saved in its mark lost
+// as this one reads the session, or as it marks it; and, once it keeps the
+// place beside the mark, a later move by that earlier Rho, which still saves
+// it in the mark, passed over for the place from before.
 // Owner: session store.
 #[test]
-fn a_moved_session_stays_pinned_since_then_until_it_is_pinned_anew() {
+fn a_place_an_earlier_rho_saved_in_the_mark_is_the_sessions() {
     let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (root, cwd) = (root.path(), cwd.path());
     save(root, cwd, SAVED_AT, &["first"]);
     listed(root, cwd);
-    let place = Some(Place::since(SAVED_AT, ID));
-    let long_pinned = SessionMark::Pinned {
-        at: SAVED_AT,
-        place: None,
-    };
-    change_mark(root, &workspace_key(cwd), ID, |_, _| Some(long_pinned)).unwrap();
+    let mut places = Vec::new();
+    let mut expected = Vec::new();
 
-    let moved = NewMark::Pinned {
-        place: place.clone(),
-    };
-    mark(root, cwd, Some(moved));
-    let after_move = listed(root, cwd).mark;
-    mark(root, cwd, Some(NewMark::Done));
-    mark(root, cwd, Some(NewMark::Pinned { place: None }));
-    let Some(SessionMark::Pinned { at, place: anew }) = listed(root, cwd).mark else {
-        panic!("the session is pinned");
-    };
+    for at in [SAVED_AT, SAVED_AT + 60] {
+        let place = Place::since(at, ID);
+        let earlier = serde_json::json!({"kind": "pinned", "at": SAVED_AT, "place": place});
+        (open_index(root).unwrap().lock().unwrap())
+            .execute("update sessions set mark = ?1", [earlier.to_string()])
+            .unwrap();
+        places.push(listed(root, cwd).place);
+        mark(root, cwd, Some(NewMark::Done));
+        places.push(listed(root, cwd).place);
+        expected.extend([Some(place.clone()), Some(place)]);
+    }
 
-    assert_eq!(
-        (after_move, at > SAVED_AT, anew),
-        (
-            Some(SessionMark::Pinned {
-                at: SAVED_AT,
-                place
-            }),
-            true,
-            None
-        )
-    );
+    assert_eq!(places, expected);
 }
 
 // Covers: a session nothing is saved under has no mark to change, which
@@ -170,7 +167,7 @@ fn a_missing_session_has_no_mark_to_change() {
     let (root, cwd) = (root.path(), cwd.path());
     save(root, cwd, SAVED_AT, &["first"]);
 
-    let missing = change_mark(root, &workspace_key(cwd), "no-such-session", |_, _| None)
+    let missing = arrange(root, &workspace_key(cwd), "no-such-session", |it, _| it)
         .map_err(|error| error.is::<NoSessionFound>());
 
     assert_eq!(missing.map(|_| ()), Err(true));
@@ -228,12 +225,7 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
     // (mark, last turn moved at, put away, done)
     let cases = [
         (None, SAVED_AT, false, false),
-        (
-            Some(NewMark::Pinned { place: None }),
-            SAVED_AT,
-            false,
-            false,
-        ),
+        (Some(NewMark::Pinned), SAVED_AT, false, false),
         (Some(NewMark::Snoozed { until: later }), later, true, false),
         (
             Some(NewMark::Snoozed { until: SAVED_AT }),
@@ -266,7 +258,9 @@ fn a_mark_is_read_while_a_save_is_under_way() {
     let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     save(root.path(), cwd.path(), SAVED_AT, &["prompt"]);
     listed(root.path(), cwd.path());
-    let made = mark(root.path(), cwd.path(), Some(NewMark::Done)).after;
+    let made = mark(root.path(), cwd.path(), Some(NewMark::Done))
+        .after
+        .mark;
     assert!(made.is_some());
 
     let index = open_index(root.path()).unwrap();
@@ -293,10 +287,7 @@ fn a_finished_session_shows_as_done_unless_the_person_set_it_apart() {
     const ACTIVE_AT: u64 = 1_030;
     let finished = Some(1_000_500);
     let done = Some(Done { at: ACTIVE_AT });
-    let pinned = Some(Pinned {
-        at: 900,
-        place: Some(Place::since(900, ID)),
-    });
+    let pinned = Some(Pinned { at: 900 });
     let cases = [
         (None, done.clone()),
         (Some(Done { at: 900 }), done.clone()),

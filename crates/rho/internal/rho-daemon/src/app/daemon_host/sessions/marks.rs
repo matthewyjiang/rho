@@ -1,5 +1,5 @@
-//! Session marks over the socket (`rho/session/mark`), and the `done` the
-//! daemon shows for a session whose work is over.
+//! Session marks and places over the socket (`rho/session/mark`,
+//! `rho/session/place`), and the `done` the daemon shows for a session whose work is over.
 //!
 //! The mark a person sets is saved with the session, beside its title (see
 //! `rho_sessions::session`'s `mark`), so it needs no loaded session. The daemon
@@ -44,7 +44,7 @@ use rho_sessions::{
         starter_report::{ReportKind, StarterReport},
         unix_ms,
     },
-    session::{NewMark, Session as StoredSession, SessionMark},
+    session::{Arranged, NewMark, Session as StoredSession, SessionMark},
 };
 
 impl Sessions {
@@ -115,16 +115,42 @@ impl Sessions {
         };
         let (rho_home, saved) = (self.rho_home.clone(), id.clone());
         let change = store_blocking("save the session's mark", move || {
-            let mark = |before: Option<_>, now| asked.map(|mark| mark.at(before.as_ref(), now));
-            StoredSession::change_mark_of(&rho_home, saved.as_str(), mark)
+            StoredSession::arrange(&rho_home, saved.as_str(), |before, now| match asked {
+                Some(mark) => mark.on(before, now),
+                None => Arranged {
+                    mark: None,
+                    ..before
+                },
+            })
         });
         let change = change.await?.ok_or_else(|| not_found(id))?;
         if change.before != change.after {
-            self.tell_mark(id, change.after.clone());
+            self.tell_mark(id, change.after.mark.clone());
         }
         Ok(wire::SessionMarkResponse::new(
-            change.after.map(mark_to_wire),
+            change.after.mark.map(mark_to_wire),
         ))
+    }
+
+    /// Saves where a person put a session. Its clients hear of the move as of
+    /// a change to its mark, which has them list the sessions again.
+    pub(in crate::app::daemon_host) async fn place(
+        &self,
+        params: wire::SessionPlaceParams,
+    ) -> Result<wire::SessionPlaceResponse, RpcError> {
+        let id = parse_session(&params.session)?;
+        let (rho_home, saved) = (self.rho_home.clone(), id.clone());
+        let change = store_blocking("save the session's place", move || {
+            StoredSession::arrange(&rho_home, saved.as_str(), |before, _| Arranged {
+                place: Some(params.place),
+                ..before
+            })
+        });
+        let change = change.await?.ok_or_else(|| not_found(&id))?;
+        if change.before != change.after {
+            self.tell_shown(&id, self.finished_at(&id)).await;
+        }
+        Ok(wire::SessionPlaceResponse::default())
     }
 
     /// When session `id`'s work was over, in unix milliseconds, if it is.
@@ -427,16 +453,17 @@ pub(super) fn lists_changed() {
 }
 
 /// The mark `rho/session/mark` asks for, which the store stamps.
-/// Only a pinned session has a place.
+/// It takes a place only with a pin: [`Sessions::place`] moves any session.
 fn new_mark(
     mark: Option<wire::NewSessionMark>,
     place: Option<wire::Place>,
 ) -> Result<Option<NewMark>, RpcError> {
     let refuse = |why: &str| Err(RpcError::new(ErrorCode::InvalidParams, why));
     let mark = match (mark, place) {
-        (Some(wire::NewSessionMark::Pinned), place) => NewMark::Pinned { place },
+        (Some(wire::NewSessionMark::Pinned), None) => NewMark::Pinned,
+        (Some(wire::NewSessionMark::Pinned), Some(place)) => NewMark::PinnedAt(place),
         (_, Some(_)) => {
-            return refuse("only a pinned session has a place: send `place` with the mark `pinned`")
+            return refuse("this call takes a `place` only with the mark `pinned`: move the session with rho/session/place")
         }
         (None, None) => return Ok(None),
         (Some(wire::NewSessionMark::Done), None) => NewMark::Done,
@@ -449,13 +476,12 @@ fn new_mark(
     Ok(Some(mark))
 }
 
-/// `mark` as `rho/session/list_detailed` and `mark_changed` send it, which
-/// leaves out a pinned session's place.
+/// `mark` as `rho/session/list_detailed` and `mark_changed` send it.
 pub(super) fn mark_to_wire(mark: SessionMark) -> wire::SessionMark {
     match mark {
         SessionMark::Done { at } => wire::SessionMark::Done { at },
         SessionMark::Snoozed { until } => wire::SessionMark::Snoozed { until },
-        SessionMark::Pinned { at, .. } => wire::SessionMark::Pinned { at },
+        SessionMark::Pinned { at } => wire::SessionMark::Pinned { at },
         SessionMark::Kept { at } => wire::SessionMark::Kept { at },
     }
 }

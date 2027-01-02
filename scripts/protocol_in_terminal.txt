@@ -270,6 +270,7 @@ rho/session/mcp/resource tui
 rho/session/new tui
 rho/session/observe no: the TUI attaches instead
 rho/session/owned no: /attach and the agent rail list a session's subagents
+rho/session/place gap: putting a session where you want it in the list
 rho/session/processes tui
 # The terminal doesn't send about (reactions and replies in a bot's chat).
 rho/session/prompt tui

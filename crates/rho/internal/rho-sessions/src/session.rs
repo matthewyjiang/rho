@@ -94,7 +94,7 @@ pub use engine_change::{HandedOff, TurnEngine};
 pub use id_match::SavedInManyWorkspaces;
 pub use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
-pub use mark::{NewMark, SessionMark};
+pub use mark::{Arranged, NewMark, SessionMark};
 pub use persistence::{discord_line, discord_writer, NoSessionFound};
 pub(crate) use snapshot_delta::SnapshotReplay;
 pub use title::TitleRejected;
@@ -145,6 +145,9 @@ pub struct SessionSummary {
     /// How a person has marked the session, if they have. Kept in the
     /// index alone: a summary read from the transcript has none.
     pub mark: Option<SessionMark>,
+    /// Where a person put the session among the others, if they moved it.
+    /// Kept as [`Self::mark`] is.
+    pub place: Option<rho_protocol::Place>,
 }
 
 /// Which host created a session, recorded on its header when its file is

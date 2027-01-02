@@ -13,7 +13,7 @@ use super::persistence::{
     workspace_key,
 };
 use super::{
-    Session, SessionEngine, SessionIndexRecord, SessionMark, SessionOrigin, SessionProvenance,
+    Arranged, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
 };
 
@@ -300,6 +300,7 @@ pub(super) fn record_created(
             started_by: provenance.started_by,
             runs_on: engine.and_then(SessionEngine::runtime),
             mark: None,
+            place: None,
         },
         file_size,
         file_mtime,
@@ -755,7 +756,7 @@ pub(super) fn remove_sessions(session_root: &Path, sessions: &[IndexKey]) -> any
 
 /// The columns [`summary_from_row`] reads, in its order.
 const SUMMARY_COLUMNS: &str = "id, path, cwd, created_at, updated_at, message_count, title,
-    first_user_message, last_user_message, added_dirs, origin, agent_starter, mark";
+    first_user_message, last_user_message, added_dirs, origin, agent_starter, mark, place";
 
 fn summary_from_row(
     spelling: &RootSpelling,
@@ -764,6 +765,7 @@ fn summary_from_row(
     let (agent, started_by, runs_on) = StampedAgentStarter::decode(row.get(11)?)
         .map(|stamped| (stamped.agent, stamped.started_by, stamped.runs_on))
         .unwrap_or_default();
+    let Arranged { mark, place } = Arranged::decode(row.get(12)?, row.get(13)?);
     Ok(SessionSummary {
         id: row.get(0)?,
         path: spelling.to_own(row.get(1)?),
@@ -781,7 +783,8 @@ fn summary_from_row(
         agent,
         started_by,
         runs_on,
-        mark: SessionMark::decode(row.get(12)?),
+        mark,
+        place,
     })
 }
 

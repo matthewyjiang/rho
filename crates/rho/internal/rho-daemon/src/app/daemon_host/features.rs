@@ -63,6 +63,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::RuntimeOptions,
         DaemonFeature::RuntimeSignIn,
         DaemonFeature::SendNow,
+        DaemonFeature::SessionPlace,
         DaemonFeature::SessionSeen,
         DaemonFeature::SetupModels,
         DaemonFeature::SharedChecks,

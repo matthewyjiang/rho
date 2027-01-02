@@ -113,6 +113,7 @@ pub(crate) enum ServiceCall {
     SessionEvidence(SessionEvidenceParams),
     RenameSession(SessionRenameParams),
     MarkSession(SessionMarkParams),
+    PlaceSession(SessionPlaceParams),
     SeeSession(SessionSeenParams),
     DeleteSession(SessionDeleteParams),
     PruneWorktrees(WorktreePruneParams),
@@ -324,6 +325,7 @@ impl ServiceCall {
             }
             SESSION_RENAME => decode_params::<SessionRename>(params).map(Self::RenameSession),
             SESSION_MARK => decode_params::<SessionMarkMethod>(params).map(Self::MarkSession),
+            SESSION_PLACE => decode_params::<SessionPlace>(params).map(Self::PlaceSession),
             SESSION_SEEN => decode_params::<SessionSeenMethod>(params).map(Self::SeeSession),
             SESSION_DELETE => decode_params::<SessionDelete>(params).map(Self::DeleteSession),
             WORKTREE_PRUNE => decode_params::<WorktreePrune>(params).map(Self::PruneWorktrees),
@@ -462,7 +464,8 @@ impl ServiceCall {
             | Self::ConfigureSession(SessionConfigureParams { session, .. })
             | Self::InheritStartedSessions(SessionStartedInheritParams { session })
             | Self::RenameSession(SessionRenameParams { session, .. })
-            | Self::MarkSession(SessionMarkParams { session, .. }) => Some(session),
+            | Self::MarkSession(SessionMarkParams { session, .. })
+            | Self::PlaceSession(SessionPlaceParams { session, .. }) => Some(session),
             Self::Browser(call) => call.session(),
             Self::Queue(call) => Some(call.session()),
             // Its session, if it names one, may be another machine's.
@@ -725,6 +728,9 @@ impl ServiceCall {
             }
             Self::MarkSession(params) => {
                 answer::<SessionMarkMethod, _>(|| service.mark_session(params))
+            }
+            Self::PlaceSession(params) => {
+                answer::<SessionPlace, _>(|| service.place_session(params))
             }
             Self::SeeSession(params) => {
                 answer::<SessionSeenMethod, _>(|| service.see_session(params))

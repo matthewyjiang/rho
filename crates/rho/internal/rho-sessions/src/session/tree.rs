@@ -763,6 +763,7 @@ impl SessionTree {
                 started_by: self.started_by.clone(),
                 runs_on: self.named_runtime()?,
                 mark: None,
+                place: None,
             },
             file_size,
             file_mtime,
