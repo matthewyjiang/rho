@@ -54,7 +54,8 @@ use crate::{
     added_dirs::AddedDirs,
     app::{
         active_prompt::ActivePrompt, lost_work::ReadEnds, peer_sessions::Receipt,
-        starter_report::StarterReport, subagent_manager::SubagentManager,
+        result_delivery::SavedResults, starter_report::StarterReport,
+        subagent_manager::SubagentManager,
     },
     config::Config,
     display_transcript::{DisplayRow, DisplayTranscript},
@@ -289,6 +290,7 @@ impl SessionRuntime {
             read_ends: ReadEnds {
                 processes: self.built.tools.processes().cloned(),
                 subagents: self.built.tools.subagents().cloned(),
+                workflows: Some(self.built.tools.workflow_tracker().clone()),
                 lost: self.lost_work().cloned(),
                 triggers: self.built.tools.triggers().cloned(),
             },
@@ -357,7 +359,7 @@ impl SessionRuntime {
         })?;
         let saved = store.lock_display().mark_written(pending);
         saved.iter().for_each(Receipt::run);
-        store.read_ends.notices_saved();
+        store.read_ends.conversation_saved(SavedResults::Notices);
         Ok(())
     }
 
@@ -382,7 +384,7 @@ impl SessionRuntime {
         self.persist_turn(checkpoint, settled, Some(outcome.text()))?;
         // Not for a turn cut off: a script it interrupted loses the answers
         // its calls got.
-        checkpoint.0.read_ends.conversation_saved();
+        checkpoint.0.read_ends.conversation_saved(SavedResults::All);
         if outcome.stop_reason() != rho_sdk::StopReason::Refusal {
             return Ok(());
         }
@@ -635,7 +637,7 @@ impl CheckpointStore {
             let saved = self.lock_display().mark_written(pending);
             saved.iter().for_each(Receipt::run);
             // No call runs during a save, so it has every answer.
-            self.read_ends.conversation_saved();
+            self.read_ends.conversation_saved(SavedResults::All);
         }
         Ok(())
     }

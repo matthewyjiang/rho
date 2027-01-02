@@ -35,7 +35,7 @@ pub mod pull_request_news;
 pub mod question_choices;
 #[cfg(debug_assertions)]
 pub mod quiet_notice_signal;
-pub(crate) mod result_delivery;
+pub mod result_delivery;
 mod retry_wait;
 mod runtime_builder;
 pub mod runtime_child_host;
