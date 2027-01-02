@@ -359,7 +359,7 @@ pub enum InstallFailed {
     PortTaken(SocketAddr, #[source] std::io::Error),
     #[error("{}", address_gone(*.0))]
     AddressGone(SocketAddr),
-    #[error("the daemon did not serve on {0} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see ~/.rho/logs/daemon.log")]
+    #[error("the daemon did not serve on {0} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see ~/.rho/state/logs/daemon.log")]
     NotServing(SocketAddr),
     /// Something else failed.
     #[error(transparent)]

@@ -202,7 +202,7 @@ async fn explicit_daemon_monitor() -> anyhow::Result<()> {
     assert_eq!(proxy.lock().unwrap().calls.len(), 4);
     assert!(!home.daemon_log().contains("private-"));
     // Simulate exit between writing the credential and committing setup.
-    let marker = home.rho_home().join("cliproxyapi-monitor");
+    let marker = home.rho_home().join("state/cliproxyapi-monitor");
     let pending = marker.with_extension("pending");
     std::fs::rename(marker, &pending)?;
     assert!(local
@@ -309,7 +309,7 @@ async fn confirm_only_the_tested_monitor() -> anyhow::Result<()> {
     let install = ready().await?;
     owner.request::<MonitorEnable>(&install).await?;
     assert!(owner.request::<MonitorEnable>(&install).await.is_err());
-    let marker = home.rho_home().join("cliproxyapi-monitor");
+    let marker = home.rho_home().join("state/cliproxyapi-monitor");
     let previous = std::fs::read(&marker)?;
     let denied = MonitorValidateParams::new(&preview().await?, "invalid");
     assert!(matches!(

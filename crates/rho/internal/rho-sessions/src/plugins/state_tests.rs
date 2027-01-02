@@ -20,7 +20,7 @@ fn persists_enablement_outside_package_tree() {
     let reloaded = PluginStateStore::load(project.path(), None, Some(home.path())).unwrap();
     assert!(!reloaded.is_enabled(PluginScope::User, "demo"));
     assert!(reloaded.is_enabled(PluginScope::Project, "demo"));
-    assert!(home.path().join("plugins.toml").is_file());
+    assert!(home.path().join("state/plugins.toml").is_file());
     assert!(!project.path().join(".rho/plugins.toml").exists());
 }
 

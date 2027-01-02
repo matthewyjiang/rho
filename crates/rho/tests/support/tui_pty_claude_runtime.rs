@@ -116,8 +116,12 @@ fn fake_claude_runtime_end_to_end_success() {
         })
     );
     // `/limits` keeps the rate-limit window the run observed.
-    let limits =
-        acp_e2e::read_json(&home.home.join(".rho/cache/claude-code/rate-limits.json")).unwrap();
+    let limits = acp_e2e::read_json(
+        &home
+            .home
+            .join(".rho/state/cache/claude-code/rate-limits.json"),
+    )
+    .unwrap();
     assert_eq!(
         (
             &limits["windows"][0]["info"]["rateLimitType"],

@@ -117,7 +117,7 @@ pub struct Plugin {
     /// Whether its scope's `plugins.toml` leaves it enabled.
     pub enabled: bool,
     /// The `plugins.toml` that saves whether it is enabled and how it was
-    /// installed: the daemon's `~/.rho/plugins.toml` (or `$RHO_HOME`'s) for
+    /// installed: the daemon's `~/.rho/state/plugins.toml` (or `$RHO_HOME`'s) for
     /// a user plugin, the project's `.rho/plugins.toml` for a project one.
     /// It may not exist yet.
     pub state_path: PathBuf,

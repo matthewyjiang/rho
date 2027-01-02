@@ -20131,7 +20131,7 @@
           "$ref": "#/$defs/PluginSource"
         },
         "state_path": {
-          "description": "The `plugins.toml` that saves whether it is enabled and how it was\ninstalled: the daemon's `~/.rho/plugins.toml` (or `$RHO_HOME`'s) for\na user plugin, the project's `.rho/plugins.toml` for a project one.\nIt may not exist yet.",
+          "description": "The `plugins.toml` that saves whether it is enabled and how it was\ninstalled: the daemon's `~/.rho/state/plugins.toml` (or `$RHO_HOME`'s) for\na user plugin, the project's `.rho/plugins.toml` for a project one.\nIt may not exist yet.",
           "type": "string"
         },
         "status": {

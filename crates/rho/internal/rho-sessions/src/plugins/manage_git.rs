@@ -137,7 +137,7 @@ pub fn update(
 ///
 /// Running from `$HOME` outside a repository makes the project root `$HOME`:
 /// its plugins root is the user root, and with the default `RHO_HOME` both
-/// scopes also load `~/.rho/plugins.toml`. Walking both would update each
+/// scopes also load `~/.rho/state/plugins.toml`. Walking both would update each
 /// package twice and misreport it as untrusted. A `RHO_HOME` inside the
 /// project root shares the state file without sharing the plugins root.
 fn update_scopes(state: &PluginStateStore, cwd: &Path, home: &Path) -> Vec<(PluginScope, PathBuf)> {

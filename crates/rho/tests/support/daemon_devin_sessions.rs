@@ -717,7 +717,10 @@ async fn a_value_devin_added_since_its_options_were_seen_reaches_the_turn() {
     prompt(&client, &seen, "First.", &environment).await;
     settled_job(&sandbox, &client, &seen).await;
     // As if Devin had offered no macOS VM then.
-    let cache = sandbox.isolated.rho_home().join("cache/devin-options.json");
+    let cache = sandbox
+        .isolated
+        .rho_home()
+        .join("state/cache/devin-options.json");
     let mut offered: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&cache).expect("the first turn saw the options"))
             .unwrap();

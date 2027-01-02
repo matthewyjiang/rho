@@ -345,13 +345,13 @@ Enable and disable state is Rho policy, not part of the Agent Plugins package
 format. State files live outside package directories:
 
 ```text
-$RHO_HOME/plugins.toml          user scope (default `~/.rho/plugins.toml`)
+$RHO_HOME/state/plugins.toml    user scope (default `~/.rho/state/plugins.toml`)
 <repository>/.rho/plugins.toml  project scope
 ```
 
 When the project root is your home directory, there is no project scope. With
 a separate `RHO_HOME`, older Rho builds recorded `disable` from there in
-`~/.rho/plugins.toml`; those disables still apply to the matching user plugin
+`~/.rho/state/plugins.toml`; those disables still apply to the matching user plugin
 until you run `rho plugins enable` or `rho plugins remove` for it.
 
 A missing file means every discovered plugin is enabled. Disabling writes

@@ -272,7 +272,7 @@ async fn a_client_manages_local_plugins_without_a_session() {
         .await
         .unwrap()
         .plugin;
-    let state_path = sandbox.isolated.rho_home().join("plugins.toml");
+    let state_path = sandbox.isolated.rho_home().join("state/plugins.toml");
     assert_eq!(
         (
             disabled.status,

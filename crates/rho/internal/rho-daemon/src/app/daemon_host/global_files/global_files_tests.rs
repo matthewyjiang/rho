@@ -88,7 +88,7 @@ impl Home {
     }
 
     fn locks(&self) -> PathBuf {
-        self.path().join("locks")
+        self.path().join("state/locks")
     }
 }
 

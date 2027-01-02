@@ -2153,7 +2153,7 @@ Installing, updating, enabling, disabling and removing plugins need capability `
 - `name`, and `version` and `description` when its manifest has them.
 - `scope`, `user` or `project`, and `path`, its package directory (or the symlink there for a linked one).
 - `source`, tagged by `type`: `local`, placed there by hand; `install`, copied by an install; `link` with its `target`; or `git` with its `url`, `ref` and `path` in the repository when it names them, and the `commit` installed.
-- `enabled`, and `state_path`, the `plugins.toml` saving it: the daemon's `$RHO_HOME/plugins.toml` (by default `~/.rho/plugins.toml`) for a user plugin, the project's `.rho/plugins.toml` for a project one.
+- `enabled`, and `state_path`, the `plugins.toml` saving it: the daemon's `$RHO_HOME/state/plugins.toml` (by default `~/.rho/state/plugins.toml`) for a user plugin, the project's `.rho/plugins.toml` for a project one.
 - `status`: `loaded`; `disabled`; `untrusted`, a project plugin whose project the client does not trust, so a session loads none of it; `rejected`, whose `plugin.json` did not load, with `error` saying why; or `shadowed`, skipped because a same-named plugin of a nearer root loads or is disabled. An untrusted plugin does not shadow a user plugin of its name.
 - `problems`, what a session skips of an otherwise usable plugin, such as a skill that does not parse.
 - `skills`, `mcp_servers`, and `agent_files`, by name: a session names a plugin's MCP server `<plugin>/<server>`, and the agent catalog reads each agent file for the agent it defines. A shadowed or rejected plugin lists none.

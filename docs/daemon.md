@@ -521,7 +521,7 @@ To reach the daemon from a host that cannot use SSH, have it serve its HTTP WebS
 
 ## Logs
 
-The daemon writes its log to `~/.rho/logs/daemon.log`. The terminal UI and the view of a workflow run add their own lines there when you start them with `RHO_LOG` set. If you run `rho daemon run` itself as a systemd service, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`. Whatever keeps a session in memory for an hour gets a line, `session kept loaded`, and another as it ends. `by` says what it is, such as `AwaitedWord` for a session that waits for one it started. If the daemon stops or the session is deleted first, there's no second line, and a restarted daemon counts the hour anew.
+The daemon writes its log to `~/.rho/state/logs/daemon.log`. The terminal UI and the view of a workflow run add their own lines there when you start them with `RHO_LOG` set. If you run `rho daemon run` itself as a systemd service, it logs to the journal instead. Set `RHO_LOG` to change the level, for example `RHO_LOG=rho=debug`. The default is `info`. Whatever keeps a session in memory for an hour gets a line, `session kept loaded`, and another as it ends. `by` says what it is, such as `AwaitedWord` for a session that waits for one it started. If the daemon stops or the session is deleted first, there's no second line, and a restarted daemon counts the hour anew.
 
 The log can contain provider error messages that echo credentials, so keep it private. Rho creates the file readable only by you. The journal doesn't get that protection.
 
@@ -542,7 +542,7 @@ Other machines and devices can only reach a daemon that runs. `rho daemon servic
 - **After a crash, Rho is back within a minute.** The same goes for `rho daemon stop`: the service starts the daemon again, and stop says so. To keep it stopped, run `rho daemon service off` first.
 - **It runs the `rho` you turned it on with.** If an update installs Rho at another path, as mise does, run `rho daemon service on` again from the new one, and then `rho daemon restart`. `rho update` reminds you.
 - **It passes on `PATH` and `RHO_HOME` only.** A daemon it starts uses the credential store your config names, whatever `RHO_CREDENTIAL_STORE` said in your shell; choose one with `rho credential-store set file` or `os`. A proxy or certificate set in your shell, such as `HTTPS_PROXY`, doesn't reach a daemon the service starts. Set it for the whole login instead, for example in `~/.config/environment.d/` on Linux.
-- **The daemon logs to `~/.rho/logs/daemon.log`**, whoever started it.
+- **The daemon logs to `~/.rho/state/logs/daemon.log`**, whoever started it.
 
 ### Serving other machines and agents {#one-service}
 

@@ -28,7 +28,9 @@ use rho_daemon::app::{
     daemon_foreground::run_foreground, daemon_host::UNLOAD_IDLE_AFTER,
     daemon_http::setup::kept_running_by,
 };
-use rho_daemon_link::daemon::{self, AfterStop, ConnectAs, DaemonPaths, DAEMON_RESTART_TIMEOUT};
+use rho_daemon_link::daemon::{
+    self, AfterStop, ConnectAs, DaemonPaths, LockHolder, DAEMON_RESTART_TIMEOUT,
+};
 use rho_daemon_link::daemon_connect::connect;
 
 pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Result<()> {
@@ -43,6 +45,12 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             exec_handoff,
         } => {
             let unload_idle_after = unload_idle_after.unwrap_or(UNLOAD_IDLE_AFTER);
+            // One restarted in place still holds the lock itself. Before the
+            // log is opened: Windows moves no folder with an open file in it.
+            if exec_handoff.is_some() || daemon::lock_holder(&paths) == LockHolder::Nobody {
+                rho_sessions::home_lock::move_into_state(&paths.home);
+            }
+            let paths = DaemonPaths::of_this_process()?;
             run_foreground(&paths, unload_idle_after, exec_handoff.as_deref()).await
         }
         DaemonCommand::Start { json } => start(json).await,
