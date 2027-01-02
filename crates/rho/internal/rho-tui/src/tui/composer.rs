@@ -554,7 +554,8 @@ impl App {
                 | PanelOverlay::Info(_)
                 | PanelOverlay::Context(_)
                 | PanelOverlay::Spend(_)
-                | PanelOverlay::Triggers(_) => {}
+                | PanelOverlay::Triggers(_)
+                | PanelOverlay::OlderMachines(_) => {}
             }
             return;
         }

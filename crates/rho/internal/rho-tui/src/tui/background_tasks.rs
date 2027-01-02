@@ -19,6 +19,7 @@ use super::{
     DefaultTerminal,
 };
 use crate::doctor::{DoctorProbeId, DoctorProbeOutcome};
+use rho_daemon_link::machines_client::older::{NotUpdated, OlderMachine};
 
 #[cfg(test)]
 #[path = "background_tasks_tests.rs"]
@@ -57,6 +58,10 @@ pub(super) enum TaskId {
     PathCheck,
     /// Work of the `/machines` pages.
     Machines(super::machines::MachinesTask),
+    /// Looking for linked machines whose Rho is too old.
+    OlderMachines,
+    /// Updating Rho on one of them.
+    MachineUpdate(rho_protocol::DaemonId),
 }
 
 /// A finished task's result, routed to its feature by the dispatch point.
@@ -82,6 +87,8 @@ pub(super) enum UiOutput {
     Changelog(Result<ChangelogFetchResult, JoinError>),
     PathCheck(Result<super::path_links::CheckedPaths, JoinError>),
     Machines(Box<super::machines::MachinesOutput>),
+    OlderMachines(anyhow::Result<Vec<OlderMachine>>),
+    MachineUpdated(Box<(OlderMachine, Result<String, NotUpdated>)>),
 }
 
 /// Results that may change the session; applied only when idle.
@@ -342,6 +349,8 @@ impl App {
             UiOutput::Changelog(result) => self.apply_changelog_fetch(result),
             UiOutput::PathCheck(result) => self.apply_path_check(result),
             UiOutput::Machines(output) => self.apply_machines(*output),
+            UiOutput::OlderMachines(read) => self.apply_older_machines(read),
+            UiOutput::MachineUpdated(ended) => self.apply_machine_updated(&ended.0, ended.1),
         }
     }
 

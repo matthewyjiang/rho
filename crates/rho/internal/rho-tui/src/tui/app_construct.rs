@@ -131,6 +131,7 @@ impl App {
             daemon_login: None,
             daemon_settings: None,
             machines: Default::default(),
+            older_machines: Default::default(),
             config_scope: None,
             sync_read: Default::default(),
             told_approvals: Vec::new(),

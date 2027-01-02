@@ -255,6 +255,7 @@ impl App {
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
+                needs_redraw |= self.offer_older_machines();
             }
             needs_redraw |= self.poll_prompt_history();
             needs_redraw |= self.reconcile_overlays().await?;

@@ -5,6 +5,7 @@ pub mod join;
 pub mod labels;
 pub mod link;
 pub mod macos_firewall_commands;
+pub mod older;
 pub mod ssh;
 pub mod ssh_hosts;
 pub mod steps;

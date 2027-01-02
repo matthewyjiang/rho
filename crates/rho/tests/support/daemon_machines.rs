@@ -119,7 +119,7 @@ impl Machine {
 
     /// A machine called `name`, with no bridge, its daemon run with `env`
     /// too.
-    async fn start(name: &str, env: &[(&str, &str)]) -> Self {
+    pub(super) async fn start(name: &str, env: &[(&str, &str)]) -> Self {
         Self::start_in(Sandbox::new(), name, env).await
     }
 
@@ -261,8 +261,26 @@ impl Machine {
             .await
     }
 
+    /// Links this machine with a stand-in for the machine `id`, called
+    /// `name`, whose rho of `version` speaks another protocol.
+    pub(super) async fn link_another_protocol(&self, id: &DaemonId, name: &str, version: &str) {
+        let address = serve_bridge_of_another_protocol(id, name, version).await;
+        let pairing = CodePairing::new(
+            format!("ws://{address}/ws").parse::<BridgeUrl>().unwrap(),
+            format!("rho_code_{}", "0".repeat(32))
+                .parse::<PairingCode>()
+                .unwrap(),
+            name,
+        )
+        .for_link(id.clone());
+        self.client
+            .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
+            .await
+            .unwrap();
+    }
+
     /// What this machine's stand-ins were asked, in order.
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.bin.join("calls.log"))
             .unwrap_or_default()
             .lines()
@@ -1010,14 +1028,14 @@ mod listening {
     }
 }
 
-/// Serves, on a loopback port, the bridge of the machine `id`, whose rho
-/// says it is `version` and speaks another protocol than this one since
-/// it linked: it refuses each hello. Where it listens.
-async fn serve_bridge_of_another_protocol(id: &DaemonId, version: &str) -> String {
+/// Serves, on a loopback port, the bridge of the machine `id`, called
+/// `name`, whose rho says it is `version` and speaks another protocol than
+/// this one since it linked: it refuses each hello. Where it listens.
+async fn serve_bridge_of_another_protocol(id: &DaemonId, name: &str, version: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let link = json!({
-        "machine": {"id": id, "name": "mac"},
+        "machine": {"id": id, "name": name},
         "token": format!("rho_daemon_{}", "0".repeat(64)),
         "grant": {},
         "protocol": PROTOCOL_VERSION,
@@ -1090,19 +1108,7 @@ async fn of_two_machines_with_different_protocols_the_older_needs_the_update() {
         ("0.0.1", "needs update (rho 0.0.1 there)"),
     ] {
         let lab = Machine::start("lab", &[]).await;
-        let address = serve_bridge_of_another_protocol(&id, version).await;
-        let pairing = CodePairing::new(
-            format!("ws://{address}/ws").parse::<BridgeUrl>().unwrap(),
-            format!("rho_code_{}", "0".repeat(32))
-                .parse::<PairingCode>()
-                .unwrap(),
-            "mac",
-        )
-        .for_link(id.clone());
-        lab.client
-            .request::<MeshLink>(&MeshLinkParams::new(pairing.to_string()))
-            .await
-            .unwrap();
+        lab.link_another_protocol(&id, "mac", version).await;
         lab.sandbox
             .poll_until(listed, async || {
                 lab.said(&[]).await.contains(listed).then_some(())
