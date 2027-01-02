@@ -7,12 +7,12 @@ use serde_json::json;
 use std::fs;
 
 // Covers: an extension the CLI approved is missing from a headless run or
-// delegated session, or an unapproved project update silently runs there.
+// delegated session, or an unapproved update silently runs there.
 // Owner: session assembly through the isolated CLI and daemon.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn project_extension_applies_to_run_and_delegation_until_its_contents_change() {
+async fn an_extension_applies_to_run_and_delegation_until_its_contents_change() {
     let sandbox = Sandbox::new();
-    let package = sandbox.workspace.join(".rho/extensions/demo");
+    let package = sandbox.isolated.rho_home().join("extensions/demo");
     fs::create_dir_all(&package).unwrap();
     let file = package.join("extension.star");
     let script = r#"extension(api = "experimental-1", name = "Demo", version = "1", runs = ["printf"])

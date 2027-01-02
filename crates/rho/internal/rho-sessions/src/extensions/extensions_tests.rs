@@ -8,7 +8,7 @@ use rho_sdk::{
 };
 use rho_tools::{shell_tool, ShellToolOptions};
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 

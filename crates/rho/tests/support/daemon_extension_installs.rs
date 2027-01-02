@@ -138,9 +138,9 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(added.status.success(), "{added:?}");
     assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
     let status = || String::from_utf8(cli(&sandbox, &["inspect", "DEMO"]).stdout).unwrap();
-    assert!(status().contains("Demo (disabled)"));
+    assert!(status().contains("Demo (demo) (disabled)"));
     assert!(cli(&sandbox, &enable).status.success());
-    assert!(status().contains("Demo (enabled)"));
+    assert!(status().contains("Demo (demo) (enabled)"));
     fs::write(&installed, format!("{SCRIPT}# local edit\n")).unwrap();
     assert!(status().contains("Local copy differs from the recorded source"));
     fs::write(&installed, SCRIPT).unwrap();
@@ -149,7 +149,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(String::from_utf8_lossy(&removed.stdout).contains(settings.to_str().unwrap()));
     assert!(!installed.exists());
     fs::write(&installed, SCRIPT).unwrap();
-    assert!(status().contains("Demo (disabled)"));
+    assert!(status().contains("Demo (demo) (disabled)"));
     assert_eq!(fs::read_to_string(settings).unwrap(), "# future settings\n");
     assert_eq!(fs::read_to_string(config).unwrap(), original);
 }
