@@ -3,7 +3,8 @@ name: beta
 # Releases main as a beta: a GitHub prerelease with rho's downloads and
 # nothing else. Crates, the Arch and Fedora packages and Scoop stay as they
 # are, and no install script or updater offers a prerelease. The version is
-# only in the tagged commit, never on main.
+# only in the tagged commit, never on main. If a run fails after its tag is
+# there, start the next number.
 on:
   workflow_dispatch:
     inputs:
@@ -19,6 +20,8 @@ concurrency: beta
 
 jobs:
   tag:
+    # Only what is merged ships as a beta.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,7 +54,7 @@ jobs:
           git tag "$tag"
           git push origin "refs/tags/$tag"
           gh release create "$tag" --verify-tag --draft --prerelease --latest=false \
-            --title "Rho $VERSION" --notes "A beta of Rho, built from $GITHUB_SHA."
+            --title "Rho $VERSION" --notes "A beta of Rho, from main at $GITHUB_SHA."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   binaries:
