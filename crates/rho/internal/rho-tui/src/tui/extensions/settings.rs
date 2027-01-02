@@ -37,11 +37,10 @@ impl Edit {
             .iter()
             .find(|e| e.id == params.id && has_page(e))
             .cloned();
-        let mut list = pages::list(params.workspace.clone(), response);
+        let mut list = pages::list(response);
         App::restore_picker_position(&mut list, &params.id, self.list_filter.clone());
         let Some(entry) = entry else { return list };
         let selected = Selected {
-            workspace: params.workspace,
             entry: entry.into(),
             filter: self.list_filter,
         };
@@ -280,7 +279,6 @@ impl App {
         }
         let edit = Box::new(Edit {
             params: ExtensionsSetSettingParams::new(
-                selected.workspace,
                 selected.entry.id.clone(),
                 settings.revision.clone(),
                 field.name.clone(),

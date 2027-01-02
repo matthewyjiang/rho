@@ -1,6 +1,6 @@
 //! The reviewed digest authorizes execution. The permission lists are only
 //! for showing what changed at the next review.
-use super::{inventory::Scope, Definition};
+use super::Definition;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -25,7 +25,7 @@ pub enum Status {
     Disabled,
     Enabled,
     NeedsApproval,
-    /// An earlier project grant recorded only a digest, not permissions.
+    /// It was approved without the guard, hosts or variables it has now.
     Changed,
     CodeChanged,
     PermissionsChanged {
@@ -46,19 +46,16 @@ impl Grant {
         }
     }
 
-    /// Only exact grants can authorize execution. Early project grants were
-    /// raw digests. Early user grants compared permissions, not source.
-    pub fn approved_digest(scope: Scope, bytes: &[u8]) -> Option<[u8; 32]> {
-        if matches!(scope, Scope::Project) && bytes.len() == 32 {
-            return bytes.try_into().ok();
-        }
+    /// Only exact grants can authorize execution. Early ones compared
+    /// permissions, not source.
+    pub fn approved_digest(bytes: &[u8]) -> Option<[u8; 32]> {
         serde_json::from_slice::<Self>(bytes)
             .ok()
             .map(|grant| grant.digest)
     }
 
-    pub fn status(scope: Scope, bytes: &[u8], digest: [u8; 32], definition: &Definition) -> Status {
-        let approved = Self::approved_digest(scope, bytes);
+    pub fn status(bytes: &[u8], digest: [u8; 32], definition: &Definition) -> Status {
+        let approved = Self::approved_digest(bytes);
         if approved == Some(digest) {
             if definition.guard
                 && !serde_json::from_slice::<Self>(bytes).is_ok_and(|g| g.guard.is_some())
@@ -79,8 +76,6 @@ impl Grant {
             serde_json::from_slice::<(String, Vec<String>, Vec<String>)>(bytes)
         {
             (runs, writes)
-        } else if approved.is_some() {
-            return Status::Changed;
         } else {
             return Status::NeedsApproval;
         };

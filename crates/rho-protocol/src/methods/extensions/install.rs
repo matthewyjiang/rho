@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ExtensionDefinition, ExtensionOrigin};
+use super::ExtensionDefinition;
 
 /// Resolve a source or inspect a managed copy without changing the installation.
 /// Needs `answer`: even a preview can fetch a repository or read local files.
@@ -64,7 +64,6 @@ pub enum ExtensionAction {
         path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         git_ref: Option<String>,
-        origin: ExtensionOrigin,
     },
     /// Check the installed copy against its recorded source, preserving its ref.
     Update { id: String },
@@ -82,7 +81,7 @@ pub enum ExtensionAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsPrepareParams {
-    /// Absolute directory on the daemon's machine for project scope and relative sources.
+    /// Absolute directory on the daemon's machine for relative sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
     pub action: ExtensionAction,

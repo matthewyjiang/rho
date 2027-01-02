@@ -1,30 +1,22 @@
 //! A source is resolved by the daemon. Only the review page holds an apply
 //! request, bound to both the exact query and the revision the user saw.
 
-use std::path::PathBuf;
-
 use rho_protocol::{
-    ExtensionAction, ExtensionOrigin, ExtensionReview, ExtensionsApplyParams,
-    ExtensionsPrepareParams, ExtensionsPrepareResponse,
+    ExtensionAction, ExtensionReview, ExtensionsApplyParams, ExtensionsPrepareParams,
+    ExtensionsPrepareResponse,
 };
 
 use super::{pages, settings, Edit, Page, Request};
 use crate::tui::{
-    picker::{DetailBlock, DetailField, DetailSheet, DetailTone, OverlayShape},
+    picker::{DetailBlock, DetailField, DetailSheet, DetailTone},
     text_input::TextInput,
     App, ComposerMode, PickerItem, UiPicker,
 };
 
-const ALL_PROJECTS: &str = "All projects";
-const ONLY_PROJECT: &str = "Only this project";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::tui) enum Input {
     Setting(Box<Edit>),
-    Source {
-        workspace: Option<PathBuf>,
-        project: Option<PathBuf>,
-    },
+    Source,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,13 +53,9 @@ impl Words {
 }
 
 impl App {
-    pub(super) fn open_extension_source(
-        &mut self,
-        workspace: Option<PathBuf>,
-        project: Option<PathBuf>,
-    ) {
+    pub(super) fn open_extension_source(&mut self) {
         self.open_input_over_page(TextInput::extension(
-            Input::Source { workspace, project },
+            Input::Source,
             "Add extension".into(),
             String::new(),
             "Add: rtk, owner/repo, Git URL, ./file.star".into(),
@@ -78,56 +66,22 @@ impl App {
     pub(in crate::tui) fn commit_extension_input(&mut self, input: Input, text: String) {
         match input {
             Input::Setting(edit) => self.commit_extension_setting(edit, text),
-            Input::Source { workspace, project } => {
+            Input::Source => {
                 if text.trim().is_empty() {
                     return;
                 }
                 self.close_setting_input();
-                let Some(project) = project else {
-                    self.prepare_add(workspace, text, ExtensionOrigin::User);
-                    return;
-                };
-                let folder = project.to_string_lossy().escape_debug().to_string();
-                let items = vec![
-                    PickerItem::new(
-                        format!("{ALL_PROJECTS} (~/.rho/extensions/)"),
-                        "user".into(),
-                    ),
-                    PickerItem::new(format!("{ONLY_PROJECT} ({folder})"), "project".into()),
-                ];
-                self.open_child_picker(
-                    pages::overlay(
-                        "scope",
-                        "Where should it apply?",
-                        items,
-                        Page::Scope {
-                            workspace,
-                            source: text,
-                        },
-                    )
-                    .with_overlay_shape(OverlayShape::Compact)
-                    .with_overlay_notes(Some("Add extension".into()), /*footnote*/ None)
-                    .with_confirm_verb("continue"),
-                );
+                let workspace = self.info.session.daemon.workspace().to_owned();
+                self.request_extensions(Request::Prepare(ExtensionsPrepareParams::new(
+                    Some(workspace),
+                    ExtensionAction::Add {
+                        source: text,
+                        path: None,
+                        git_ref: None,
+                    },
+                )));
             }
         }
-    }
-
-    pub(super) fn prepare_add(
-        &mut self,
-        workspace: Option<PathBuf>,
-        source: String,
-        origin: ExtensionOrigin,
-    ) {
-        self.request_extensions(Request::Prepare(ExtensionsPrepareParams::new(
-            workspace,
-            ExtensionAction::Add {
-                source,
-                path: None,
-                git_ref: None,
-                origin,
-            },
-        )));
     }
 
     pub(super) fn show_prepared(
@@ -187,17 +141,17 @@ impl App {
                 return;
             }
             (action, ExtensionsPrepareResponse::Review { preview }) => {
-                let (origin, words) = match (action, parent.extension_page(), &preview.update) {
-                    (ExtensionAction::Add { origin, .. }, _, None) => (*origin, Words::ADD),
-                    (ExtensionAction::Remove { id }, Some(Page::Manage(selected)), None)
+                let words = match (action, parent.extension_page(), &preview.update) {
+                    (ExtensionAction::Add { .. }, _, None) => Words::ADD,
+                    (ExtensionAction::Remove { id }, Some(Page::Manage(_)), None)
                         if *id == preview.id =>
                     {
-                        (selected.entry.origin, Words::REMOVE)
+                        Words::REMOVE
                     }
-                    (ExtensionAction::Update { id }, Some(Page::Manage(selected)), Some(_))
+                    (ExtensionAction::Update { id }, Some(Page::Manage(_)), Some(_))
                         if *id == preview.id =>
                     {
-                        (selected.entry.origin, Words::UPDATE)
+                        Words::UPDATE
                     }
                     _ => {
                         return self.prepare_failed(
@@ -207,7 +161,7 @@ impl App {
                         )
                     }
                 };
-                review(params, origin, *preview, words)
+                review(params, *preview, words)
             }
             _ => return self.prepare_failed(parent, params, "Not yet supported"),
         };
@@ -239,13 +193,8 @@ impl App {
     }
 }
 
-fn review(
-    params: ExtensionsPrepareParams,
-    origin: ExtensionOrigin,
-    preview: ExtensionReview,
-    words: Words,
-) -> UiPicker {
-    let detail = review_details(&params.action, origin, &preview);
+fn review(params: ExtensionsPrepareParams, preview: ExtensionReview, words: Words) -> UiPicker {
+    let detail = review_details(&params.action, &preview);
     let version = transition(
         preview.update.as_ref().map(|u| u.previous.version.as_str()),
         &preview.definition.version,
@@ -272,22 +221,13 @@ fn review(
         .with_confirm_verb("choose")
 }
 
-fn review_details(
-    action: &ExtensionAction,
-    origin: ExtensionOrigin,
-    preview: &ExtensionReview,
-) -> DetailSheet {
+fn review_details(action: &ExtensionAction, preview: &ExtensionReview) -> DetailSheet {
     let definition = &preview.definition;
-    let scope = match origin {
-        ExtensionOrigin::User => ALL_PROJECTS,
-        ExtensionOrigin::Project => ONLY_PROJECT,
-        _ => "Not yet supported",
-    };
     let field = |label, value: &str| {
         DetailField::new(label, value.escape_debug().to_string(), DetailTone::Normal)
     };
     let install = &preview.install;
-    let mut fields = vec![field("Where", scope), field("Source", &install.source)];
+    let mut fields = vec![field("Source", &install.source)];
     if let Some(path) = &install.path {
         fields.push(field("Path", path));
     }

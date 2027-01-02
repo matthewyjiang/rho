@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Read the user's extensions and, for a workspace, its project's too.
+/// Read the user's extensions and those that ship with Rho.
 pub const EXTENSIONS_LIST: &str = "rho/extensions/list";
 /// Approve the reviewed revision or revoke approval, then return a fresh
 /// listing. Needs `answer`: an extension can run programs as the user.
@@ -21,25 +21,12 @@ pub const EXTENSIONS_SET_SETTING: &str = "rho/extensions/setSetting";
 /// Params of [`EXTENSIONS_LIST`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
-pub struct ExtensionsListParams {
-    /// Absolute directory on the daemon's machine. Omit for user extensions only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<PathBuf>,
-}
-
-impl ExtensionsListParams {
-    pub fn new(workspace: Option<PathBuf>) -> Self {
-        Self { workspace }
-    }
-}
+pub struct ExtensionsListParams {}
 
 /// Params of [`EXTENSIONS_SET_ENABLED`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsSetEnabledParams {
-    /// The workspace of the listing the user reviewed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<PathBuf>,
     /// The listed [`ExtensionEntry::id`].
     pub id: String,
     pub enabled: bool,
@@ -50,9 +37,8 @@ pub struct ExtensionsSetEnabledParams {
 
 impl ExtensionsSetEnabledParams {
     /// Approve only the exact revision the user saw.
-    pub fn enable(workspace: Option<PathBuf>, id: String, revision: String) -> Self {
+    pub fn enable(id: String, revision: String) -> Self {
         Self {
-            workspace,
             id,
             enabled: true,
             revision: Some(revision),
@@ -60,9 +46,8 @@ impl ExtensionsSetEnabledParams {
     }
 
     /// Revoke approval even if the extension no longer parses.
-    pub fn disable(workspace: Option<PathBuf>, id: String) -> Self {
+    pub fn disable(id: String) -> Self {
         Self {
-            workspace,
             id,
             enabled: false,
             revision: None,
@@ -74,9 +59,6 @@ impl ExtensionsSetEnabledParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsSetSettingParams {
-    /// The workspace of the listing the user reviewed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<PathBuf>,
     /// The listed [`ExtensionEntry::id`].
     pub id: String,
     /// The listed [`ExtensionSettings::revision`], not the approval revision.
@@ -91,14 +73,12 @@ pub struct ExtensionsSetSettingParams {
 
 impl ExtensionsSetSettingParams {
     pub fn new(
-        workspace: Option<PathBuf>,
         id: String,
         revision: String,
         key: String,
         value: Option<ExtensionSettingValue>,
     ) -> Self {
         Self {
-            workspace,
             id,
             revision,
             key,
@@ -111,18 +91,12 @@ impl ExtensionsSetSettingParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionsListResponse {
-    /// Real project root for project installs, absent when only user scope exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<PathBuf>,
     pub entries: Vec<ExtensionEntry>,
 }
 
 impl ExtensionsListResponse {
     pub fn new(entries: Vec<ExtensionEntry>) -> Self {
-        Self {
-            project: None,
-            entries,
-        }
+        Self { entries }
     }
 }
 
@@ -130,10 +104,11 @@ impl ExtensionsListResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct ExtensionEntry {
-    /// Scoped identifier, e.g. `user/rtk`, `project/rtk` or `built-in/gitea`.
+    /// Scoped identifier, `user/rtk` or `built-in/gitea`. People read and type
+    /// [`Self::name`].
     pub id: String,
-    /// What to show people: the name its file gives, with the ID when another
-    /// extension has that name. Use `id` for requests.
+    /// What to show people: the name its file gives, with [`Self::name`] when
+    /// another extension has that name. Use `id` for requests.
     pub display_name: String,
     pub origin: ExtensionOrigin,
     /// Source on the daemon's machine, if file-backed.
@@ -156,6 +131,11 @@ pub struct ExtensionEntry {
 }
 
 impl ExtensionEntry {
+    /// The name of its file or folder, which `rho extensions` takes.
+    pub fn name(&self) -> &str {
+        self.id.split_once('/').map_or(&self.id, |(_, name)| name)
+    }
+
     pub fn new(
         id: String,
         display_name: String,
@@ -183,7 +163,6 @@ impl ExtensionEntry {
 #[non_exhaustive]
 pub enum ExtensionOrigin {
     User,
-    Project,
     /// It ships with Rho, which alone updates it. It can only be turned off
     /// and on, and a user extension of the same name takes its place.
     BuiltIn,

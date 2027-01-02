@@ -1,7 +1,5 @@
-//! Only the user home can grant execution. A project's own files are never
-//! evidence of approval, even if they include a copy of another home's grant.
+//! What is in `~/.rho/extensions`, and what was approved of it.
 use super::{grant::Grant, Definition, Source, Status};
-use crate::workspace::known_project_root;
 use anyhow::{ensure, Context, Result};
 use rho_script::AstModule;
 use sha2::{Digest, Sha256};
@@ -16,14 +14,13 @@ use std::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scope {
     User,
-    Project,
     /// Ships with Rho. No folder holds one.
     BuiltIn,
 }
 
 pub struct Entry {
+    /// Its scope and [`Self::name`], as clients and stored approvals name it.
     pub id: String,
-    pub(super) ambiguous: bool,
     /// Another one here goes by the name its file gives.
     pub(super) same_name: bool,
     pub path: PathBuf,
@@ -45,12 +42,12 @@ pub struct Entry {
 
 pub(super) const STALE: &str = "the extension changed while you were reviewing it; review it again";
 
-pub fn inventory(cwd: &Path) -> Result<Vec<Entry>> {
-    inspect(&rho_other_agents::paths::rho_dir()?, Some(cwd))
+pub fn inventory() -> Result<Vec<Entry>> {
+    inspect(&rho_other_agents::paths::rho_dir()?)
 }
 
-pub(super) fn inspect(home: &Path, cwd: Option<&Path>) -> Result<Vec<Entry>> {
-    Roots::new(home, cwd)?.inspect()
+pub(super) fn inspect(home: &Path) -> Result<Vec<Entry>> {
+    Roots::new(home)?.inspect()
 }
 
 pub fn set_enabled(entry: &Entry, enabled: bool) -> Result<()> {
@@ -85,24 +82,20 @@ pub(super) fn grant_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 impl Entry {
-    /// What people read: the name its file gives, with the ID where another
-    /// one here is called that. Without a readable file, [`Self::name`].
+    /// What people read: the name its file gives, with [`Self::name`] where
+    /// another one here is called that. Without a readable file, that alone.
     pub fn title(&self) -> String {
         match &self.definition {
-            Some(definition) if self.same_name => format!("{} ({})", definition.name, self.id),
+            Some(definition) if self.same_name => format!("{} ({})", definition.name, self.name()),
             Some(definition) => definition.name.clone(),
             None => self.name().to_owned(),
         }
     }
 
-    /// The name of its file or folder, which commands take, with the scope
-    /// if that is needed to identify it.
+    /// The name of its file or folder, which commands take. No two have the
+    /// same.
     pub fn name(&self) -> &str {
-        if self.ambiguous {
-            &self.id
-        } else {
-            self.id.split_once('/').map_or(&self.id, |(_, name)| name)
-        }
+        self.id.split_once('/').map_or(&self.id, |(_, name)| name)
     }
 
     /// The file, unless it's part of Rho.
@@ -115,16 +108,12 @@ impl Entry {
     fn choice(&self) -> Result<Option<Vec<u8>>> {
         match self.scope {
             Scope::BuiltIn => Ok(self.grant.exists().then(Vec::new)),
-            Scope::User | Scope::Project => grant_bytes(&self.grant),
+            Scope::User => grant_bytes(&self.grant),
         }
     }
 
     fn review(&mut self) -> Result<()> {
         let (digest, definition, text) = self.read()?;
-        ensure!(
-            self.scope != Scope::Project || definition.git_hosts.is_empty(),
-            "project extensions can't connect Git hosts; put it in ~/.rho/extensions"
-        );
         self.install = super::install::recorded_source(&self.receipt, Some(digest));
         let grant = self.choice()?;
         if self.scope == Scope::BuiltIn {
@@ -133,7 +122,7 @@ impl Entry {
                 None => Status::Enabled,
             };
         } else if let Some(bytes) = &grant {
-            self.status = Grant::status(self.scope, bytes, digest, &definition);
+            self.status = Grant::status(bytes, digest, &definition);
         }
         self.revision = Some(self.revision_for(digest, grant.as_deref()));
         self.definition = Some(definition);
@@ -175,7 +164,7 @@ impl Entry {
                 .text
                 .clone()
                 .context("a built-in extension has no text"),
-            Scope::User | Scope::Project => source(&self.path),
+            Scope::User => source(&self.path),
         }
     }
 
@@ -211,16 +200,14 @@ pub(super) fn parse(path: &Path, source: String) -> Result<(AstModule, Definitio
 
 pub(super) struct Active {
     home: PathBuf,
-    cwd: PathBuf,
     roots: OnceLock<Arc<Roots>>,
     selection: Mutex<BTreeMap<String, Arc<Source>>>,
 }
 
 impl Active {
-    pub fn new(home: &Path, cwd: &Path) -> Arc<Self> {
+    pub fn new(home: &Path) -> Arc<Self> {
         Arc::new(Self {
             home: home.to_owned(),
-            cwd: cwd.to_owned(),
             roots: OnceLock::new(),
             selection: Mutex::default(),
         })
@@ -241,8 +228,7 @@ impl Active {
                     }
                     result => result.with_context(|| self.home.display().to_string())?,
                 };
-                self.roots
-                    .get_or_init(|| Arc::new(Roots::at(home, Some(&self.cwd))))
+                self.roots.get_or_init(|| Arc::new(Roots::at(home)))
             }
         };
         let entries = roots.candidates()?;
@@ -261,7 +247,6 @@ impl Active {
                     .remove(&entry.id)
                     .filter(|file| {
                         file.entry.path == entry.path
-                            && file.entry.ambiguous == entry.ambiguous
                             && file.entry.guard == entry.guard
                             && file.entry.status == entry.status
                     })
@@ -277,7 +262,6 @@ impl Scope {
     pub(super) fn prefix(self) -> &'static str {
         match self {
             Self::User => "user",
-            Self::Project => "project",
             Self::BuiltIn => "built-in",
         }
     }
@@ -295,7 +279,6 @@ const APPROVAL: &str = "approval-";
 
 impl Root {
     fn scripts(&self, files: fs::ReadDir, entries: &mut BTreeMap<String, Entry>) -> Result<()> {
-        let scope = self.scope;
         for file in files {
             let file = file?;
             let path = file.path();
@@ -328,19 +311,12 @@ impl Root {
                 );
                 (script, Status::Interrupted(reason))
             } else {
-                match scope {
-                    Scope::Project if link || script.is_symlink() => {
-                        let reason = "project extensions cannot be symlinks; use a copy or put the symlink in ~/.rho/extensions";
-                        (script, Status::Invalid(reason.to_owned()))
-                    }
-                    Scope::Project => (script, Status::Disabled),
-                    Scope::User | Scope::BuiltIn => match script.canonicalize() {
-                        Ok(resolved) => (resolved, Status::Disabled),
-                        Err(error) => (
-                            script,
-                            Status::Invalid(format!("could not resolve symlink target: {error}")),
-                        ),
-                    },
+                match script.canonicalize() {
+                    Ok(resolved) => (resolved, Status::Disabled),
+                    Err(error) => (
+                        script,
+                        Status::Invalid(format!("could not resolve symlink target: {error}")),
+                    ),
                 }
             };
             let pending = if folder && matches!(status, Status::Disabled) {
@@ -378,7 +354,6 @@ impl Root {
     pub(super) fn entry(&self, name: &str, path: PathBuf, status: Status) -> Entry {
         Entry {
             id: format!("{}/{name}", self.scope.prefix()),
-            ambiguous: false,
             same_name: false,
             path,
             status,
@@ -469,56 +444,30 @@ fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
 
 pub(super) struct Roots {
     built_in: Root,
-    locations: Vec<Root>,
-    pub project: Option<PathBuf>,
+    pub own: Root,
 }
 
 impl Roots {
-    pub(super) fn new(home: &Path, cwd: Option<&Path>) -> Result<Self> {
+    pub(super) fn new(home: &Path) -> Result<Self> {
         let home = match home.canonicalize() {
             Ok(home) => home,
             Err(error) if error.kind() == ErrorKind::NotFound => std::path::absolute(home)?,
             Err(error) => return Err(error.into()),
         };
-        Ok(Self::at(home, cwd))
+        Ok(Self::at(home))
     }
 
-    fn at(home: PathBuf, cwd: Option<&Path>) -> Self {
-        let root = |scope: Scope, dir: PathBuf, key: PathBuf| Root {
+    fn at(home: PathBuf) -> Self {
+        let root = |scope: Scope, dir: PathBuf| Root {
             scope,
             dir,
-            state: home.join("state/extensions").join(key),
+            state: home.join("state/extensions").join(scope.prefix()),
             old_grants: home.join("extension-grants").join(scope.prefix()),
         };
-        let mut roots = vec![root(Scope::User, home.join("extensions"), "user".into())];
-        let mut project_root = None;
-        if let Some(project) = cwd
-            .and_then(known_project_root)
-            .and_then(|p| p.canonicalize().ok())
-        {
-            let dir = project.join(".rho/extensions");
-            if dir != roots[0].dir {
-                let hash = hex::encode(Sha256::digest(project.as_os_str().as_encoded_bytes()));
-                // Shortened, so that a long name still leaves room for the hash.
-                let name = project.file_name().unwrap_or_default().to_string_lossy();
-                let name: String = name.chars().take(32).collect();
-                let key = format!("project/{name}-{}", &hash[..16]);
-                roots.push(root(Scope::Project, dir, key.into()));
-                project_root = Some(project);
-            }
-        }
         Self {
-            built_in: root(Scope::BuiltIn, PathBuf::new(), "built-in".into()),
-            locations: roots,
-            project: project_root,
+            built_in: root(Scope::BuiltIn, PathBuf::new()),
+            own: root(Scope::User, home.join("extensions")),
         }
-    }
-
-    pub(super) fn for_scope(&self, scope: Scope) -> Result<&Root> {
-        self.locations
-            .iter()
-            .find(|r| r.scope == scope)
-            .context("no project extension directory for this workspace")
     }
 
     pub(super) fn inspect(&self) -> Result<Vec<Entry>> {
@@ -548,86 +497,70 @@ impl Roots {
     /// The extensions whose files are there, by ID.
     pub(super) fn files(&self) -> BTreeMap<String, Entry> {
         let mut entries = BTreeMap::new();
-        for location in &self.locations {
-            let root = &location.dir;
-            let scripts = match fs::read_dir(root) {
-                Ok(files) => location.scripts(files, &mut entries),
-                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error.into()),
-            };
-            if let Err(error) = scripts {
-                tracing::warn!(%error, path = %root.display(), "could not read extensions");
-            }
+        let scripts = match fs::read_dir(&self.own.dir) {
+            Ok(files) => self.own.scripts(files, &mut entries),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = scripts {
+            tracing::warn!(%error, path = %self.own.dir.display(), "could not read extensions");
         }
         entries
     }
 
     fn candidates(&self) -> Result<Vec<Entry>> {
         let mut entries = self.files();
-        for location in &self.locations {
-            let root = &location.dir;
-            let scope = location.scope;
-            // A missing or invalid script must not silently remove a guard.
-            for path in location.grants()? {
-                let Some(bytes) = grant_bytes(&path)? else {
-                    continue;
-                };
-                let Ok(approved) = serde_json::from_slice::<Grant>(&bytes) else {
-                    continue;
-                };
-                let Some(name) = approved.guard else { continue };
-                // A copied folder is no approval. Its name can differ in case
-                // where that doesn't matter, so compare the folders themselves:
-                // the file can be replaced at any moment.
-                let expected = location.grant(&name);
-                let same_folder = expected
-                    .parent()
-                    .zip(path.parent())
-                    .is_some_and(|(a, b)| same_file::is_same_file(a, b).unwrap_or(false));
-                if !same_folder || expected.file_name() != path.file_name() {
-                    continue;
-                }
-                let id = format!("{}/{name}", scope.prefix());
-                let entry = entries.entry(id).or_insert_with(|| {
-                    location.entry(&name, root.join(&name), Status::MissingGuard)
-                });
-                entry.guard = Some(approved.digest);
+        // A missing or invalid script must not silently remove a guard.
+        for path in self.own.grants()? {
+            let Some(bytes) = grant_bytes(&path)? else {
+                continue;
+            };
+            let Ok(approved) = serde_json::from_slice::<Grant>(&bytes) else {
+                continue;
+            };
+            let Some(name) = approved.guard else { continue };
+            // A copied folder is no approval. Its name can differ in case
+            // where that doesn't matter, so compare the folders themselves:
+            // the file can be replaced at any moment.
+            let expected = self.own.grant(&name);
+            let same_folder = expected
+                .parent()
+                .zip(path.parent())
+                .is_some_and(|(a, b)| same_file::is_same_file(a, b).unwrap_or(false));
+            if !same_folder || expected.file_name() != path.file_name() {
+                continue;
             }
-        }
-        let mut seen = BTreeMap::<&str, &mut bool>::new();
-        for entry in entries.values_mut() {
-            let name = entry.id.split_once('/').unwrap().1;
-            if let Some(other) = seen.remove(name) {
-                *other = true;
-                entry.ambiguous = true;
-            } else {
-                seen.insert(name, &mut entry.ambiguous);
-            }
+            let missing = || {
+                let file = self.own.dir.join(&name);
+                self.own.entry(&name, file, Status::MissingGuard)
+            };
+            let id = format!("{}/{name}", self.own.scope.prefix());
+            entries.entry(id).or_insert_with(missing).guard = Some(approved.digest);
         }
         Ok(entries.into_values().collect())
     }
 }
 
-/// A name is only what its author claims, so another's file name and ID count
-/// too.
+/// A name is only what its author claims, so another's file name counts too,
+/// and so does a name that ends like a label of [`Entry::title`].
 fn mark_same_names(entries: &mut [Entry]) {
     let names: Vec<_> = entries
         .iter()
         .map(|entry| {
             let declared = entry.definition.as_ref().map(|d| d.name.to_lowercase());
-            (declared, entry.id.to_lowercase())
+            (declared, entry.name().to_lowercase())
         })
         .collect();
-    let file = |id: &str| id.split_once('/').map(|(_, name)| name.to_owned());
     for (index, entry) in entries.iter_mut().enumerate() {
-        let (declared, id) = &names[index];
-        let others = names.iter().enumerate().filter(|(at, _)| *at != index);
-        entry.same_name = others.into_iter().any(|(_, (theirs, their_id))| {
-            declared.as_ref().is_some_and(|name| {
-                Some(name) == theirs.as_ref()
-                    || Some(name) == file(their_id).as_ref()
-                    || name.contains(their_id.as_str())
-            }) || theirs.is_some() && *theirs == file(id)
+        let (declared, file) = &names[index];
+        let mut others = names.iter().enumerate().filter(|(at, _)| *at != index);
+        entry.same_name = others.any(|(_, (theirs, their_file))| {
+            theirs.as_ref() == Some(file)
+                || declared.as_ref().is_some_and(|name| {
+                    Some(name) == theirs.as_ref()
+                        || name == their_file
+                        || name.ends_with(&format!("({their_file})"))
+                })
         });
     }
 }

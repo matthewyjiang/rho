@@ -16,6 +16,9 @@ Nothing breaks.
 | --- | --- |
 | `methods` in `rho/provider/list` responses | `setup`, on each provider |
 | `rho/auth/cliproxyapi/get` and `rho/auth/cliproxyapi/set` | `setup` and `rho/provider/setup` |
+| `workspace` in `rho/extensions/list`, `setEnabled` and `setSetting` | Nothing. Extensions belong to the user, not to a project. |
+| `origin` in the `add` action of `rho/extensions/prepare` | Nothing. Rho always adds to `~/.rho/extensions`. |
+| `project` in `rho/extensions/list` responses | Nothing |
 | `child_threads` in session setup | Nothing. The daemon always runs subagents. |
 
 `rho/provider/list` now needs the `answer` capability.

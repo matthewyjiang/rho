@@ -2,8 +2,8 @@ use super::Sandbox;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{ExtensionsApply, ExtensionsPrepare},
-    ClientError, ErrorCode, ExtensionAction, ExtensionOrigin, ExtensionStatus,
-    ExtensionsApplyParams, ExtensionsPrepareParams, ExtensionsPrepareResponse,
+    ClientError, ErrorCode, ExtensionAction, ExtensionStatus, ExtensionsApplyParams,
+    ExtensionsPrepareParams, ExtensionsPrepareResponse,
 };
 use std::{
     fs,
@@ -43,7 +43,6 @@ async fn review_covers_the_whole_package_and_requires_answer() {
             source: "./demo".into(),
             path: None,
             git_ref: None,
-            origin: ExtensionOrigin::Project,
         },
     );
     let code = |err| match err {
@@ -64,7 +63,8 @@ async fn review_covers_the_whole_package_and_requires_answer() {
     else {
         panic!("expected review")
     };
-    let installed = workspace.join(".rho/extensions/demo");
+    let home = sandbox.isolated.rho_home().canonicalize().unwrap();
+    let installed = home.join("extensions/demo");
     assert_eq!(preview.destination, installed);
     let apply = ExtensionsApplyParams::new(request, preview.revision);
     assert_eq!(
@@ -80,7 +80,6 @@ async fn review_covers_the_whole_package_and_requires_answer() {
     assert!(!installed.exists());
     fs::remove_file(extra).unwrap();
     let list = client.request::<ExtensionsApply>(&apply).await.unwrap();
-    assert_eq!(list.project.as_ref(), Some(&workspace));
     assert_eq!(list.entries[0].status, ExtensionStatus::Disabled);
     assert_eq!(
         list.entries[0].install.as_ref().unwrap().source,
@@ -139,9 +138,9 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(added.status.success(), "{added:?}");
     assert_eq!(fs::read_to_string(&installed).unwrap(), SCRIPT);
     let status = || String::from_utf8(cli(&sandbox, &["inspect", "DEMO"]).stdout).unwrap();
-    assert!(status().contains("Demo (user/demo) (disabled)"));
+    assert!(status().contains("Demo (demo) (disabled)"));
     assert!(cli(&sandbox, &enable).status.success());
-    assert!(status().contains("Demo (user/demo) (enabled)"));
+    assert!(status().contains("Demo (demo) (enabled)"));
     fs::write(&installed, format!("{SCRIPT}# local edit\n")).unwrap();
     assert!(status().contains("Local copy differs from the recorded source"));
     fs::write(&installed, SCRIPT).unwrap();
@@ -150,7 +149,7 @@ fn managed_copies_start_off_and_leave_settings_behind() {
     assert!(String::from_utf8_lossy(&removed.stdout).contains(settings.to_str().unwrap()));
     assert!(!installed.exists());
     fs::write(&installed, SCRIPT).unwrap();
-    assert!(status().contains("Demo (user/demo) (disabled)"));
+    assert!(status().contains("Demo (demo) (disabled)"));
     assert_eq!(fs::read_to_string(settings).unwrap(), "# future settings\n");
     assert_eq!(fs::read_to_string(config).unwrap(), original);
 }
@@ -270,7 +269,7 @@ fn check_all_only_reports_differences_and_never_installs() {
         shown.contains("rho extensions update demo") && shown.contains("Only other files changed"),
         "{shown}"
     );
-    assert!(shown.contains("Up to date: Demo (user/same)") && !shown.contains("own.star"));
+    assert!(shown.contains("Up to date: Demo (same)") && !shown.contains("own.star"));
     let notes = home.join("extensions/demo/notes");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "before");
     assert!(!cli(&sandbox, &["update", "own", "--yes"]).status.success());
@@ -287,4 +286,25 @@ fn check_all_only_reports_differences_and_never_installs() {
     assert_eq!(fs::read_to_string(notes).unwrap(), "after");
     let status = cli(&sandbox, &["inspect", "demo"]);
     assert!(String::from_utf8_lossy(&status.stdout).contains("(disabled)"));
+}
+
+// Covers: a name in the wrong case turning on another script than was meant,
+// where two differ only in case. Owner: CLI name lookup.
+// macOS file systems hold only one of them.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_name_two_extensions_share_but_for_case_turns_on_neither() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.isolated.rho_home().join("extensions");
+    fs::create_dir_all(&dir).unwrap();
+    for file in ["Demo.star", "demo.star"] {
+        fs::write(dir.join(file), SCRIPT).unwrap();
+    }
+    let refused = cli(&sandbox, &["enable", "DEMO", "--yes"]);
+    assert!(!refused.status.success());
+    let error = String::from_utf8(refused.stderr).unwrap();
+    for name in ["Demo", "demo"] {
+        assert!(error.contains(name), "{error}");
+    }
+    assert!(cli(&sandbox, &["enable", "demo", "--yes"]).status.success());
 }

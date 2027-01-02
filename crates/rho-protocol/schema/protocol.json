@@ -8004,9 +8004,6 @@
               "const": "add",
               "type": "string"
             },
-            "origin": {
-              "$ref": "#/$defs/ExtensionOrigin"
-            },
             "path": {
               "description": "Selector within the repository, including a name returned by `select`.",
               "type": [
@@ -8021,8 +8018,7 @@
           },
           "required": [
             "kind",
-            "source",
-            "origin"
+            "source"
           ],
           "type": "object"
         },
@@ -8148,11 +8144,11 @@
           ]
         },
         "display_name": {
-          "description": "What to show people: the name its file gives, with the ID when another\nextension has that name. Use `id` for requests.",
+          "description": "What to show people: the name its file gives, with [`Self::name`] when\nanother extension has that name. Use `id` for requests.",
           "type": "string"
         },
         "id": {
-          "description": "Scoped identifier, e.g. `user/rtk`, `project/rtk` or `built-in/gitea`.",
+          "description": "Scoped identifier, `user/rtk` or `built-in/gitea`. People read and type\n[`Self::name`].",
           "type": "string"
         },
         "install": {
@@ -8256,8 +8252,7 @@
       "anyOf": [
         {
           "enum": [
-            "user",
-            "project"
+            "user"
           ],
           "type": "string"
         },
@@ -8608,15 +8603,6 @@
     },
     "ExtensionsListParams": {
       "description": "Params of [`EXTENSIONS_LIST`].",
-      "properties": {
-        "workspace": {
-          "description": "Absolute directory on the daemon's machine. Omit for user extensions only.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
       "type": "object"
     },
     "ExtensionsListResponse": {
@@ -8627,13 +8613,6 @@
             "$ref": "#/$defs/ExtensionEntry"
           },
           "type": "array"
-        },
-        "project": {
-          "description": "Real project root for project installs, absent when only user scope exists.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -8648,7 +8627,7 @@
           "$ref": "#/$defs/ExtensionAction"
         },
         "workspace": {
-          "description": "Absolute directory on the daemon's machine for project scope and relative sources.",
+          "description": "Absolute directory on the daemon's machine for relative sources.",
           "type": [
             "string",
             "null"
@@ -8768,13 +8747,6 @@
             "string",
             "null"
           ]
-        },
-        "workspace": {
-          "description": "The workspace of the listing the user reviewed.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -8808,13 +8780,6 @@
             }
           ],
           "description": "The override, or explicit `null` to reset. Omission is not a reset."
-        },
-        "workspace": {
-          "description": "The workspace of the listing the user reviewed.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [

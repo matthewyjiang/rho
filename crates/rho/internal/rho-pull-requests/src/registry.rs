@@ -27,7 +27,7 @@ use rho_host_process::user_login::UserLogin;
 /// the file does not load.
 pub type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + Send + Sync>;
 
-/// Reads the Git host scripts that are on now. The first that names a host
+/// Reads the Git host scripts there are now. The first that names a host
 /// serves it.
 pub type ReadScripts = Box<dyn Fn() -> BoxFuture<'static, Vec<ScriptFile>> + Send + Sync>;
 
@@ -180,7 +180,22 @@ impl ForgeRegistry {
     pub(super) async fn reading(&self, host: &str) -> Result<Arc<dyn Forge>, ReadError> {
         match self.serving(host, || self.gh.signed_in(host)).await? {
             Some(served) => Ok(served.forge),
-            None => Err(ReadError::NoForge(no_forge(host))),
+            None => Err(ReadError::NoForge(self.unserved(host).await)),
+        }
+    }
+
+    /// Why nothing can be done on `host`, which no forge serves, for people:
+    /// with the way back if its built-in script is off.
+    pub(crate) async fn unserved(&self, host: &str) -> String {
+        let entries = self.entries().await;
+        let mut off = entries.scripts.files.iter().filter(|file| !file.on);
+        let found = off.find_map(|file| Some((file, file.connects(host)?)));
+        match found {
+            Some((file, name)) => {
+                let id = file.name.rsplit('/').next().unwrap_or(&file.name);
+                format!("{name} is turned off, so Rho can't read pull requests on {host}. Turn it on in Settings → Git or run `rho extensions enable {id}`.")
+            }
+            None => no_forge(host),
         }
     }
 
@@ -335,7 +350,7 @@ impl Entries {
 impl Scripts {
     fn read(files: Vec<ScriptFile>, login: &Arc<UserLogin>) -> Self {
         let mut by_host = BTreeMap::<String, (ForgeSource, Arc<dyn Forge>)>::new();
-        for file in &files {
+        for file in files.iter().filter(|file| file.on) {
             // The extension list showed a wrong declaration before this.
             let hosts = HostScript::read(&file.name, &file.source)
                 .inspect_err(|error| tracing::warn!(%error, file = file.name, "could not load"))

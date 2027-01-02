@@ -11,45 +11,24 @@ use rho_protocol::{
 };
 use std::path::Path;
 
-pub(super) fn workspace_dir(workspace: Option<&Path>) -> Result<Option<&Path>> {
-    if let Some(path) = workspace {
-        ensure!(
-            path.is_absolute(),
-            "expected an absolute workspace directory"
-        );
-        if path.try_exists()? {
-            ensure!(path.is_dir(), "expected an absolute workspace directory");
-        } else {
-            // A resumed session can outlive its worktree. Never resolve a
-            // missing directory to a surviving ancestor's project.
-            return Ok(None);
-        }
-    }
-    Ok(workspace)
+fn inspect() -> Result<Vec<Entry>> {
+    inventory::inspect(&rho_other_agents::paths::rho_dir()?)
 }
 
-fn roots(workspace: Option<&Path>) -> Result<inventory::Roots> {
-    inventory::Roots::new(
-        &rho_other_agents::paths::rho_dir()?,
-        workspace_dir(workspace)?,
-    )
+fn find(id: &str) -> Result<Entry> {
+    let mut entries = inspect()?.into_iter();
+    entries
+        .find(|entry| entry.id == id)
+        .with_context(|| format!("unknown extension {id:?}"))
 }
 
-pub fn list(workspace: Option<&Path>) -> Result<ExtensionsListResponse> {
-    let roots = roots(workspace)?;
-    let mut response =
-        ExtensionsListResponse::new(roots.inspect()?.into_iter().map(wire_entry).collect());
-    response.project = roots.project;
-    Ok(response)
+pub fn list() -> Result<ExtensionsListResponse> {
+    let entries = inspect()?.into_iter().map(wire_entry).collect();
+    Ok(ExtensionsListResponse::new(entries))
 }
 
 pub fn apply(params: ExtensionsSetEnabledParams) -> Result<ExtensionsListResponse> {
-    let workspace = params.workspace.as_deref();
-    let entry = roots(workspace)?
-        .inspect()?
-        .into_iter()
-        .find(|entry| entry.id == params.id)
-        .with_context(|| format!("unknown extension {:?}", params.id))?;
+    let entry = find(&params.id)?;
     if params.enabled {
         ensure!(
             params.revision.is_some() && params.revision == entry.revision,
@@ -58,20 +37,14 @@ pub fn apply(params: ExtensionsSetEnabledParams) -> Result<ExtensionsListRespons
         );
     }
     set_enabled(&entry, params.enabled)?;
-    list(workspace)
+    list()
 }
 
 pub fn set_setting(
     params: rho_protocol::ExtensionsSetSettingParams,
 ) -> Result<ExtensionsListResponse> {
-    let workspace = params.workspace.clone();
-    let entry = roots(workspace.as_deref())?
-        .inspect()?
-        .into_iter()
-        .find(|entry| entry.id == params.id)
-        .with_context(|| format!("unknown extension {:?}", params.id))?;
-    super::settings::save(&entry, params)?;
-    list(workspace.as_deref())
+    super::settings::save(&find(&params.id)?, params)?;
+    list()
 }
 
 pub(super) fn wire_definition(d: super::Definition) -> ExtensionDefinition {
@@ -88,7 +61,6 @@ fn wire_entry(entry: Entry) -> ExtensionEntry {
     let path = entry.location().map(Path::to_owned);
     let origin = match entry.scope {
         Scope::User => ExtensionOrigin::User,
-        Scope::Project => ExtensionOrigin::Project,
         Scope::BuiltIn => ExtensionOrigin::BuiltIn,
     };
     let status = match entry.status {

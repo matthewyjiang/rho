@@ -203,7 +203,7 @@ async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
 
 // Covers: which of two files answers for a host, the person's own before a
 // built-in one and `[forges]` before both, and a script turned off or on
-// counting at once.
+// counting at once, with the way to turn it on again.
 // Owner: forge registry
 #[tokio::test]
 async fn the_scripts_that_are_on_serve_their_hosts() {
@@ -211,6 +211,7 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
         name: "user/mine".into(),
         source: "extension(runs=['tool'], git_hosts={'codeberg.org': {'name': 'Mine'}})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\n".into(),
         from: ForgeSource::Extension,
+        on: true,
     };
     let entries = Arc::new(Mutex::new(ForgesConfig::default()));
     let on = Arc::new(Mutex::new(built_in()));
@@ -235,8 +236,19 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::Config));
 
     *entries.lock().unwrap() = ForgesConfig::default();
-    on.lock().unwrap().clear();
+    for script in on.lock().unwrap().iter_mut() {
+        script.on = false;
+    }
     assert_eq!(source("codeberg.org").await, None);
+    let way_back = forges.unserved("codeberg.org").await;
+    assert!(
+        way_back.contains("`rho extensions enable gitea`"),
+        "{way_back}"
+    );
+    // Not there at all, as when the person's own file took its name.
+    on.lock().unwrap().clear();
+    let gone = forges.unserved("codeberg.org").await;
+    assert!(!gone.contains("rho extensions enable"), "{gone}");
     assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
 }
 

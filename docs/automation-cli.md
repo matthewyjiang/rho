@@ -571,12 +571,12 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho credential-store probe [os|file]` | Test a credential backend with a temporary secret. Defaults to `os`. |
 | `rho credential-store set <BACKEND>` | Save `os` or `file` as the credential backend in config (`behavior.credential_store`). |
 | `rho credential-store status` | Print the saved credential backend policy: `unset`, `os`, or `file`. |
-| `rho extensions add <SOURCE> [--project] [--path <PATH>] [--ref <REF>] [--yes]` | [Copy an extension](/integrations/extensions#add-and-remove-extensions) from a repository or local path. It starts disabled. |
+| `rho extensions add <SOURCE> [--path <PATH>] [--ref <REF>] [--yes]` | [Copy an extension](/integrations/extensions#add-and-remove-extensions) from a repository or local path. It starts disabled. |
 | `rho extensions update [NAME] [--yes]` | [Check for updates](/integrations/extensions#update-extensions) without installing anything, or give a name to review and apply one update. `--yes` requires a name. |
 | `rho extensions remove <NAME> [--yes]` | Remove an unedited copy Rho added and keep its settings. |
-| `rho extensions list` | List [extensions](/integrations/extensions) and their permissions without running them. |
+| `rho extensions list [--built-in]` | List your [extensions](/integrations/extensions) and their permissions without running them. `--built-in` lists those included with Rho instead. |
 | `rho extensions check <FILE> --command <COMMAND> [--failed]` | [Try a sample](/integrations/extensions#try-an-extension-without-running-commands) without enabling the file, starting programs or writing logs. |
-| `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable`, `disable`, `update` and `remove`, use the name (`rtk`) or qualify it (`user/rtk` or `project/rtk`) if both exist. |
+| `rho extensions inspect <NAME>` | Show one extension's declaration and status. For `inspect`, `enable`, `disable`, `update` and `remove`, use the name of its file or folder (`rtk`). |
 | `rho extensions enable <NAME> [--yes]` | Review and enable an extension. |
 | `rho extensions disable <NAME>` | Disable an extension without deleting its files. |
 | `rho plugins list [--json]` | List discovered Agent Plugin packages (no package code execution). |

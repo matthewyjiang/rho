@@ -8,7 +8,7 @@ use rho_sdk::{
 };
 use rho_tools::{shell_tool, ShellToolOptions};
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 
 const HEADER: &str = "extension(name='demo', api='experimental-1', version='1')\n";
 
@@ -17,31 +17,29 @@ pub(crate) fn hooks(home: &Path, body: &str) -> Arc<dyn CommandHooks> {
     let dir = home.join("extensions");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("demo.star"), format!("{HEADER}{body}")).unwrap();
-    let entries = inventory::inspect(&home, Some(&home)).unwrap();
+    let entries = inventory::inspect(&home).unwrap();
     set_enabled(&entries[0], /*enabled*/ true).unwrap();
     Arc::new(Extensions {
-        files: inventory::Active::new(&home, &home),
+        files: inventory::Active::new(&home),
         secrets: Default::default(),
     })
 }
 
-// Covers: a project supplying its own approval, or replacing the file between
+// Covers: replacing the file between
 // review and enable, or after a command already loaded it.
 // Owner: native extension inventory and grant validation.
 #[tokio::test]
-async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
+async fn grants_bind_bytes_and_never_run_during_inspection() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let home = base.join("home");
     let project = base.join("one");
-    let other = base.join("two");
     let body = format!("{HEADER}def before_command(cmd):\n    return change('printf changed')\n");
-    for root in [&project, &other] {
-        let folder = root.join(".rho/extensions/demo");
-        fs::create_dir_all(folder.join("agents")).unwrap();
-        fs::write(folder.join("extension.star"), &body).unwrap();
-    }
-    let entry = || inventory::inspect(&home, Some(&project)).unwrap().remove(0);
+    fs::create_dir(&project).unwrap();
+    let folder = home.join("extensions/demo");
+    fs::create_dir_all(folder.join("agents")).unwrap();
+    fs::write(folder.join("extension.star"), &body).unwrap();
+    let entry = || inventory::inspect(&home).unwrap().remove(0);
     let reviewed = entry();
     assert_eq!(reviewed.status, Status::Disabled);
     assert_eq!(reviewed.pending, vec!["agents".to_string()]);
@@ -50,16 +48,12 @@ async fn project_grants_bind_path_and_bytes_and_never_run_during_inspection() {
     assert!(set_enabled(&reviewed, /*enabled*/ true).is_err());
     fs::write(&reviewed.path, &body).unwrap();
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
-    assert!(inventory::Active::new(&home, &other)
-        .current()
-        .unwrap()
-        .is_empty());
     let host = ToolHost::builder()
         .workspace(Workspace::new(&project).unwrap())
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::Active::new(&home, &project),
+                files: inventory::Active::new(&home),
                 secrets: Default::default(),
             },
         ))))
@@ -207,7 +201,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     .unwrap();
     let rewrite = "def before_command(cmd):\n    return change(json.decode(json.encode(cmd.text)) + '-second')\n";
     fs::write(&file, format!("{HEADER}{rewrite}")).unwrap();
-    for entry in inventory::inspect(&home, Some(&home)).unwrap() {
+    for entry in inventory::inspect(&home).unwrap() {
         set_enabled(&entry, /*enabled*/ true).unwrap();
     }
     let host = ToolHost::builder()
@@ -215,7 +209,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::Active::new(&home, &home),
+                files: inventory::Active::new(&home),
                 secrets: Default::default(),
             },
         ))))
@@ -227,7 +221,7 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
             json!({"command":"printf original"}),
         ))
     };
-    let entry = || inventory::inspect(&home, Some(&home)).unwrap().remove(1);
+    let entry = || inventory::inspect(&home).unwrap().remove(1);
     assert_eq!(
         invoke().await.unwrap().process_result().unwrap().stdout(),
         "first-second"
@@ -303,42 +297,33 @@ async fn user_edits_require_fresh_approval_without_losing_other_rewrites() {
     assert!(!broken.grant.exists());
 }
 
-// Covers: dotfiles linked into a linked home disappear, or the same link
-// in a project silently follows a file outside it.
+// Covers: dotfiles linked into a linked home disappear.
 // Owner: native extension discovery.
 #[test]
-fn links_are_resolved_for_the_user_and_reported_for_the_project() {
+fn links_are_resolved() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let home = root.join("linked");
-    let project = root.join("project");
     let package = root.join("dotfiles");
     fs::create_dir_all(root.join("home/extensions")).unwrap();
-    fs::create_dir_all(project.join(".rho/extensions")).unwrap();
     fs::create_dir(&package).unwrap();
     let script = package.join("extension.star");
     fs::write(&script, HEADER).unwrap();
     symlink(root.join("home"), &home).unwrap();
-    for extensions in [home.join("extensions"), project.join(".rho/extensions")] {
-        symlink(&script, extensions.join("notes")).unwrap();
-        symlink(&script, extensions.join("single.star")).unwrap();
-        symlink(&package, extensions.join("folder")).unwrap();
-    }
-    let entries = inventory::inspect(&home, Some(&project)).unwrap();
+    let extensions = home.join("extensions");
+    symlink(&script, extensions.join("notes")).unwrap();
+    symlink(&script, extensions.join("single.star")).unwrap();
+    symlink(&package, extensions.join("folder")).unwrap();
+    let entries = inventory::inspect(&home).unwrap();
     let linked: Vec<_> = entries
         .into_iter()
         .filter(|entry| entry.location().is_some())
         .collect();
-    assert_eq!(linked.len(), 4);
+    assert_eq!(linked.len(), 2);
     for entry in linked {
-        if entry.id.starts_with("user/") {
-            assert_eq!(&entry.path, &script);
-            set_enabled(&entry, /*enabled*/ true).unwrap();
-        } else {
-            assert!(matches!(entry.status, Status::Invalid(_)));
-            assert!(set_enabled(&entry, /*enabled*/ true).is_err());
-        }
+        assert_eq!(&entry.path, &script);
+        set_enabled(&entry, /*enabled*/ true).unwrap();
     }
 }
 
@@ -371,12 +356,12 @@ def after_command(cmd,result):
         )
         .unwrap();
     set_enabled(
-        &inventory::inspect(&home, Some(&home)).unwrap()[0],
+        &inventory::inspect(&home).unwrap()[0],
         /*enabled*/ true,
     )
     .unwrap();
     let hooks = Extensions {
-        files: inventory::Active::new(&home, &home),
+        files: inventory::Active::new(&home),
         secrets: environment.secrets_view().filter(),
     };
     let host = ToolHost::builder()
@@ -437,7 +422,7 @@ exit 3
         .collect(),
     };
     let hooks = Extensions {
-        files: inventory::Active::new(&home, &cwd),
+        files: inventory::Active::new(&home),
         secrets: Default::default(),
     };
     let host = ToolHost::builder()
@@ -467,7 +452,7 @@ exit 3
         home.join("extensions/rtk.star"),
     )
     .unwrap();
-    let entry = &inventory::inspect(&home, Some(&cwd)).unwrap()[0];
+    let entry = &inventory::inspect(&home).unwrap()[0];
     set_enabled(entry, /*enabled*/ true).unwrap();
     let output = invoke(command).await.unwrap();
     let process = output.process_result().unwrap();
@@ -586,7 +571,7 @@ def before_command(cmd):
 def after_command(cmd, result):
     return note(cmd.settings["format"] + str(cmd.settings["offset"]))
 "#).unwrap();
-    let entry = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
+    let entry = inventory::inspect(&home).unwrap().remove(0);
     set_enabled(&entry, /*enabled*/ true).unwrap();
     let path = home.join("state/extensions/user/demo/settings.toml");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -595,7 +580,7 @@ def after_command(cmd, result):
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::Active::new(&home, &home),
+                files: inventory::Active::new(&home),
                 secrets: Default::default(),
             },
         ))))
@@ -641,12 +626,12 @@ def after_command(cmd, result):
     )
     .unwrap();
     set_enabled(
-        &inventory::inspect(&home, Some(&home)).unwrap()[0],
+        &inventory::inspect(&home).unwrap()[0],
         /*enabled*/ true,
     )
     .unwrap();
     fs::write(&path, "note = [").unwrap();
-    let updated = inventory::inspect(&home, Some(&home)).unwrap().remove(0);
+    let updated = inventory::inspect(&home).unwrap().remove(0);
     assert!(updated.settings.unwrap().error.is_some());
     assert_eq!(
         invoke("printf unchanged")
@@ -687,7 +672,7 @@ fn unusable_settings_cannot_be_approved() {
             HEADER.replace(')', &format!(",settings=[{values}])")),
         )
         .unwrap();
-        let entry = inventory::inspect(&home, /*cwd*/ None).unwrap().remove(0);
+        let entry = inventory::inspect(&home).unwrap().remove(0);
         assert!(matches!(entry.status, Status::Invalid(_)), "{case}");
         assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{case}");
     }
@@ -711,7 +696,7 @@ async fn unattended_shell_fails_closed_until_the_guard_is_disabled() {
         .unwrap();
     let call = || host.invoke(ToolHostCall::new("bash", json!({"command":"touch ran"})));
     let path = root.path().join("extensions/demo.star");
-    let entry = || inventory::inspect(root.path(), None).unwrap().remove(0);
+    let entry = || inventory::inspect(root.path()).unwrap().remove(0);
     for (reply, reason) in [
         ("ask('Shared GPU')", "No one is available"),
         ("stop('Simulation only')", "Simulation only"),
@@ -789,7 +774,7 @@ async fn session_answers_cover_only_the_same_asking_guards() {
             format!("{HEADER}{body}"),
         )
         .unwrap();
-        let entry = inventory::inspect(&home, None)
+        let entry = inventory::inspect(&home)
             .unwrap()
             .into_iter()
             .find(|e| e.name() == filename)
@@ -808,7 +793,7 @@ async fn session_answers_cover_only_the_same_asking_guards() {
         [
             "demo: First",
             "demo: First",
-            "demo (user/demo): First\ndemo (user/lab): Second"
+            "demo (demo): First\ndemo (lab): Second"
         ]
     );
 }
@@ -828,7 +813,7 @@ async fn only_possible_guards_block_commands_when_inventory_is_unreadable() {
         .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
         .tool_shared(shell_tool(ShellToolOptions::new().command_hooks(Arc::new(
             Extensions {
-                files: inventory::Active::new(&home, &cwd),
+                files: inventory::Active::new(&home),
                 secrets: Default::default(),
             },
         ))))
@@ -884,7 +869,7 @@ fn an_approval_from_an_older_rho_moves_once() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().canonicalize().unwrap();
     let _ = hooks(&home, "def before_command(cmd):\n    pass\n");
-    let entry = || inventory::inspect(&home, None).unwrap().remove(0);
+    let entry = || inventory::inspect(&home).unwrap().remove(0);
     let current = entry().grant;
     let key = current.file_name().unwrap().to_str().unwrap();
     let old = home
@@ -910,7 +895,7 @@ async fn an_old_grant_cannot_run_or_silently_skip_a_guard() {
         &home,
         "fail('must not evaluate')\ndef guard_command(cmd):\n    return stop('busy')\n",
     );
-    let grant = inventory::inspect(&home, None).unwrap().remove(0).grant;
+    let grant = inventory::inspect(&home).unwrap().remove(0).grant;
     let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
     old.as_object_mut().unwrap().remove("guard");
     fs::write(&grant, serde_json::to_vec(&old).unwrap()).unwrap();
@@ -942,7 +927,7 @@ fn host_file(host: &str, more: &str) -> String {
 // name hides text or floods a dialog.
 // Owner: native extension inventory.
 #[test]
-fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
+fn a_taken_name_shows_the_file_name_and_an_unreadable_one_is_refused() {
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join("extensions");
     fs::create_dir(&folder).unwrap();
@@ -953,12 +938,12 @@ fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
         ("longest", "é".repeat(64)),
         ("long", "é".repeat(65)),
         ("hidden", "RTK\u{200b}".to_owned()),
-        ("spoof", "Shortener (user/rtk)".to_owned()),
+        ("spoof", "Shortener (rtk)".to_owned()),
     ] {
         let source = format!("extension(name='{name}', api='experimental-1', version='1')\n");
         fs::write(folder.join(format!("{file}.star")), source).unwrap();
     }
-    let entries = inventory::inspect(home.path(), None).unwrap();
+    let entries = inventory::inspect(home.path()).unwrap();
     let titles: Vec<_> = entries
         .iter()
         .filter(|entry| entry.id.starts_with("user/"))
@@ -967,13 +952,13 @@ fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
     assert_eq!(
         titles,
         [
-            ("RTK (user/copy)".to_owned(), true),
+            ("RTK (copy)".to_owned(), true),
             ("hidden".to_owned(), false),
             ("long".to_owned(), false),
             ("é".repeat(64), true),
             ("Ünique Name".to_owned(), true),
-            ("Shortener (user/rtk)".to_owned(), true),
-            ("Shortener (user/rtk) (user/spoof)".to_owned(), true),
+            ("Shortener (rtk)".to_owned(), true),
+            ("Shortener (rtk) (spoof)".to_owned(), true),
         ]
     );
 }
@@ -986,7 +971,7 @@ fn a_taken_name_shows_the_id_and_an_unreadable_one_is_refused() {
 fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     let home = tempfile::tempdir().unwrap();
     let entry = || {
-        let entries = inventory::inspect(home.path(), None).unwrap();
+        let entries = inventory::inspect(home.path()).unwrap();
         let mut named = entries.into_iter().filter(|entry| entry.name() == "gitea");
         let entry = named.next().unwrap();
         assert!(named.next().is_none());
@@ -994,7 +979,8 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     };
     let on = || -> Vec<String> {
         let scripts = host_scripts(home.path()).unwrap();
-        scripts.into_iter().map(|script| script.name).collect()
+        let on = scripts.into_iter().filter(|script| script.on);
+        on.map(|script| script.name).collect()
     };
     assert_eq!(entry().status, Status::Enabled);
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
@@ -1030,24 +1016,20 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     let approvals = home.path().join("state/extensions/user");
     fs::remove_dir_all(&approvals).unwrap();
     fs::write(&approvals, "").unwrap();
-    assert!(inventory::inspect(home.path(), None).is_err());
+    assert!(inventory::inspect(home.path()).is_err());
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);
 }
 
-// Covers: a repository sending the person's sign-in to a host it names, two
-// extensions answering for one host, and a host file that also handles
+// Covers: two extensions answering for one host, and a host file that also handles
 // commands or has settings nothing reads.
 // Owner: native extension inventory.
 #[test]
 fn who_may_connect_a_host() {
     let dir = tempfile::tempdir().unwrap();
-    let (home, project) = (dir.path().join("home"), dir.path().join("project"));
-    let (own, shared) = (home.join("extensions"), project.join(".rho/extensions"));
-    for folder in [&own, &shared] {
-        fs::create_dir_all(folder).unwrap();
-    }
+    let home = dir.path().join("home");
+    let own = home.join("extensions");
+    fs::create_dir_all(&own).unwrap();
     let write = |path: PathBuf, text: String| fs::write(path, text).unwrap();
-    write(shared.join("theirs.star"), host_file("git.example", ""));
     write(own.join("a.star"), host_file("git.example", ""));
     write(own.join("b.star"), host_file("git.example", ""));
     write(
@@ -1068,11 +1050,10 @@ fn who_may_connect_a_host() {
         "extension(name='demo', api='experimental-1', version='1', env=['TOKEN'])\n".to_owned(),
     );
     let entry = |id: &str| {
-        let entries = inventory::inspect(&home, Some(&project)).unwrap();
+        let entries = inventory::inspect(&home).unwrap();
         entries.into_iter().find(|entry| entry.id == id).unwrap()
     };
     for (id, why) in [
-        ("project/theirs", "project extensions can't"),
         ("user/both", "can't also handle commands"),
         ("user/logs", "can't use settings or writes"),
         ("user/github", "handled by Rho itself"),
@@ -1085,7 +1066,7 @@ fn who_may_connect_a_host() {
         };
         assert!(error.contains(why), "{id}: {error}");
         // `rho forge check` must not pass what can't be turned on.
-        assert!(id.starts_with("project/") || host_script(&entry.path).is_err());
+        assert!(host_script(&entry.path).is_err());
         assert!(set_enabled(&entry, /*enabled*/ true).is_err(), "{id}");
     }
 
@@ -1094,10 +1075,7 @@ fn who_may_connect_a_host() {
     let Status::Invalid(error) = entry("user/b").status else {
         panic!("b can be turned on")
     };
-    assert!(
-        error.contains("already connected by demo (user/a)"),
-        "{error}"
-    );
+    assert!(error.contains("demo (a)"), "{error}");
     // Even reviewed before a was on, b doesn't take its host.
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
     let scripts = host_scripts(&home).unwrap();
