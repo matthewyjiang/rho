@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 
-use super::{DEFAULT_SIZE, STARTUP, STREAM};
+use super::{panel_pointer::drag_copy, DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
     env::IsolatedHome,
     keys::Key,
@@ -31,8 +31,9 @@ const ELSEWHERE: &str = "3333333b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
 // typed after its question could be read, is refused once a commit was pushed
 // that the view did not show, and happens once however often Enter is pressed,
 // at its commit in each repository it changes; a comment left with Esc is
-// still there and is sent as typed, with Up going by the rows on screen; `/pr
-// <number>` links a pull request, Tab goes around, and it unlinks.
+// still there and is sent as typed, with Up going by the rows on screen; its
+// text is copied with the mouse; `/pr <number>` links a pull request, Tab goes
+// around, and it unlinks.
 // Owner: interactive TUI (PTY)
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "pull_request_view",
@@ -56,6 +57,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::AssertText("unit tests"),
+        Step::Custom(copy_a_check),
         Step::Phase("merge"),
         Step::Custom(merge),
         Step::Phase("comment"),
@@ -392,6 +394,11 @@ pub(super) const FOLDER_LIST: Scenario = Scenario::new(
     /*smoke*/ false,
 )
 .with_setup(setup_folder_of_many);
+
+fn copy_a_check(harness: &mut PtyHarness) -> Result<()> {
+    // OSC 52 with the base64 of the name.
+    drag_copy(harness, "unit tests", b"\x1b]52;c;dW5pdCB0ZXN0cw==\x1b\\")
+}
 
 fn merge(harness: &mut PtyHarness) -> Result<()> {
     // Typed as one, so nobody read the question.

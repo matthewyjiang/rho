@@ -421,7 +421,8 @@ impl List {
         for (at, lines) in items.iter().enumerate() {
             let ended = |row: &Row| matches!(row, Row::Ended { .. });
             let first_ended = ended(&rows[at]) && !rows[..at].iter().any(ended);
-            list.measure(usize::from(first_ended && at > 0), lines.len());
+            let gap = usize::from(first_ended && at > 0);
+            list.measure(gap, lines.len());
         }
         let selected = self.at(&rows);
         let viewport = list.viewport(
