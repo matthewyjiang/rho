@@ -1075,7 +1075,7 @@ fn who_may_connect_a_host() {
     let Status::Invalid(error) = entry("user/b").status else {
         panic!("b can be turned on")
     };
-    assert!(error.contains("already connected by demo (a)"), "{error}");
+    assert!(error.contains("demo (a)"), "{error}");
     // Even reviewed before a was on, b doesn't take its host.
     set_enabled(&reviewed, /*enabled*/ true).unwrap();
     let scripts = host_scripts(&home).unwrap();

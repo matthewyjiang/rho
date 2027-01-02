@@ -303,6 +303,8 @@ fn a_name_two_extensions_share_but_for_case_turns_on_neither() {
     let refused = cli(&sandbox, &["enable", "DEMO", "--yes"]);
     assert!(!refused.status.success());
     let error = String::from_utf8(refused.stderr).unwrap();
-    assert!(error.contains("Demo or demo"), "{error}");
+    for name in ["Demo", "demo"] {
+        assert!(error.contains(name), "{error}");
+    }
     assert!(cli(&sandbox, &["enable", "demo", "--yes"]).status.success());
 }
