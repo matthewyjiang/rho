@@ -26,9 +26,9 @@ Rho supports Moonshot's OpenAI-compatible Chat Completions API through two expli
 | API base | `https://api.kimi.com/coding/v1` |
 | Model list | Refreshable after authentication |
 
-Both providers send turns to `/chat/completions` and fetch models from `/models`. Their model lists can be updated through `/refresh-models` after authentication. Rho keeps the context limits that the model-list API returns for your account.
+Both providers send requests to `/chat/completions` and fetch models from `/models`. Run `/refresh-models` after signing in to update the model list. Rho uses the context limits the `/models` API returns for your account.
 
-Both send the reasoning level in the top-level `reasoning_effort` field. The levels you can pick come from [models.dev](https://models.dev).
+Both send the reasoning level in the top-level `reasoning_effort` field. Available levels come from [models.dev](https://models.dev).
 
 ## Moonshot API key
 
@@ -67,11 +67,13 @@ Select a model after login:
 /model kimi-code/<model-id>
 ```
 
-How much context a model takes depends on your plan, so Rho reads your model list before a session starts when it has no list from the last day. While it has none, it uses at most 256K.
+A model's context limit depends on your plan, so Rho fetches your model list before starting a session if its cached list is missing or older than a day. Until a list is fetched, Rho caps context at 256K.
 
-Reasoning can be turned off only for models that list it, such as K3. By [Kimi's documentation](https://www.kimi.com/code/docs/en/kimi-code/models.html), K2.8 Preview then answers in its place.
+Reasoning can only be turned off for models that list that option, such as K3. According to [Kimi's documentation](https://www.kimi.com/code/docs/en/kimi-code/models.html), K2.8 Preview answers in its place when reasoning is off.
 
-Usage counts at the price of the same model on Moonshot's API. A model that isn't sold there has no price.
+Because Kimi Code is a subscription, `/spend` estimates usage using the matching model's price on Moonshot's API rather than what you are billed. Models not offered on Moonshot's API show no price.
+
+Sending `reasoning_effort` follows Kimi's documentation and has not yet been tested against a live Kimi Code account.
 
 For automation after a prior login or with `KIMI_ACCESS_TOKEN`:
 
