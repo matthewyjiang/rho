@@ -211,6 +211,7 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
         name: "user/mine".into(),
         source: "extension(runs=['tool'], git_hosts={'codeberg.org': {'name': 'Mine'}})\ndef branch(ask):\n    return None\ndef summary(ask):\n    return None\n".into(),
         from: ForgeSource::Extension,
+        on: true,
     };
     let entries = Arc::new(Mutex::new(ForgesConfig::default()));
     let on = Arc::new(Mutex::new(built_in()));
@@ -235,14 +236,20 @@ async fn the_scripts_that_are_on_serve_their_hosts() {
     assert_eq!(source("codeberg.org").await, Some(ForgeSource::Config));
 
     *entries.lock().unwrap() = ForgesConfig::default();
-    on.lock().unwrap().clear();
+    for script in on.lock().unwrap().iter_mut() {
+        script.on = false;
+    }
     assert_eq!(source("codeberg.org").await, None);
-    let way_back = crate::no_forge("codeberg.org");
+    let way_back = forges.unserved("codeberg.org").await;
     assert!(
         way_back.starts_with("Gitea and Codeberg is turned off")
             && way_back.contains("`rho extensions enable gitea`"),
         "{way_back}"
     );
+    // Not there at all, as when the person's own file took its name.
+    on.lock().unwrap().clear();
+    let gone = forges.unserved("codeberg.org").await;
+    assert!(!gone.contains("turned off"), "{gone}");
     assert_eq!(source("gitlab.com").await, Some(ForgeSource::BuiltIn));
 }
 

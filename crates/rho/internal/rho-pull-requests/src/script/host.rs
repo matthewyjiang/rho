@@ -98,6 +98,9 @@ pub struct ScriptFile {
     pub source: String,
     /// Whose it is: [`ForgeSource::BuiltIn`] or [`ForgeSource::Extension`].
     pub from: ForgeSource,
+    /// Only built-in ones are given while off: they serve nothing, but tell
+    /// how to turn them on.
+    pub on: bool,
 }
 
 /// The built-in scripts, all on.
@@ -107,26 +110,21 @@ pub(crate) fn built_in() -> Vec<ScriptFile> {
         name: name.to_owned(),
         source: source.to_owned(),
         from: ForgeSource::BuiltIn,
+        on: true,
     };
     BUILT_IN.map(file).into()
 }
 
-/// The built-in script that connects `host`, by file name and the name people
-/// read.
-pub(crate) fn built_in_for(host: &str) -> Option<(&'static str, String)> {
-    BUILT_IN.iter().find_map(|(file, source)| {
-        let ast = rho_script::parse(file, (*source).to_owned()).ok()?;
+impl ScriptFile {
+    /// The name people read, if this connects `host`. Runs nothing.
+    pub(crate) fn connects(&self, host: &str) -> Option<String> {
+        let ast = rho_script::parse(&self.name, self.source.clone()).ok()?;
         let (hosts, _) = declared_hosts(&ast).ok()?;
-        let name = fields(&ast)
-            .ok()?
-            .into_iter()
-            .find(|(key, _)| *key == "name")?;
+        let all = fields(&ast).ok()?;
+        let name = all.into_iter().find(|(key, _)| *key == "name")?;
         let name = literal(name.1).ok()?.to_owned();
-        hosts
-            .iter()
-            .any(|named| named == host)
-            .then_some((*file, name))
-    })
+        hosts.iter().any(|named| named == host).then_some(name)
+    }
 }
 
 /// The hosts `ast` connects and the variables its programs get, if its

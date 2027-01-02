@@ -979,7 +979,8 @@ fn a_built_in_extension_is_on_until_turned_off_or_replaced() {
     };
     let on = || -> Vec<String> {
         let scripts = host_scripts(home.path()).unwrap();
-        scripts.into_iter().map(|script| script.name).collect()
+        let on = scripts.into_iter().filter(|script| script.on);
+        on.map(|script| script.name).collect()
     };
     assert_eq!(entry().status, Status::Enabled);
     assert_eq!(on(), ["built-in/gitcafe", "built-in/gitea"]);

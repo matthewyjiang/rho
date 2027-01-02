@@ -287,3 +287,22 @@ fn check_all_only_reports_differences_and_never_installs() {
     let status = cli(&sandbox, &["inspect", "demo"]);
     assert!(String::from_utf8_lossy(&status.stdout).contains("(disabled)"));
 }
+
+// Covers: a name in the wrong case turning on another script than was meant,
+// where two differ only in case. Owner: CLI name lookup.
+// macOS file systems hold only one of them.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_name_two_extensions_share_but_for_case_turns_on_neither() {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.isolated.rho_home().join("extensions");
+    fs::create_dir_all(&dir).unwrap();
+    for file in ["Demo.star", "demo.star"] {
+        fs::write(dir.join(file), SCRIPT).unwrap();
+    }
+    let refused = cli(&sandbox, &["enable", "DEMO", "--yes"]);
+    assert!(!refused.status.success());
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(error.contains("Demo or demo"), "{error}");
+    assert!(cli(&sandbox, &["enable", "demo", "--yes"]).status.success());
+}

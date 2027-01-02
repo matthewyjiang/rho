@@ -15,21 +15,7 @@ use super::confirm;
 use crate::cli::ExtensionsCommand;
 
 pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
-    let find = |name: &str| {
-        let mut entries = inventory()?;
-        // Lists show a declared name that differs only in case without this one.
-        let found = entries
-            .iter()
-            .position(|entry| entry.name() == name)
-            .or_else(|| {
-                let same = |entry: &Entry| entry.name().eq_ignore_ascii_case(name);
-                entries.iter().position(same)
-            })
-            .with_context(|| {
-                format!("unknown extension {name:?}; run `rho extensions list` to see yours")
-            })?;
-        Ok::<_, anyhow::Error>(entries.swap_remove(found))
-    };
+    let find = |name: &str| find(inventory()?, name);
     let mut out = io::stdout();
     match command {
         ExtensionsCommand::Add {
@@ -86,7 +72,12 @@ pub(super) async fn run(command: &ExtensionsCommand) -> Result<()> {
             let mut entries = inventory()?;
             entries.retain(|entry| entry.location().is_none() == *built_in);
             if entries.is_empty() {
-                writeln!(out, "No extensions yet. Run `rho extensions list --built-in` to see extensions included with Rho.")?;
+                let none = if *built_in {
+                    "Your own extensions replace every extension included with Rho."
+                } else {
+                    "No extensions yet. Run `rho extensions list --built-in` to see extensions included with Rho."
+                };
+                writeln!(out, "{none}")?;
             }
             for (index, entry) in entries.iter().enumerate() {
                 if index != 0 {
@@ -292,4 +283,21 @@ async fn check_updates(entries: Vec<Entry>) -> Result<()> {
     }
     ensure!(!failed, "some extensions could not be checked");
     Ok(())
+}
+
+/// The entry called `name`. Lists show a declared name that differs only in
+/// case without this one, so any case will do, unless two differ in nothing
+/// else: turning one on lets its code run.
+fn find(mut entries: Vec<Entry>, name: &str) -> anyhow::Result<Entry> {
+    if let Some(exact) = entries.iter().position(|entry| entry.name() == name) {
+        return Ok(entries.swap_remove(exact));
+    }
+    entries.retain(|entry| entry.name().eq_ignore_ascii_case(name));
+    if let [one, two, ..] = &entries[..] {
+        let (one, two) = (one.name(), two.name());
+        anyhow::bail!("{name} could be {one} or {two}; type the exact name");
+    }
+    entries.pop().with_context(|| {
+        format!("unknown extension {name:?}; run `rho extensions list` to see yours")
+    })
 }

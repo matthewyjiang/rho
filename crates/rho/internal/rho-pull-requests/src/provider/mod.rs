@@ -15,8 +15,8 @@ use rho_protocol::{
 };
 
 use super::{
-    holds_sign_in, no_forge, quiet_gh, script::ScriptForge, Changes, ForgeListing, ForgeLogin,
-    ForgeRegistry, GhCli, MachineForge, PrId,
+    holds_sign_in, quiet_gh, script::ScriptForge, Changes, ForgeListing, ForgeLogin, ForgeRegistry,
+    GhCli, MachineForge, PrId,
 };
 use crate::forges::ForgeProgram;
 use rho_other_agents::client_variables;
@@ -43,9 +43,11 @@ impl ForgeLogin {
             held.map_err(|error| RpcError::new(ErrorCode::HostCallFailed, error.to_string()))
         };
         let served = registry.serving(host, signed_in).await?;
-        Ok(served
-            .ok_or_else(|| RpcError::new(ErrorCode::HostCallFailed, no_forge(host)))?
-            .forge)
+        let Some(served) = served else {
+            let why = registry.unserved(host).await;
+            return Err(RpcError::new(ErrorCode::HostCallFailed, why));
+        };
+        Ok(served.forge)
     }
 
     /// Where `program`, a `gh` to run for `host`, is.
