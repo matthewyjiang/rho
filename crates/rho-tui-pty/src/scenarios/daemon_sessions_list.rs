@@ -340,13 +340,16 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.set_phase("answer_one_ask_once");
         harness.inject_key(&Key::Tab)?;
         // The answers show once the ask takes keys.
-        harness.wait_for_text("y allow once", SETTLE)?;
-        harness.resize(24, 60)?;
-        harness.wait_for_screen("the answers in a narrow footer", SETTLE, |screen| {
+        let answers = |screen: &ScreenModel| {
             let text = screen.contents();
             ["y allow once", "a allow for session", "d deny"]
                 .into_iter()
                 .all(|hint| text.contains(hint))
+        };
+        harness.wait_for_screen("the answers beside the chat", SETTLE, answers)?;
+        harness.resize(24, 60)?;
+        harness.wait_for_screen("the answers in a narrow footer", SETTLE, |screen| {
+            answers(screen)
                 // Without room for a pane, the ask is under its row.
                 && screen
                     .rows_text()

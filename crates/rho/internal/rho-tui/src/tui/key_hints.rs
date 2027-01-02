@@ -23,12 +23,28 @@ pub(super) fn hint(text: impl Into<Cow<'static, str>>, rank: u8) -> Hint {
 /// `hints` in their order, without the least useful ones that do not fit in
 /// `width` columns. The most useful one always stays.
 pub(super) fn fit(hints: &[Hint], width: usize) -> String {
+    fit_lines(hints, width, /*count*/ 1).join(SEPARATOR)
+}
+
+/// As [`fit`], over up to `count` lines.
+pub(super) fn fit_lines(hints: &[Hint], width: usize, count: usize) -> Vec<String> {
     let mut shown = hints.to_vec();
     loop {
-        let texts: Vec<&str> = shown.iter().map(|hint| hint.text.as_ref()).collect();
-        let line = texts.join(SEPARATOR);
-        if shown.len() <= 1 || display_width(&line) <= width {
-            return line;
+        let mut lines: Vec<String> = Vec::new();
+        for Hint { text, .. } in &shown {
+            match lines.last_mut() {
+                Some(line)
+                    if display_width(line) + display_width(SEPARATOR) + display_width(text)
+                        <= width =>
+                {
+                    line.push_str(SEPARATOR);
+                    line.push_str(text);
+                }
+                _ => lines.push(text.to_string()),
+            }
+        }
+        if shown.len() <= 1 || lines.len() <= count {
+            return lines;
         }
         let least = shown.iter().map(|hint| hint.rank).min();
         shown.retain(|hint| Some(hint.rank) != least);
