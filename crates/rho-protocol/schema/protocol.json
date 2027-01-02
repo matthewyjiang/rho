@@ -6432,7 +6432,7 @@
         },
         {
           "const": "host_forge",
-          "description": "It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`],\n[`super::FORGE_PULL_REQUEST_ACT`] and [`super::FORGE_FETCH`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves the first `rho/forge/*` host calls: [`super::FORGE_STATUS`]\nand [`super::FORGE_FETCH`]. A daemon that does not name it answers them\nwith [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -6632,7 +6632,7 @@
         },
         {
           "const": "shared_checks",
-          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n[`super::SharedSetQuery::replaces`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
+          "description": "It says what a restore would allow ([`super::SharedSetup::restore`])\nand which machines still have to stop\n([`super::SharedSetup::stopping`]), and checks what the person saw\n([`super::SharedStopParams::allows`],\n`replaces` of [`super::SharedSetParams::Edit`]). An earlier daemon leaves the\nfirst two out and ignores the others.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedChecks gate once every daemon that names SharedSetup does this.",
           "type": "string"
         },
         {
@@ -9125,32 +9125,6 @@
       ],
       "type": "object"
     },
-    "ForgePullRequestActParams": {
-      "description": "Params of [`FORGE_PULL_REQUEST_ACT`].",
-      "properties": {
-        "action": {
-          "$ref": "#/$defs/ForgePullRequestAction"
-        },
-        "gh": {
-          "$ref": "#/$defs/HostPath",
-          "description": "The program the daemon runs as `gh`, as [`FORGE_STATUS`] found it."
-        },
-        "pull_request": {
-          "$ref": "#/$defs/PullRequestId",
-          "description": "The pull request, which `gh` reaches by its repository alone, in no\ncheckout."
-        }
-      },
-      "required": [
-        "gh",
-        "pull_request",
-        "action"
-      ],
-      "type": "object"
-    },
-    "ForgePullRequestActResponse": {
-      "description": "Result of [`FORGE_PULL_REQUEST_ACT`]: `gh` did it. When `gh` fails, the\ncall gets [`crate::ErrorCode::HostCallFailed`] with `gh`'s own words.",
-      "type": "object"
-    },
     "ForgePullRequestAction": {
       "anyOf": [
         {
@@ -11526,11 +11500,6 @@
           "type": "string"
         },
         {
-          "const": "disabled",
-          "description": "Its file loads, but another hooks file a session would load is\ninvalid, so a session runs no hooks at all. Only a daemon of an\nearlier minor sends it, in [`crate::HOOKS_LIST`].\n\nNEXT_MAJOR(rho-protocol): remove HookStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.",
-          "type": "string"
-        },
-        {
           "const": "pending",
           "description": "Its file defines it, but the session does not run it as defined: the\nfile changed since the session loaded its hooks. Reloading them loads\nit.",
           "type": "string"
@@ -11547,7 +11516,7 @@
         },
         {
           "const": "off",
-          "description": "Its file sets `enabled = false`, so it does not run. The file's\nstatus wins over it: a hook of an untrusted file is\n[`HookStatus::Untrusted`], and one of a disabled file\n[`HookStatus::Disabled`], whether or not it is on.",
+          "description": "Its file sets `enabled = false`, so it does not run. The file's\nstatus wins over it: a hook of an untrusted file is\n[`HookStatus::Untrusted`], whether or not it is on.",
           "type": "string"
         },
         {
@@ -11762,7 +11731,7 @@
       "description": "One hooks file and the hooks it defines.",
       "properties": {
         "hooks": {
-          "description": "The hooks it defines, in file order, each with the\n[`super::HookStatus`] its file's status gives it: `active` when\n`loaded`, `untrusted` when `untrusted`, `disabled` when `disabled`.\nEmpty when it is absent or could not be read or parsed.",
+          "description": "The hooks it defines, in file order, each with the\n[`super::HookStatus`] its file's status gives it: `active` when\n`loaded`, `untrusted` when `untrusted`.\nEmpty when it is absent or could not be read or parsed.",
           "items": {
             "$ref": "#/$defs/HookContract"
           },
@@ -11911,23 +11880,6 @@
           },
           "required": [
             "type"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "It parses and would load, but the file at `by` is `invalid`, so a\nsession runs no hooks at all, this file's included. Only a daemon of\nan earlier minor sends it.\n\nNEXT_MAJOR(rho-protocol): remove HooksFileStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.",
-          "properties": {
-            "by": {
-              "type": "string"
-            },
-            "type": {
-              "const": "disabled",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "by"
           ],
           "type": "object"
         },
@@ -18232,53 +18184,6 @@
         }
       ],
       "description": "Counts refer to advertised plugin coverage, not successful quota reads."
-    },
-    "NamedUploadBeginParams": {
-      "additionalProperties": false,
-      "description": "The same begin request with optional names for capable daemons.",
-      "properties": {
-        "files": {
-          "items": {
-            "$ref": "#/$defs/NamedUploadFile"
-          },
-          "type": "array"
-        },
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        }
-      },
-      "required": [
-        "session",
-        "files"
-      ],
-      "type": "object"
-    },
-    "NamedUploadFile": {
-      "additionalProperties": false,
-      "description": "A suggested basename, never a destination path.\nNEXT_MAJOR(rho-protocol): move name onto UploadFile and remove the separate named manifest and marker.",
-      "properties": {
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "extension": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "bytes"
-      ],
-      "type": "object"
     },
     "NetworkAddress": {
       "description": "One address a daemon was set to listen on.",
@@ -30832,8 +30737,8 @@
       ],
       "type": "object"
     },
-    "SharedSetQuery": {
-      "description": "What [`SHARED_SET`]'s params carry: [`SharedSetParams`], flat, and what\nthat enum's published variants cannot take in a protocol minor. Sent with\n[`super::SharedSetQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SharedSetQuery::replaces into SharedSetParams::Edit and remove SharedSetQuery, SharedSetQueried and SettingsService::shared_set_query.",
+    "SharedSetParams": {
+      "description": "`writer` is the receiving machine's current writer in both cases.",
       "oneOf": [
         {
           "description": "Stamp a change against all counts the person saw, concatenating\nconcurrent records' counts without removing duplicates. Refuse\na stale view with [`crate::ErrorCode::ConfigConflict`].",
@@ -30855,6 +30760,17 @@
             "op": {
               "const": "edit",
               "type": "string"
+            },
+            "replaces": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SharedLocal"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The value here that the person saw, whatever the edit publishes:\nif this machine's value or its revision is another now, the edit\nis refused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A daemon that\ndoesn't name [`super::DaemonFeature::SharedChecks`] ignores it."
             },
             "seen": {
               "items": {
@@ -30902,21 +30818,7 @@
           ],
           "type": "object"
         }
-      ],
-      "properties": {
-        "replaces": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SharedLocal"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The value here that the person saw, whatever an edit publishes: if\nthis machine's value or its revision is another now, the edit is\nrefused with [`crate::ErrorCode::ConfigConflict`] and\n[`SharedMoved::Local`]. Absent, nothing is checked. A delivery that\ncarries it is refused. A daemon that doesn't name\n[`super::DaemonFeature::SharedChecks`] ignores it."
-        }
-      },
-      "type": "object"
+      ]
     },
     "SharedSettings": {
       "anyOf": [
@@ -34907,6 +34809,25 @@
     "UploadAbortResponse": {
       "type": "object"
     },
+    "UploadBeginParams": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/UploadFile"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "files"
+      ],
+      "type": "object"
+    },
     "UploadBeginResponse": {
       "properties": {
         "max_chunk_bytes": {
@@ -34927,6 +34848,34 @@
     "UploadDigest": {
       "description": "SHA-256 in lowercase hex, one per file, including empty files.",
       "type": "string"
+    },
+    "UploadFile": {
+      "additionalProperties": false,
+      "description": "One file of an upload, never with a source or destination path.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "A suggested basename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "type": "object"
     },
     "UploadFinishParams": {
       "additionalProperties": false,
@@ -37656,14 +37605,6 @@
         "$ref": "#/$defs/ForgeListResponse"
       }
     },
-    "rho/forge/pull_request/act": {
-      "params": {
-        "$ref": "#/$defs/ForgePullRequestActParams"
-      },
-      "result": {
-        "$ref": "#/$defs/ForgePullRequestActResponse"
-      }
-    },
     "rho/forge/show": {
       "params": {
         "$ref": "#/$defs/ForgeShowParams"
@@ -37938,7 +37879,7 @@
     },
     "rho/host/upload/begin": {
       "params": {
-        "$ref": "#/$defs/NamedUploadBeginParams"
+        "$ref": "#/$defs/UploadBeginParams"
       },
       "result": {
         "$ref": "#/$defs/UploadBeginResponse"
@@ -38930,7 +38871,7 @@
     },
     "rho/shared/set": {
       "params": {
-        "$ref": "#/$defs/SharedSetQuery"
+        "$ref": "#/$defs/SharedSetParams"
       },
       "result": {
         "$ref": "#/$defs/SharedItem"

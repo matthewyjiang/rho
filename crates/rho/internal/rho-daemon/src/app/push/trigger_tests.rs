@@ -165,6 +165,10 @@ fn content_names_the_request_and_no_secrets() {
     let due = due(&network);
     assert_eq!(due.question, "Reach api.example.com");
     let content = due.content(&"t".repeat(5000)).unwrap();
+    assert!(serde_json::to_vec(&content).unwrap().len() <= rho_protocol::PUSH_CONTENT_MAX_BYTES);
+    let wire::PushContent::Request(content) = content else {
+        panic!("a request's push, not {content:?}");
+    };
     assert_eq!(
         (
             content.session.as_str(),
@@ -173,5 +177,4 @@ fn content_names_the_request_and_no_secrets() {
         ),
         ("sess-1", 1, true)
     );
-    assert!(serde_json::to_vec(&content).unwrap().len() <= rho_protocol::PUSH_CONTENT_MAX_BYTES);
 }

@@ -102,7 +102,11 @@ async fn a_push_that_reached_no_device_lets_the_next_question_try() {
     }
 
     let bodies = sent.sent.lock().unwrap().clone();
-    let asked: Vec<String> = bodies.iter().map(|body| open(body).1.question).collect();
+    let question = |body: &String| match open(body).1 {
+        rho_protocol::PushContent::Surfaces(push) => push.question,
+        other => panic!("a surface's push, not {other:?}"),
+    };
+    let asked: Vec<String> = bodies.iter().map(question).collect();
     assert_eq!(asked, ["lost", "arrives"]);
 }
 
