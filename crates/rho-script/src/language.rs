@@ -101,6 +101,9 @@ pub struct Provider {
     pub tool_calls: ToolCalls,
     /// Request header that carries an ID for the conversation, for providers that use it for routing and caching.
     pub session_header: Option<String>,
+    /// Extra request headers; `{version}` stands for Rho's version.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     /// Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens.
     pub max_state_tokens: Option<u64>,
     /// Endpoint and parser for showing plan usage in `/limits`.
@@ -299,6 +302,8 @@ pub struct Account {
     pub method: Option<String>,
     /// OAuth client ID issued by the provider.
     pub client_id: String,
+    /// OAuth permissions to ask for, separated by spaces.
+    pub scope: Option<String>,
     /// URL that starts sign-in and issues the short code.
     pub device: String,
     /// URL that issues and refreshes access tokens.
@@ -311,13 +316,27 @@ pub struct Account {
 #[derive(Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename = "account_key", deny_unknown_fields)]
 pub struct AccountKey {
-    /// URL that accepts a `POST` with the account token and returns `{"api_key": "..."}`.
+    /// HTTPS URL that returns the API key.
     pub url: String,
-    /// Extra request headers for `url`.
+    /// JSON body to `POST` to `url`; without it, Rho sends a `GET`.
+    pub body: Option<Map<String, Json>>,
+    /// Extra request headers for `url`. `{token}` stands for the account token, which Rho sends as `Authorization: Bearer {token}` unless you set that header.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
-    /// Lifetime of each exchanged API key, in seconds.
-    pub lasts: u32,
+    /// Function that takes the parsed JSON response and returns a `key()`, or `None` if the response has no key.
+    pub read: Function,
+}
+
+/// A temporary API key that `account_key()` received.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename = "key", deny_unknown_fields)]
+pub struct Key {
+    /// The API key that goes with requests.
+    pub token: String,
+    /// When the key expires, as a Unix timestamp in seconds.
+    pub expires_at: i64,
+    /// Base URL to use with this key instead of the provider's `url`.
+    pub url: Option<String>,
 }
 
 /// Endpoint and parser for reading remaining plan quota.
