@@ -95,12 +95,14 @@ A model provider with one base URL, model list, and pricing source.
 | `login_entry` | text, optional | Another provider's ID whose `/login` entry also includes these sign-in methods. |
 | `thinking` | list of [`level()`](#level), optional | Supported reasoning levels and the extra request fields each sends; omit to use levels from models.dev. |
 | `effort` | [`effort()`](#effort), optional | Where to place the reasoning level in requests when levels come from models.dev. |
+| `listed_thinking` | [`listed_thinking()`](#listed_thinking), optional | Use when the provider's own model list reports each model's reasoning capabilities (as Anthropic's does) instead of models.dev. |
 | `past_thinking` | [`PastThinking`](#pastthinking), optional | Where requests include reasoning from earlier assistant messages. Default: `PastThinking.REASONING_CONTENT`. |
 | `tool_calls` | [`ToolCalls`](#toolcalls), optional | Whether the provider always sends complete tool-call fields or needs Rho to fill missing ones. Default: `ToolCalls.STRICT`. |
 | `session_header` | text, optional | Request header that carries an ID for the conversation, for providers that use it for routing and caching. |
 | `max_state_tokens` | whole number, optional | Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens. |
 | `limits` | [`limits()`](#limits), optional | Endpoint and parser for showing plan usage in `/limits`. |
 | `gzip` | list of text, optional | URL paths under `url` that accept gzip-compressed request bodies. |
+| `prompt_cache_seconds` | whole number, optional | How many seconds the provider keeps a cached prompt after its last use. |
 
 ### `prices()`
 
@@ -164,6 +166,17 @@ How requests send the chosen reasoning level.
 | `field` | [`EffortField`](#effortfield) | Which `EffortField` holds the reasoning level in the request. |
 | `off_as_none` | True or False, optional | Set to `True` if all reasoning models accept `"none"` to turn reasoning off; otherwise `"none"` is sent only to models that list it. Default: `False`. |
 | `send_unknown` | list of text, optional | Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `"*"` matches all models. |
+
+### `listed_thinking()`
+
+Reads reasoning capabilities from the provider's model list and fills in whether reasoning can be turned off when the list omits it.
+
+Each entry matches that exact model ID and longer IDs that continue with `-` (for example, `claude-opus-5` matches `claude-opus-5-20260724` but not `claude-opus-50`). When more than one entry matches, the longest prefix wins.
+
+| Field | Takes | What it is |
+| --- | --- | --- |
+| `can_turn_off` | list of text, optional | Model ID prefixes whose reasoning can be turned off when the provider's model list doesn't say. |
+| `always_on` | list of text, optional | Model ID prefixes whose reasoning is always on when the provider's model list doesn't say. |
 
 ### `limits()`
 

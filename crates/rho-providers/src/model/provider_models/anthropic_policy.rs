@@ -109,13 +109,17 @@ impl AnthropicModelCapabilities {
     }
 
     /// Single mode used by pickers and the request builder.
-    pub(crate) fn thinking_mode(&self, model: &str) -> AnthropicThinkingMode {
-        AnthropicThinkingMode::from_capabilities(model, self)
+    pub(crate) fn thinking_mode(&self, provider: &str, model: &str) -> AnthropicThinkingMode {
+        AnthropicThinkingMode::from_capabilities(provider, model, self)
     }
 
     /// Selectable reasoning levels for pickers and validation.
-    pub(crate) fn reasoning_capabilities(&self, model: &str) -> ReasoningCapabilities {
-        self.thinking_mode(model).reasoning_capabilities()
+    pub(crate) fn reasoning_capabilities(
+        &self,
+        provider: &str,
+        model: &str,
+    ) -> ReasoningCapabilities {
+        self.thinking_mode(provider, model).reasoning_capabilities()
     }
 }
 
@@ -234,10 +238,11 @@ impl AnthropicThinkingMode {
     }
 
     pub(crate) fn from_capabilities(
+        provider: &str,
         model: &str,
         capabilities: &AnthropicModelCapabilities,
     ) -> Self {
-        let off = off_thinking(model, capabilities.disabled());
+        let off = off_thinking(provider, model, capabilities.disabled());
         if capabilities.adaptive() {
             return Self::Adaptive {
                 off,
@@ -279,38 +284,28 @@ impl AnthropicThinkingMode {
 }
 
 /// Resolves the Off encoding from the advertised `disabled` leaf, falling back
-/// to per-family defaults when the Models API omits it.
-fn off_thinking(model: &str, disabled_leaf: Option<bool>) -> OffThinking {
+/// to what the provider's file says of the model when the list omits it.
+fn off_thinking(provider: &str, model: &str, disabled_leaf: Option<bool>) -> OffThinking {
     match disabled_leaf {
         Some(true) => OffThinking::Disabled,
         Some(false) => OffThinking::Unsupported,
-        None => off_when_unadvertised(model),
+        None => off_when_unadvertised(provider, model),
     }
 }
 
-/// Temporary Models API gap shim for Off encoding when the `disabled` leaf is
-/// absent. A present leaf always wins.
-///
-/// Remove this table once `/v1/models` advertises `thinking.types.disabled` on
-/// every Claude row that needs a non-default Off encoding. Until then, only
-/// add prefixes that product has verified against live traffic — do not grow
-/// this into a second capability registry.
-fn off_when_unadvertised(model: &str) -> OffThinking {
-    // The longest matching prefix wins, so `claude-opus-5-5` (always thinking)
-    // overrides `claude-opus-5` regardless of row order.
-    const OFF_BY_PREFIX: &[(&str, OffThinking)] = &[
-        ("claude-opus-5", OffThinking::Disabled),
-        ("claude-sonnet-5", OffThinking::Disabled),
-        ("claude-opus-5-5", OffThinking::Unsupported),
-        ("claude-fable-5", OffThinking::Unsupported),
-        ("claude-mythos-5", OffThinking::Unsupported),
-        ("claude-mythos-preview", OffThinking::Unsupported),
-    ];
-    OFF_BY_PREFIX
-        .iter()
+fn off_when_unadvertised(provider: &str, model: &str) -> OffThinking {
+    let Some(listed) = crate::provider::listed_thinking(provider) else {
+        return OffThinking::Omit;
+    };
+    let can_turn_off = listed.can_turn_off.iter();
+    let always_on = listed.always_on.iter();
+    // The longest match wins: one model of a family can always think.
+    can_turn_off
+        .map(|prefix| (prefix, OffThinking::Disabled))
+        .chain(always_on.map(|prefix| (prefix, OffThinking::Unsupported)))
         .filter(|(prefix, _)| model_has_prefix(model, &[prefix]))
         .max_by_key(|(prefix, _)| prefix.len())
-        .map_or(OffThinking::Omit, |(_, off)| *off)
+        .map_or(OffThinking::Omit, |(_, off)| off)
 }
 
 fn model_has_prefix(model: &str, prefixes: &[&str]) -> bool {
@@ -376,14 +371,19 @@ pub(crate) fn capabilities_json(capabilities: Option<Value>) -> Value {
 
 /// Resolves the cached thinking mode, falling back to the parent alias for
 /// dated snapshot ids. `None` means no cached capabilities row.
-pub(crate) fn cached_thinking_mode(model: &str) -> Option<AnthropicThinkingMode> {
-    resolve_cached_capabilities(model).map(|capabilities| capabilities.thinking_mode(model))
+pub(crate) fn cached_thinking_mode(provider: &str, model: &str) -> Option<AnthropicThinkingMode> {
+    resolve_cached_capabilities(provider, model)
+        .map(|capabilities| capabilities.thinking_mode(provider, model))
 }
 
 /// Single cache identity for Anthropic capabilities: exact id, then dated parent.
-pub(crate) fn resolve_cached_capabilities(model: &str) -> Option<AnthropicModelCapabilities> {
-    cached_capabilities_for_id(model)
-        .or_else(|| dated_parent_model(model).and_then(cached_capabilities_for_id))
+pub(crate) fn resolve_cached_capabilities(
+    provider: &str,
+    model: &str,
+) -> Option<AnthropicModelCapabilities> {
+    cached_capabilities_for_id(provider, model).or_else(|| {
+        dated_parent_model(model).and_then(|parent| cached_capabilities_for_id(provider, parent))
+    })
 }
 
 #[cfg(test)]
@@ -392,11 +392,11 @@ pub(crate) fn thinking_mode_from_value(
     value: &Value,
 ) -> Option<AnthropicThinkingMode> {
     AnthropicModelCapabilities::from_value(value)
-        .map(|capabilities| capabilities.thinking_mode(model))
+        .map(|capabilities| capabilities.thinking_mode("anthropic", model))
 }
 
-fn cached_capabilities_for_id(model: &str) -> Option<AnthropicModelCapabilities> {
-    let value = super::super::cached_provider_model_raw_json("anthropic", model)?;
+fn cached_capabilities_for_id(provider: &str, model: &str) -> Option<AnthropicModelCapabilities> {
+    let value = super::super::cached_provider_model_raw_json(provider, model)?;
     AnthropicModelCapabilities::from_value(&value)
 }
 

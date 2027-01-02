@@ -134,6 +134,12 @@
           "required": false
         },
         {
+          "name": "listed_thinking",
+          "kind": "listed_thinking()",
+          "doc": "Use when the provider's own model list reports each model's reasoning capabilities (as Anthropic's does) instead of models.dev.",
+          "required": false
+        },
+        {
           "name": "past_thinking",
           "kind": "PastThinking",
           "doc": "Where requests include reasoning from earlier assistant messages.",
@@ -171,6 +177,12 @@
           "doc": "URL paths under `url` that accept gzip-compressed request bodies.",
           "required": false,
           "default": []
+        },
+        {
+          "name": "prompt_cache_seconds",
+          "kind": "whole number",
+          "doc": "How many seconds the provider keeps a cached prompt after its last use.",
+          "required": false
         }
       ]
     },
@@ -335,6 +347,26 @@
           "name": "send_unknown",
           "kind": "list of text",
           "doc": "Model IDs that receive the chosen reasoning level even when unlisted on models.dev; `\"*\"` matches all models.",
+          "required": false,
+          "default": []
+        }
+      ]
+    },
+    {
+      "name": "listed_thinking",
+      "doc": "Reads reasoning capabilities from the provider's model list and fills in whether reasoning can be turned off when the list omits it.\n\nEach entry matches that exact model ID and longer IDs that continue with `-` (for example, `claude-opus-5` matches `claude-opus-5-20260724` but not `claude-opus-50`). When more than one entry matches, the longest prefix wins.",
+      "fields": [
+        {
+          "name": "can_turn_off",
+          "kind": "list of text",
+          "doc": "Model ID prefixes whose reasoning can be turned off when the provider's model list doesn't say.",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "always_on",
+          "kind": "list of text",
+          "doc": "Model ID prefixes whose reasoning is always on when the provider's model list doesn't say.",
           "required": false,
           "default": []
         }

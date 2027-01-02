@@ -536,9 +536,8 @@ pub fn preferred_edit_format_for_provider(provider: &str) -> rho_tools::EditForm
     match provider {
         // Codex harness trains on apply_patch documents.
         "openai-codex" => rho_tools::EditFormat::ApplyPatch,
-        // Claude Code and xAI first-party agent tooling train on string replace.
-        "anthropic" | "xai" => rho_tools::EditFormat::StrReplace,
-        // Most reliable surface when no first-party match is known.
+        // Claude Code and xAI's own tools train on string replace, and it is the
+        // most reliable surface where nothing is known.
         _ => rho_tools::EditFormat::StrReplace,
     }
 }

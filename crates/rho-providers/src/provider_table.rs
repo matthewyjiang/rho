@@ -7,11 +7,11 @@
 use super::{
     AuthMode, CatalogConstruction, CatalogLookupMode, CatalogReasoningPolicy, ModelIdCodec,
     OpenAiCompatibleApi, OpenAiRuntimeAuth, ProviderAuthKind, ProviderDescriptor,
-    ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, ANTHROPIC_API_KEY_ACCOUNT,
-    AWS_BEDROCK_API_KEY_ACCOUNT, CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT,
-    GOOGLE_API_KEY_ACCOUNT, META_API_BASE, META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT,
-    OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT, OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT,
-    OPENAI_API_KEY_ACCOUNT, XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
+    ProviderModelRefreshKind, ProviderModelSource, ProviderRuntime, AWS_BEDROCK_API_KEY_ACCOUNT,
+    CODEX_TOKENS_ACCOUNT, GITHUB_COPILOT_TOKENS_ACCOUNT, GOOGLE_API_KEY_ACCOUNT, META_API_BASE,
+    META_API_KEY_ACCOUNT, META_MUSE_TOKENS_ACCOUNT, OLLAMA_API_BASE, OLLAMA_API_KEY_ACCOUNT,
+    OLLAMA_CLOUD_API_BASE, OLLAMA_CLOUD_API_KEY_ACCOUNT, OPENAI_API_KEY_ACCOUNT,
+    XAI_API_KEY_ACCOUNT, XAI_TOKENS_ACCOUNT,
 };
 use crate::openai_compatible_dialect::OpenAiCompatibleDialect;
 
@@ -155,34 +155,6 @@ pub(super) const IN_RUST: &[ProviderDescriptor] = &[
         openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
         catalog_reasoning: CatalogReasoningPolicy::ExactAdvertised,
         default_model: None,
-    },
-    ProviderDescriptor {
-        runtime: ProviderRuntime::Anthropic,
-        name: "anthropic",
-        display_name: "Anthropic",
-        auth_modes: &[
-        AuthMode {
-            id: "anthropic-api-key",
-            login_label: "Anthropic API key",
-            auth_kind: ProviderAuthKind::ApiKey {
-            env_var: "ANTHROPIC_API_KEY",
-            account: ANTHROPIC_API_KEY_ACCOUNT,
-            entry_label: "Anthropic API key",
-            missing_message: "missing Anthropic API key; run /login anthropic in the TUI or set ANTHROPIC_API_KEY as a CI/dev override",
-        },
-        }
-        ],
-        model_source: ProviderModelSource::CachedProviderModels,
-        model_refresh: Some(ProviderModelRefreshKind::Anthropic),
-        model_id_codec: ModelIdCodec::Plain,
-        login_entry: None,
-        prices: None,
-        metadata_upstream: "anthropic",
-        catalog_lookup: CatalogLookupMode::Slug,
-        bound_endpoint: None,
-        openai_compatible_api: OpenAiCompatibleApi::ChatCompletions,
-        catalog_reasoning: CatalogReasoningPolicy::Unknown,
-        default_model: Some("claude-sonnet-4-5"),
     },
     // Off until `[providers.aws-bedrock]` is configured, which `/login
     // aws-bedrock` writes. AWS login stores nothing: requests sign with what

@@ -74,37 +74,20 @@ fn model_list_truncated(max_pages: usize) -> ModelError {
     ))
 }
 
-#[derive(Clone, Copy)]
-enum ListedModelFilter {
-    ClaudeOnly,
-    All,
-}
-
-impl ListedModelFilter {
-    fn keeps(self, id: &str) -> bool {
-        match self {
-            Self::ClaudeOnly => id.starts_with("claude-"),
-            Self::All => true,
-        }
-    }
-}
-
 fn records_from_listed_models(
     provider: &str,
     response: AnthropicModelsResponse,
-    filter: ListedModelFilter,
 ) -> Vec<super::ProviderModelRecord> {
     response
         .data
         .into_iter()
-        .filter(|model| filter.keeps(&model.id))
         .map(|model| {
             let raw_json = policy::capabilities_json(model.capabilities);
             // `capabilities_json` always yields a parseable object, including
             // `{}` when the API omitted capabilities.
             let reasoning_capabilities = policy::AnthropicModelCapabilities::from_value(&raw_json)
                 .expect("capabilities_json always stores a parseable object")
-                .reasoning_capabilities(&model.id);
+                .reasoning_capabilities(provider, &model.id);
             super::ProviderModelRecord {
                 model: ProviderModel {
                     provider: provider.to_string(),
@@ -126,11 +109,10 @@ fn add_listed_page(
     provider: &str,
     response: AnthropicModelsResponse,
     after_id: Option<&str>,
-    filter: ListedModelFilter,
 ) -> ModelListContinuation {
     let has_more = response.has_more;
     let last_id = response.last_id.clone();
-    models.extend(records_from_listed_models(provider, response, filter));
+    models.extend(records_from_listed_models(provider, response));
     model_list_continuation(has_more, last_id, after_id)
 }
 
@@ -142,16 +124,6 @@ fn finalize_models(mut models: Vec<super::ProviderModelRecord>) -> Vec<super::Pr
 
 pub(super) async fn fetch(
     provider: &str,
-    store: &dyn CredentialStore,
-) -> Result<Vec<super::ProviderModelRecord>, ModelError> {
-    let base = Url::parse("https://api.anthropic.com/v1/models").map_err(|err| {
-        ModelError::InvalidResponse(format!("invalid Anthropic models URL: {err}"))
-    })?;
-    fetch_models(provider, store, base, ListedModelFilter::ClaudeOnly).await
-}
-
-pub(super) async fn fetch_compatible(
-    provider: &str,
     api_base: &Url,
     store: &dyn CredentialStore,
 ) -> Result<Vec<super::ProviderModelRecord>, ModelError> {
@@ -160,15 +132,6 @@ pub(super) async fn fetch_compatible(
         api_base.as_str().trim_end_matches('/')
     ))
     .map_err(|err| ModelError::InvalidResponse(format!("invalid Anthropic models URL: {err}")))?;
-    fetch_models(provider, store, base, ListedModelFilter::All).await
-}
-
-async fn fetch_models(
-    provider: &str,
-    store: &dyn CredentialStore,
-    base: Url,
-    filter: ListedModelFilter,
-) -> Result<Vec<super::ProviderModelRecord>, ModelError> {
     let key = load_api_key_auth(provider, store)?;
     let client = provider_models_client()?;
     let mut models = Vec::new();
@@ -187,7 +150,7 @@ async fn fetch_models(
             .error_for_status()?
             .json()
             .await?;
-        match add_listed_page(&mut models, provider, response, after_id.as_deref(), filter) {
+        match add_listed_page(&mut models, provider, response, after_id.as_deref()) {
             ModelListContinuation::Done => return Ok(finalize_models(models)),
             ModelListContinuation::Next {
                 after_id: next_after_id,
