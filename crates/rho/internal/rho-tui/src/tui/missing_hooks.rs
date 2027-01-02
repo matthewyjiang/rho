@@ -72,6 +72,7 @@ impl MissingHooksOf {
 /// What a session would run without from `file`.
 fn missing_in(file: rho_protocol::HooksFile) -> Vec<MissingHookView> {
     match file.status {
+        _ if !file.scope.loads() => Vec::new(),
         HooksFileStatus::Invalid { error } => vec![MissingHookView {
             path: rho_other_agents::paths::display(&file.path),
             error,

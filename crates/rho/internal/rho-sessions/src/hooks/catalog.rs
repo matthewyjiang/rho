@@ -67,23 +67,30 @@ impl HookCatalog {
     }
 
     fn add(&mut self, file: HooksFileRead) {
-        match file.outcome {
-            HooksFileOutcome::Absent => {}
-            HooksFileOutcome::Loaded(ParsedHooks { hooks, wrong }) => {
+        match (file.contents, file.trust.is_trusted()) {
+            (HooksFileContents::Absent, _) => {}
+            (HooksFileContents::Hooks(ParsedHooks { hooks, wrong }), true) => {
                 self.files.push(file.path);
                 let (on, off): (Vec<_>, Vec<_>) = hooks.into_iter().partition(|hook| hook.enabled);
                 self.hooks.extend(on);
                 self.off.extend(off);
                 self.problems.extend(wrong);
             }
-            HooksFileOutcome::Untrusted { definitions, error } => {
+            (HooksFileContents::Invalid(error), true) => self.problems.push(error),
+            (HooksFileContents::Hooks(ParsedHooks { hooks, wrong }), false) => {
                 self.skipped_untrusted = Some(SkippedProjectHooks {
                     path: file.path,
-                    definitions,
-                    error,
+                    definitions: hooks,
+                    error: wrong.into_iter().next(),
                 });
             }
-            HooksFileOutcome::Invalid(error) => self.problems.push(error),
+            (HooksFileContents::Invalid(error), false) => {
+                self.skipped_untrusted = Some(SkippedProjectHooks {
+                    path: file.path,
+                    definitions: Vec::new(),
+                    error: Some(error),
+                });
+            }
         }
     }
 
@@ -204,28 +211,23 @@ impl HookCatalog {
     }
 }
 
-/// One hooks file, read as a session reads it under its project trust: what
+/// One hooks file, read as a session reads it: what
 /// [`HookCatalog::discover`] loads and `rho/hooks/list` (`configured.rs`)
 /// lists, so the two cannot disagree on a file.
 pub(super) struct HooksFileRead {
     pub(super) path: PathBuf,
-    pub(super) outcome: HooksFileOutcome,
+    /// Whether a session loads it; the user's file needs no trust.
+    pub(super) trust: ProjectTrust,
+    pub(super) contents: HooksFileContents,
 }
 
-/// What reading one hooks file found.
-pub(super) enum HooksFileOutcome {
+/// What a hooks file holds.
+pub(super) enum HooksFileContents {
     /// No file is there.
     Absent,
-    /// A session loads its hooks, but for the wrong entries.
-    Loaded(ParsedHooks),
-    /// The project's file, skipped for lack of trust: its hooks, and why it
-    /// could not be read or parsed, or else its first wrong entry.
-    Untrusted {
-        definitions: Vec<HookDefinition>,
-        error: Option<HookConfigError>,
-    },
-    /// A file a session would load could not be read or parsed, so none of
-    /// its hooks load.
+    /// Its hooks, and its wrong entries.
+    Hooks(ParsedHooks),
+    /// It could not be read or parsed.
     Invalid(HookConfigError),
 }
 
@@ -256,23 +258,16 @@ impl HooksFileRead {
         project_root: Option<&Path>,
         trust: ProjectTrust,
     ) -> Self {
-        let outcome = match (
-            read_definitions(&path, source, project_root),
-            trust.is_trusted(),
-        ) {
-            (Ok(None), _) => HooksFileOutcome::Absent,
-            (Ok(Some(hooks)), true) => HooksFileOutcome::Loaded(hooks),
-            (Ok(Some(ParsedHooks { hooks, wrong })), false) => HooksFileOutcome::Untrusted {
-                definitions: hooks,
-                error: wrong.into_iter().next(),
-            },
-            (Err(error), true) => HooksFileOutcome::Invalid(error),
-            (Err(error), false) => HooksFileOutcome::Untrusted {
-                definitions: Vec::new(),
-                error: Some(error),
-            },
+        let contents = match read_definitions(&path, source, project_root) {
+            Ok(None) => HooksFileContents::Absent,
+            Ok(Some(hooks)) => HooksFileContents::Hooks(hooks),
+            Err(error) => HooksFileContents::Invalid(error),
         };
-        Self { path, outcome }
+        Self {
+            path,
+            trust,
+            contents,
+        }
     }
 }
 

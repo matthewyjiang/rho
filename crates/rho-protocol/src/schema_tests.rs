@@ -264,7 +264,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ("HookWarning", reads_as(unseen_tag(), HookWarning::Unknown)),
         (
             "HooksFileScope",
-            reads_as(unseen(), HooksFileScope::Unknown),
+            reads_as(json!({"scope": "a_newer_value"}), HooksFileScope::Unknown),
         ),
         (
             "HooksFileStatus",

@@ -65,28 +65,15 @@ impl HooksListResponse {
 #[non_exhaustive]
 pub struct HooksFile {
     pub path: PathBuf,
+    #[serde(flatten)]
     pub scope: HooksFileScope,
     pub status: HooksFileStatus,
     /// The hooks it defines, in file order, each with the
-    /// [`super::HookStatus`] its file's status gives it: `active` when
-    /// `loaded`, `untrusted` when `untrusted`.
-    /// Empty when it is absent or could not be read or parsed.
+    /// [`super::HookStatus`] it has in a session: `untrusted` in a project's
+    /// file the client does not trust, else `active` or `off`. Empty when the
+    /// file is absent or could not be read or parsed.
     pub hooks: Vec<HookContract>,
-    /// The project's file only: whether the asking client trusts the
-    /// project, so a session it opens loads the file. Given whether or not
-    /// the file exists, so a client can say whether a first project hook
-    /// will run. Absent for the user's file, which always loads, and from a
-    /// daemon before rho 3.10.
-    ///
-    /// # Next major
-    ///
-    /// NEXT_MAJOR(rho-protocol): require `trust` on a project's file and drop `HooksFileStatus::Untrusted`, so `status` says only what the file holds and `trust` whether it loads.
-    ///
-    /// A minor can only add an optional field, and clients already read
-    /// `untrusted` from `status`, so both say it until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trust: Option<HooksProjectTrust>,
-    /// The entries of a `loaded` file that do not run because something in
+    /// The entries of a `valid` file that do not run because something in
     /// them is wrong, in file order; `hooks` lists the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingHook>,
@@ -105,7 +92,6 @@ impl HooksFile {
             scope,
             status,
             hooks,
-            trust: None,
             missing: Vec::new(),
         }
     }
@@ -113,14 +99,6 @@ impl HooksFile {
     /// This file, with the entries that do not run.
     pub fn with_missing(self, missing: Vec<MissingHook>) -> Self {
         Self { missing, ..self }
-    }
-
-    /// This file, a project's, loaded under `trust`.
-    pub fn with_trust(self, trust: HooksProjectTrust) -> Self {
-        Self {
-            trust: Some(trust),
-            ..self
-        }
     }
 }
 
@@ -131,7 +109,7 @@ impl HooksFile {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum HooksProjectTrust {
-    /// A session loads the file and runs its hooks.
+    /// A session loads the file and runs its hooks, when it is `valid`.
     Trusted,
     /// A session skips the file; its hooks are listed `untrusted`.
     Untrusted,
@@ -142,16 +120,17 @@ pub enum HooksProjectTrust {
     Unknown,
 }
 
-/// Whose hooks file it is.
+/// Whose hooks file it is, which decides whether a session loads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "scope", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum HooksFileScope {
     /// The user's, which always loads.
     User,
     /// The workspace's project's, which loads only when the client trusts
-    /// the project.
-    Project,
+    /// the project. `trust` is given whether or not the file exists, so a
+    /// client can say whether a first project hook will run.
+    Project { trust: HooksProjectTrust },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.
     #[serde(other)]
@@ -159,27 +138,29 @@ pub enum HooksFileScope {
     Unknown,
 }
 
-/// Whether a session would load a hooks file.
+impl HooksFileScope {
+    /// Whether a session loads a file of this scope.
+    pub fn loads(self) -> bool {
+        match self {
+            Self::User => true,
+            Self::Project { trust } => trust == HooksProjectTrust::Trusted,
+            Self::Unknown => false,
+        }
+    }
+}
+
+/// What a hooks file holds; [`HooksFile::scope`] says whether a session
+/// loads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum HooksFileStatus {
     /// No file is there.
     Absent,
-    /// A session loads it and runs its hooks, but for those in
-    /// [`HooksFile::missing`].
-    Loaded,
-    /// The project's file, which a session skips because the client does
-    /// not trust the project; `error` says why it could not be read or
-    /// parsed, or else what is wrong in its first wrong entry, without the
-    /// path [`HooksFile::path`] gives.
-    Untrusted {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
-    /// A file a session would load could not be read or parsed; `error`
-    /// says why, without the path [`HooksFile::path`] gives. A session runs
-    /// none of its hooks.
+    /// Hooks, but for those in [`HooksFile::missing`].
+    Valid,
+    /// It could not be read or parsed; `error` says why, without the path
+    /// [`HooksFile::path`] gives. A session runs none of its hooks.
     Invalid { error: String },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.

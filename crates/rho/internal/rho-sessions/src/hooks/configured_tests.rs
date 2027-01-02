@@ -28,7 +28,6 @@ struct Listed {
     scope: HooksFileScope,
     status: &'static str,
     hooks: Vec<(String, HookStatus)>,
-    trust: Option<HooksProjectTrust>,
 }
 
 fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
@@ -36,10 +35,8 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
         .iter()
         .map(|file| match &file.status {
             HooksFileStatus::Absent => "absent",
-            HooksFileStatus::Loaded if file.missing.len() == 1 => "loaded, 1 missing",
-            HooksFileStatus::Loaded => "loaded",
-            HooksFileStatus::Untrusted { error: None } => "untrusted",
-            HooksFileStatus::Untrusted { error: Some(_) } => "untrusted, invalid",
+            HooksFileStatus::Valid if file.missing.len() == 1 => "valid, 1 missing",
+            HooksFileStatus::Valid => "valid",
             HooksFileStatus::Invalid { .. } => "invalid",
             _ => "unknown",
         })
@@ -51,7 +48,6 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
             status,
             path: file.path,
             scope: file.scope,
-            trust: file.trust,
             hooks: file
                 .hooks
                 .into_iter()
@@ -62,7 +58,7 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
 }
 
 // Covers: each hooks file is listed on its own, so a broken file reports its
-// error, as untrusted when the project is, and a wrong entry its own, without
+// error, trusted or not, and a wrong entry its own, without
 // touching the other hooks. A hook its file turns off is listed off, unless
 // its file is untrusted, which wins. The project's file carries the trust
 // it loads under even when absent, so a client can tell whether a first
@@ -99,8 +95,8 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             project: Some(BROKEN),
             trust: ProjectTrust::Untrusted,
             expected: [
-                ("loaded", &[("user:log", HookStatus::Active)]),
-                ("untrusted, invalid", &[]),
+                ("valid", &[("user:log", HookStatus::Active)]),
+                ("invalid", &[]),
             ],
         },
         Case {
@@ -110,7 +106,7 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             trust: ProjectTrust::Trusted,
             expected: [
                 ("invalid", &[]),
-                ("loaded", &[("project:fmt", HookStatus::Active)]),
+                ("valid", &[("project:fmt", HookStatus::Active)]),
             ],
         },
         Case {
@@ -119,7 +115,7 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             project: Some(BROKEN),
             trust: ProjectTrust::Trusted,
             expected: [
-                ("loaded", &[("user:log", HookStatus::Active)]),
+                ("valid", &[("user:log", HookStatus::Active)]),
                 ("invalid", &[]),
             ],
         },
@@ -130,13 +126,13 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             trust: ProjectTrust::Untrusted,
             expected: [
                 (
-                    "loaded",
+                    "valid",
                     &[
                         ("user:log", HookStatus::Active),
                         ("user:quiet", HookStatus::Off),
                     ],
                 ),
-                ("untrusted", &[("project:fmt", HookStatus::Untrusted)]),
+                ("valid", &[("project:fmt", HookStatus::Untrusted)]),
             ],
         },
         Case {
@@ -145,7 +141,7 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             project: None,
             trust: ProjectTrust::Trusted,
             expected: [
-                ("loaded, 1 missing", &[("user:log", HookStatus::Active)]),
+                ("valid, 1 missing", &[("user:log", HookStatus::Active)]),
                 ("absent", &[]),
             ],
         },
@@ -172,26 +168,24 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             ProjectTrust::Untrusted => HooksProjectTrust::Untrusted,
         };
         let expect =
-            |path: &Path, scope, trust, (status, hooks): (&'static str, &[(&str, HookStatus)])| {
-                Listed {
-                    path: path.to_path_buf(),
-                    scope,
-                    trust,
-                    status,
-                    hooks: hooks
-                        .iter()
-                        .map(|(id, status)| ((*id).to_owned(), *status))
-                        .collect(),
-                }
+            |path: &Path, scope, (status, hooks): (&'static str, &[(&str, HookStatus)])| Listed {
+                path: path.to_path_buf(),
+                scope,
+                status,
+                hooks: hooks
+                    .iter()
+                    .map(|(id, status)| ((*id).to_owned(), *status))
+                    .collect(),
             };
         assert_eq!(
             listed(files),
             vec![
-                expect(&user_file, HooksFileScope::User, None, user),
+                expect(&user_file, HooksFileScope::User, user),
                 expect(
                     &project_file,
-                    HooksFileScope::Project,
-                    Some(project_trust),
+                    HooksFileScope::Project {
+                        trust: project_trust,
+                    },
                     project,
                 ),
             ],
@@ -246,8 +240,7 @@ fn a_broken_files_error_leaves_out_its_path_as_the_session_report_does() {
         let listed: Vec<_> = configured_files(Some(home.path()), Some(project.path()), case.trust)
             .into_iter()
             .filter_map(|file| match file.status {
-                HooksFileStatus::Invalid { error }
-                | HooksFileStatus::Untrusted { error: Some(error) } => Some((file.path, error)),
+                HooksFileStatus::Invalid { error } => Some((file.path, error)),
                 _ => None,
             })
             .collect();
