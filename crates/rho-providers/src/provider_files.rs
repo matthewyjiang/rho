@@ -62,16 +62,22 @@ pub struct KeyPage {
     pub hint: Option<&'static str>,
 }
 
+fn declared(provider: &str) -> Option<&'static Declared> {
+    DECLARED.iter().find(|declared| declared.id == provider)
+}
+
 /// The key page that the file of `provider` names, for one declared in a file.
 pub fn key_page(provider: &str) -> Option<KeyPage> {
-    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
-    declared.logins.iter().find_map(|login| match login {
-        Login::ApiKey(ApiKey { page, hint, .. }) => Some(KeyPage {
-            url: page.as_deref()?,
-            hint: hint.as_deref(),
-        }),
-        Login::BrowserKey(_) | Login::Account(_) => None,
-    })
+    declared(provider)?
+        .logins
+        .iter()
+        .find_map(|login| match login {
+            Login::ApiKey(ApiKey { page, hint, .. }) => Some(KeyPage {
+                url: page.as_deref()?,
+                hint: hint.as_deref(),
+            }),
+            Login::BrowserKey(_) | Login::Account(_) => None,
+        })
 }
 
 /// The API keys that files declare, each with its provider's id.
@@ -109,14 +115,12 @@ pub(crate) fn shared_api_key_auths(auth: &str) -> impl Iterator<Item = String> +
 
 /// The extension that declares `provider`, which names a shared `/login` entry.
 pub(crate) fn extension_name(provider: &str) -> Option<&'static str> {
-    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
-    Some(&declared.extension)
+    Some(&declared(provider)?.extension)
 }
 
 /// The header in which `provider` wants the conversation's id.
 pub(crate) fn session_header(provider: &str) -> Option<&'static str> {
-    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
-    declared.session_header.as_deref()
+    declared(provider)?.session_header.as_deref()
 }
 
 pub(crate) static LIMITS: LazyLock<Vec<ProviderLimits>> = LazyLock::new(|| {

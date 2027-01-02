@@ -61,6 +61,6 @@ Every adapter sends Rho's user agent and an `x-opencode-session` header built fr
 
 ## Free models
 
-Zen lists free models (such as Big Pickle and the `-free` ids) in its `/models` response, but serves them only to the OpenCode client. Requests from other clients fail with `403 FreeTierError`. Rho hides models that models.dev prices at $0 from the Zen model list. A model without a models.dev entry stays listed until the catalog catches up. To use OpenCode's free models, use the [OpenCode client](https://opencode.ai).
+Zen lists free models (such as Big Pickle and the `-free` ids) in its `/models` response, but serves them only to the OpenCode client. It answers other clients with `429 FreeUsageLimitError`. Rho hides models that models.dev prices at $0 from the Zen model list. A model without a models.dev entry stays listed until the catalog catches up. To use OpenCode's free models, use the [OpenCode client](https://opencode.ai).
 
 Zen has no usage windows, so `/limits` does not report it. Check your balance in the OpenCode console.
