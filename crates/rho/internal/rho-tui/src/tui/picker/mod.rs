@@ -38,9 +38,7 @@ pub(in crate::tui) use input::{
 use overlay::{detail_content_line_count, overlay_detail_lines};
 pub(in crate::tui) use overlay::{picker_overlay_frame, OverlayChrome, OverlayHits};
 use overlay_layout::DetailViewport;
-pub(in crate::tui) use overlay_layout::{
-    clamp_overlay_scroll, OverlayScrollbarState, OverlayShape,
-};
+pub(in crate::tui) use overlay_layout::OverlayShape;
 pub(in crate::tui) use overlay_state::{OverlayFocus, OverlayScrollbarDrag};
 pub(in crate::tui) use rows::{
     align_badges, label_column_width, picker_item_rows, RowLayout, RowWidthMode,

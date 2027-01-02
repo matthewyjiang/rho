@@ -139,7 +139,11 @@ fn draw_details(frame: &mut Frame<'_>, area: Rect, state: &mut WorkflowUiState) 
         .scrollbar()
         .filter(|_| state.details().should_render_scrollbar(now))
     {
-        scrollbar.render(frame, state.details().dragging_scrollbar());
+        scrollbar.draw(
+            frame,
+            &Theme::scrollbar(),
+            state.details().dragging_scrollbar(),
+        );
     }
 }
 

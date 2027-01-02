@@ -66,7 +66,19 @@ impl RowFill {
 }
 
 mod list;
-pub use list::{Item, List, Scroll, Viewport};
+pub use list::{Item, List, Viewport};
+
+mod scroll;
+pub use scroll::Scroll;
+
+mod scrollbar;
+pub use scrollbar::{BarLook, Grab, Scrollbar};
+
+mod selection;
+pub use selection::{
+    highlight_selection, screen_lines, DragSelection, SelectionBody, SelectionPosition,
+    TextSelection,
+};
 
 mod text;
 pub use text::Text;

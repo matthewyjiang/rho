@@ -13,8 +13,8 @@ use ratatui::{
 
 pub(in crate::tui) use super::overlay_layout::clamp_overlay_scroll as clamp_detail_scroll;
 use super::overlay_layout::{
-    picker_overlay_layout, OverlayLayout, OverlayOrientation, OverlayPanes, OverlayScrollbarState,
-    FOOTER_CHROME_ROWS, HEADER_CHROME_ROWS, SEPARATOR,
+    picker_overlay_layout, OverlayLayout, OverlayOrientation, OverlayPanes, FOOTER_CHROME_ROWS,
+    HEADER_CHROME_ROWS, MIN_SCROLLBAR_PANE_WIDTH, SEPARATOR,
 };
 use super::{
     rows::{label_column_width, RowWidthMode},
@@ -24,6 +24,7 @@ use crate::tui::{
     render::{display_width, fit_line, styled_line, truncate_one_line, LineFill},
     theme::Theme,
 };
+use rho_tui_parts::Scrollbar;
 
 const FILTER_PREFIX: &str = " Search  > ";
 const DEFAULT_NAV_LABEL: &str = " NAV";
@@ -51,8 +52,8 @@ pub(in crate::tui) struct OverlayHits {
     pub(super) layout: OverlayLayout,
     pub(super) start: usize,
     pub(super) items: Vec<Option<usize>>,
-    pub(super) nav: Option<crate::tui::scrollbar::HistoryScrollbar>,
-    pub(super) detail: Option<crate::tui::scrollbar::HistoryScrollbar>,
+    pub(super) nav: Option<Scrollbar>,
+    pub(super) detail: Option<Scrollbar>,
 }
 
 struct OverlayChromeView<'a> {
@@ -362,8 +363,9 @@ fn nav_item_rows(
     }
 
     let total_rows = super::rows::picker_row_count(content.items, content.matching);
-    let scrollbar =
-        OverlayScrollbarState::nav(width, total_rows, viewport_rows, content.hits.start);
+    let body = content.hits.layout.nav_body_rect();
+    let scrollbar = Scrollbar::new(body, total_rows, content.hits.start)
+        .filter(|_| width > MIN_SCROLLBAR_PANE_WIDTH);
     let content_width = width.saturating_sub(usize::from(scrollbar.is_some()));
     let rows = super::rows::picker_item_rows(
         content.items,
@@ -381,7 +383,7 @@ fn nav_item_rows(
     // `UiPicker::nav_window_start` already clamped to this viewport's last
     // window start, so the offset needs no second clamp here.
     let start = content.hits.start;
-    content.hits.nav = scrollbar.map(|s| s.hitbox(content.hits.layout.nav_body_rect()));
+    content.hits.nav = scrollbar;
     content.hits.items = rows
         .row_items
         .into_iter()
@@ -402,14 +404,10 @@ fn nav_item_rows(
 }
 
 /// Add a one-column track and thumb to the right edge of pane rows.
-fn append_scrollbar_column(rows: &mut [Line<'static>], scrollbar: OverlayScrollbarState) {
-    let thumb = scrollbar.thumb();
+fn append_scrollbar_column(rows: &mut [Line<'static>], scrollbar: Scrollbar) {
+    let look = Theme::scrollbar();
     for (row, line) in rows.iter_mut().enumerate() {
-        line.spans.push(crate::tui::scrollbar::track_span(
-            thumb,
-            row,
-            Theme::accent(),
-        ));
+        line.spans.push(scrollbar.span(row, &look, /*lit*/ false));
     }
 }
 
@@ -473,12 +471,9 @@ fn detail_viewport_rows(
     });
     // Fill the reserved gutter: a track when the detail overflows, blank space
     // otherwise, so the text width never changes.
-    if let Some(scrollbar) = OverlayScrollbarState::detail(line_count, viewport_rows, scroll) {
-        content.hits.detail = content
-            .hits
-            .layout
-            .detail_body_rect()
-            .map(|area| scrollbar.hitbox(area));
+    let body = content.hits.layout.detail_body_rect();
+    content.hits.detail = body.and_then(|area| Scrollbar::new(area, line_count, scroll));
+    if let Some(scrollbar) = content.hits.detail {
         append_scrollbar_column(&mut rows, scrollbar);
     } else {
         for line in &mut rows {

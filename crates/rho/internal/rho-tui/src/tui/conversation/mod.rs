@@ -12,13 +12,15 @@ pub(super) use rows::{Header, Rows};
 
 use std::time::Instant;
 
+use rho_tui_parts::TextSelection;
+
 use crate::tui::{
     history_cache::HistoryLineCache,
     markdown_image,
     older_rows::{Anchor, Wanted},
     pointer_map::HistoryHits,
     scrollbar::HistoryScrollChrome,
-    text_selection::{CopyNotice, TextSelection},
+    text_selection::CopyNotice,
     tool_card_hover::ToolCardTarget,
     Entry,
 };

@@ -9,47 +9,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::{Action, Hits, RowFill};
-
-#[derive(Default, Debug)]
-pub struct Scroll {
-    top: usize,
-    detached: bool,
-    /// The last frame's height.
-    page: usize,
-}
-
-impl Scroll {
-    pub fn by(&mut self, lines: isize) {
-        self.top = self.top.saturating_add_signed(lines);
-        self.detached = true;
-    }
-
-    pub fn page(&mut self, pages: isize) {
-        self.by(pages * self.page.max(1) as isize);
-    }
-
-    pub fn follow(&mut self) {
-        self.detached = false;
-    }
-
-    pub fn visible(
-        &mut self,
-        total: usize,
-        height: usize,
-        reveal: Option<Range<usize>>,
-    ) -> Range<usize> {
-        self.page = height;
-        if let Some(rows) = reveal.filter(|_| !self.detached) {
-            self.top = self
-                .top
-                .max(rows.end.saturating_sub(height))
-                .min(rows.start);
-        }
-        self.top = self.top.min(total.saturating_sub(height));
-        self.top..total.min(self.top + height)
-    }
-}
+use crate::{Action, Hits, RowFill, Scroll};
 
 #[derive(Default)]
 pub struct List {

@@ -34,7 +34,7 @@ pub(super) struct ToolCardHit {
 /// viewport in `area`.
 ///
 /// `first_visible_line` is the content-line index of `area`'s first row, the
-/// same contract as [`super::highlight_selection`]. Card rows reuse a handful
+/// same contract as [`rho_tui_parts::highlight_selection`]. Card rows reuse a handful
 /// of ink colors, so lifted colors memoize in a tiny linear cache instead of
 /// re-blending per cell; the blend itself only locks the theme palette once
 /// per color.

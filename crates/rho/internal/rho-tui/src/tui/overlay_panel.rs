@@ -15,13 +15,13 @@ use ratatui::{
 use super::{
     copy_interaction::CopyHit,
     display_width,
-    drag_selection::SelectionBody,
     panel_pointer::PanelPointer,
-    picker::{clamp_overlay_scroll, OverlayScrollbarState},
     render::{fit_line, truncate_one_line},
-    scrollbar::{track_span, HistoryScrollbar},
-    styled_line, LineFill, Theme,
+    styled_line,
+    text_selection::is_text,
+    LineFill, Theme,
 };
+use rho_tui_parts::{Scrollbar, SelectionBody};
 
 const TOP_BORDER_ROWS: usize = 1;
 const BOTTOM_BORDER_ROWS: usize = 1;
@@ -53,7 +53,7 @@ pub(super) struct OverlayPanelFrame {
     first_line: usize,
     body_lines: Vec<Line<'static>>,
     /// Hitbox of the painted scrollbar column; `None` when the body fits.
-    scrollbar: Option<HistoryScrollbar>,
+    scrollbar: Option<Scrollbar>,
 }
 
 impl OverlayPanelFrame {
@@ -91,10 +91,11 @@ impl OverlayPanelFrame {
             top_line: self.scroll,
             first_line: self.first_line,
             lines: &self.body_lines,
+            is_text,
         }
     }
 
-    pub(super) fn scrollbar(&self) -> Option<HistoryScrollbar> {
+    pub(super) fn scrollbar(&self) -> Option<Scrollbar> {
         self.scrollbar
     }
 
@@ -157,9 +158,7 @@ pub(super) fn render_overlay_panel(
     let inner_width = layout.inner_width;
     let pinned_rows = pinned.len().min(layout.body_rows);
     let body_rows = layout.body_rows - pinned_rows;
-    let scroll = clamp_overlay_scroll(scroll, body.len(), body_rows);
-    let scrollbar = OverlayScrollbarState::detail(body.len(), body_rows, scroll);
-    let content_width = inner_width.saturating_sub(usize::from(scrollbar.is_some()));
+    let scroll = clamp_panel_scroll(scroll, body.len(), body_rows);
     // The track is the last inner column, beside the clipped content.
     let track = Rect::new(
         layout.outer.x.saturating_add(1),
@@ -167,6 +166,8 @@ pub(super) fn render_overlay_panel(
         as_u16(inner_width),
         as_u16(body_rows),
     );
+    let scrollbar = Scrollbar::new(track, body.len(), scroll);
+    let content_width = inner_width.saturating_sub(usize::from(scrollbar.is_some()));
 
     let mut lines = Vec::with_capacity(layout.outer.height as usize);
     lines.push(border_line(
@@ -227,12 +228,12 @@ pub(super) fn render_overlay_panel(
         body_len: body.len(),
         first_line: 0,
         body_lines: body,
-        scrollbar: scrollbar.map(|scrollbar| scrollbar.hitbox(track)),
+        scrollbar,
     }
 }
 
 pub(super) fn clamp_panel_scroll(scroll: usize, body_len: usize, body_rows: usize) -> usize {
-    clamp_overlay_scroll(scroll, body_len, body_rows)
+    scroll.min(body_len.saturating_sub(body_rows.max(1)))
 }
 
 /// Scroll intent shared by single-pane overlays. Call sites supply body length
@@ -489,10 +490,10 @@ fn layout_for_outer(outer: Rect) -> OverlayPanelLayout {
     }
 }
 
-fn append_scrollbar_column(rows: &mut [Line<'static>], scrollbar: OverlayScrollbarState) {
-    let thumb = scrollbar.thumb();
+fn append_scrollbar_column(rows: &mut [Line<'static>], scrollbar: Scrollbar) {
+    let look = Theme::scrollbar();
     for (row, line) in rows.iter_mut().enumerate() {
-        line.spans.push(track_span(thumb, row, Theme::accent()));
+        line.spans.push(scrollbar.span(row, &look, /*lit*/ false));
     }
 }
 

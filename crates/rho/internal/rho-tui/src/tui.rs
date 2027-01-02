@@ -83,7 +83,6 @@ mod diff_view;
 mod divider;
 mod doctor_overlay;
 mod drafts;
-mod drag_selection;
 mod elapsed;
 mod external_editor;
 mod external_login;
@@ -355,7 +354,7 @@ use render::{
 };
 use statusline::StatusLine;
 use terminal_session::TerminalSession;
-use text_selection::{highlight_selection, render_copy_notice, TextSelection};
+use text_selection::render_copy_notice;
 use theme::Theme;
 use turn_prompt::TurnPrompt;
 use workflow_panel::WorkflowPanel;

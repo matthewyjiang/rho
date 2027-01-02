@@ -12,9 +12,9 @@ use ratatui::{
 use rho_workflow::TaskInstanceId;
 
 use super::super::{
-    drag_selection::{DragSelection, SelectionBody},
     render::{display_width, truncate_keep_end, truncate_one_line},
-    scrollbar::{HistoryScrollChrome, HistoryScrollbar, ScrollbarMouseInput},
+    scrollbar::{HistoryScrollChrome, ScrollbarMouseInput},
+    text_selection::is_text,
     theme::Theme,
     HISTORY_MOUSE_SCROLL_LINES, HISTORY_SCROLLBAR_REVEAL_DURATION,
 };
@@ -22,6 +22,7 @@ use super::{
     event_adapter::{ArtifactReference, WorkflowNodeSnapshot},
     output::{self, NodeOutputBody},
 };
+use rho_tui_parts::{DragSelection, Scrollbar, SelectionBody};
 
 /// Right-pane output viewer for a finished workflow node.
 #[derive(Debug, Default)]
@@ -188,7 +189,7 @@ impl DetailPane {
         let now = Instant::now();
         let scrollbar = self.scrollbar();
         let over_details = self.area.contains((column, row).into())
-            || scrollbar.is_some_and(|bar| bar.contains(column, row));
+            || scrollbar.is_some_and(|bar| bar.contains((column, row).into()));
         let dragging = matches!(
             kind,
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
@@ -247,15 +248,17 @@ impl DetailPane {
             top_line: self.visible_start(),
             first_line: 0,
             lines: &self.cached_lines,
+            is_text,
         };
+        let at = (column, row).into();
         match kind {
             MouseEventKind::Down(MouseButton::Left) if self.scroll.drag().is_some() => {
                 self.selection.clear();
             }
-            MouseEventKind::Down(MouseButton::Left) => self.selection.press(body, column, row),
-            MouseEventKind::Drag(MouseButton::Left) => self.selection.drag(body, column, row),
+            MouseEventKind::Down(MouseButton::Left) => self.selection.press(body, at),
+            MouseEventKind::Drag(MouseButton::Left) => self.selection.drag(body, at),
             MouseEventKind::Up(MouseButton::Left) => {
-                if let Some(text) = self.selection.release(body, column, row) {
+                if let Some(text) = self.selection.release(body, at) {
                     self.pending_copy = Some(text);
                 }
             }
@@ -276,8 +279,8 @@ impl DetailPane {
         self.selection.clear();
     }
 
-    pub(super) fn scrollbar(&self) -> Option<HistoryScrollbar> {
-        HistoryScrollbar::new(self.area, self.content_len, self.visible_start())
+    pub(super) fn scrollbar(&self) -> Option<Scrollbar> {
+        Scrollbar::new(self.area, self.content_len, self.visible_start())
     }
 
     fn clear_body(&mut self, reset_scroll: bool) {
