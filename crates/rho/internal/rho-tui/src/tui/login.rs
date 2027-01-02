@@ -41,6 +41,21 @@ pub(super) enum StoreChoiceNext {
     },
 }
 
+fn unavailable_form_store(file_available: bool) -> anyhow::Result<InlineChoice> {
+    let mut options = vec![InlineChoiceOption::without_shortcut(
+        "retry",
+        "Try password store again",
+    )];
+    if file_available {
+        let mut file = InlineChoiceOption::without_shortcut("file", "Save keys in a file");
+        file.detail = "Keys saved in the file aren't encrypted.".into();
+        options.push(file);
+    }
+    let mut choice = InlineChoice::new("System password store isn't available.", "", options)?;
+    choice.escape_verb = Some("back");
+    Ok(choice)
+}
+
 fn credential_store_inline_choice(
     request: rho_sessions::credential_store::StoreChoiceRequest,
 ) -> anyhow::Result<InlineChoice> {
@@ -230,7 +245,14 @@ impl App {
         let Some(request) = rho_sessions::credential_store::choice_request(&config) else {
             return false;
         };
-        match credential_store_inline_choice(request) {
+        let choice = match &next {
+            StoreChoiceNext::Form(_) if !request.os.available => {
+                unavailable_form_store(request.file.available)
+            }
+            StoreChoiceNext::Form(form) if !form.writes_key() => return false,
+            _ => credential_store_inline_choice(request),
+        };
+        match choice {
             Ok(choice) => {
                 self.show_login_choice(choice, InlineChoicePending::CredentialStore { next });
                 self.set_status("choose credential store before login");
@@ -260,6 +282,35 @@ impl App {
         next: StoreChoiceNext,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
+        if let StoreChoiceNext::Form(form) = &next {
+            if choice.selected_value() == "retry" {
+                if !self.begin_store_choice_if_needed(next.clone()) {
+                    self.resume_provider_form(form.clone()).await?;
+                }
+                return Ok(());
+            }
+            // The store may have been pinned while this choice was open.
+            let Some(config) = self.config_or_error() else {
+                return Ok(());
+            };
+            if rho_sessions::credential_store::choice_request(&config).is_none()
+                || self
+                    .info
+                    .session
+                    .daemon
+                    .credential_store_status()
+                    .await?
+                    .selected_by
+                    != rho_protocol::StoreSelectedBy::Default
+            {
+                self.fail_sign_in(
+                    "login failed",
+                    "Settings changed elsewhere. Reopen to review before saving.".into(),
+                );
+                self.open_provider_form(form.clone());
+                return Ok(());
+            }
+        }
         let backend = selected_credential_store_backend(&choice);
         let config_path = match self.info.services.config_repository.configured_path() {
             Ok(path) => Some(path),

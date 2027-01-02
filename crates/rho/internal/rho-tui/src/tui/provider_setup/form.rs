@@ -236,6 +236,26 @@ impl Form {
         true
     }
 
+    /// A new name has no key state until the daemon looks up that account.
+    pub(in crate::tui) fn needs_store_check(&self) -> bool {
+        self.method
+            .target
+            .store
+            .as_ref()
+            .is_some_and(|store| store.selected_by == rho_protocol::StoreSelectedBy::Default)
+            && (self.writes_key()
+                || self.method.provider.is_none()
+                || self.method.target.key == SetupKey::Unavailable)
+    }
+
+    pub(in crate::tui) fn writes_key(&self) -> bool {
+        !self.secret.value.is_empty()
+            || self.clear
+            || (!self.endpoint_bound()
+                && self.moved()
+                && self.method.target.key == SetupKey::Stored)
+    }
+
     pub(super) fn params(&self) -> ProviderSetupParams {
         let values = self
             .editors
@@ -247,13 +267,7 @@ impl Form {
             values,
             ClientEnvironment::of_this_process(),
         );
-        if !self.secret.value.is_empty()
-            || self.clear
-            || (!self.endpoint_bound()
-                && self.moved()
-                && self.method.target.saved.contains_key("address")
-                && self.method.target.key == SetupKey::Stored)
-        {
+        if self.writes_key() {
             params.key = Some(self.secret.value.clone());
         }
         params.model = self

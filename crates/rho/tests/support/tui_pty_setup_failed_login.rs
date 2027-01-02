@@ -150,8 +150,20 @@ fn first_launch_saves_the_model_after_choosing_a_store() {
     tui.inject_key(&Key::Down).unwrap();
     tui.type_text("right-key").unwrap();
     tui.inject_key(&Key::Enter).unwrap();
-    tui.wait_for_text("Local file", STEP).unwrap();
-    tui.inject_key(&Key::Char('f')).unwrap();
+    tui.wait_for_screen("store choice", STEP, |screen| {
+        let text = screen.contents();
+        text.contains("Local file") || text.contains("Save keys in a file")
+    })
+    .unwrap();
+    if tui.screen().contents().contains("Save keys in a file") {
+        tui.assert_screen_contains("Try password store again")
+            .unwrap();
+        tui.assert_screen_contains("aren't encrypted").unwrap();
+        tui.inject_key(&Key::Down).unwrap();
+        tui.inject_key(&Key::Enter).unwrap();
+    } else {
+        tui.inject_key(&Key::Char('f')).unwrap();
+    }
     tui.wait_for_text("→ Save and connect", STEP).unwrap();
     tui.inject_key(&Key::Enter).unwrap();
     tui.wait_for_text("mock-model", STEP).unwrap();

@@ -44,6 +44,9 @@ impl App {
                         unreachable!("progress takes no actions")
                     }
                     InlineChoicePending::ProviderForm(_) => self.restore_after_cancelled_login(),
+                    InlineChoicePending::CredentialStore {
+                        next: super::login::StoreChoiceNext::Form(form),
+                    } => self.open_provider_form(form),
                     InlineChoicePending::SetupModel => self.choose_model_recovery("skip"),
                     InlineChoicePending::ProxyApi(_)
                     | InlineChoicePending::RefreshSetupSettings(_)

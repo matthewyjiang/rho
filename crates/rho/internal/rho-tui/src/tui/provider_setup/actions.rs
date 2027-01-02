@@ -131,7 +131,7 @@ impl App {
         Ok(())
     }
 
-    fn open_provider_form(&mut self, form: Box<Form>) {
+    pub(in crate::tui) fn open_provider_form(&mut self, form: Box<Form>) {
         self.show_login_choice(form.choice(), InlineChoicePending::ProviderForm(form));
     }
 
@@ -161,12 +161,12 @@ impl App {
             choice = form.choice();
             choice.focus_option(choice.options.len() - 1);
         } else if submit {
-            let params = form.params();
-            if params.key.as_ref().is_some_and(|key| !key.is_empty())
+            if form.needs_store_check()
                 && self.begin_store_choice_if_needed(StoreChoiceNext::Form(form.clone()))
             {
                 return Ok(());
             }
+            let params = form.params();
             if form.method.kind == SetupKind::Login {
                 let target = LoginTarget {
                     provider: form.method.provider.clone().unwrap_or_default(),
