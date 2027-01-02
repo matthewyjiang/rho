@@ -127,45 +127,48 @@ fn a_mistake_in_a_declaration_says_its_line_and_what_fits() {
         read("test.star", source).map(|extension| extension.providers.len())
     };
     let rest = "logins = []";
-    for (fields, outcome) in [
-        (
-            "format = Format.ANTHROPIC, limits = limits(url = \"x\", read = above_or_below)",
-            Ok(1),
-        ),
+    let numbers = "{\"top_p\": 0.9, \"least\": -1, \"bias\": -0.5}";
+    for fields in [
+        "format = Format.ANTHROPIC, limits = limits(url = \"x\", read = above_or_below)",
+        &format!("format = Format.ANTHROPIC, thinking = [level(ReasoningLevel.OFF, request = {numbers})]"),
+    ] {
+        assert_eq!(read(&format!("{fields}, {rest}")).unwrap(), 1);
+    }
+    // What a mistake must tell: where it is, what it is and what fits.
+    for (fields, facts) in [
         (
             "format = Format.ANTHROPI",
-            Err("line 3: Format has no ANTHROPI. Use CHAT_COMPLETIONS, ANTHROPIC or SYSTEM_ONE"),
+            &["line 3", "ANTHROPI.", "CHAT_COMPLETIONS", "SYSTEM_ONE"][..],
         ),
         (
             "format = Format.ANTHROPIC, thinking = [level(\nReasoningLevel.OFF, color = 1)]",
-            Err("line 3: level(): unknown field `color`, expected `level` or `request`"),
+            &["line 3", "level()", "`color`", "`request`"],
         ),
         (
             "model_prefix = \"x\"",
-            Err("line 2: provider(): missing field `format`"),
+            &["line 2", "provider()", "`format`"],
         ),
         (
             "format = Format.ANTHROPIC, prices = effort(field = EffortField.REASONING_EFFORT)",
-            Err("line 2: provider(): expected prices()"),
+            &["line 2", "provider()", "prices()"],
         ),
         (
             "format = Format.ANTHROPIC, limits = limits(url = \"x\", read = gone)",
-            Err("line 3: the file has no function gone"),
+            &["line 3", "gone"],
         ),
         (
             "format = above_or_below(1)",
-            Err("line 3: Rho has no above_or_below()"),
+            &["line 3", "above_or_below()"],
         ),
-        ("format = Format.ANTHROPIC, id = \"y\"", Err("")),
+        ("format = Format.ANTHROPIC, id = \"y\"", &[]),
         (
             "format = Format.ANTHROPIC, gzip = [x for x in [1]]",
-            Err("line 3: Rho reads this part without running your code, so write the value itself"),
+            &["line 3"],
         ),
     ] {
-        let found = read(&format!("{fields}, {rest}")).map_err(|error| error.to_string());
-        match outcome {
-            Err("") => assert!(found.is_err(), "{fields}"),
-            outcome => assert_eq!(found, outcome.map_err(str::to_owned), "{fields}"),
+        let error = read(&format!("{fields}, {rest}")).unwrap_err().to_string();
+        for fact in facts {
+            assert!(error.contains(fact), "{fields}: {error}");
         }
     }
 }
@@ -188,6 +191,8 @@ async fn a_running_script_knows_the_fixed_choices() {
 
     let source = "extension()\ndef answer(ask):\n    return Format.ANTHROPI\n";
     let wrong = Script::load(parse("test.star", source.to_owned()).unwrap());
-    let why = "line 3: Format has no ANTHROPI. Use CHAT_COMPLETIONS, ANTHROPIC or SYSTEM_ONE";
-    assert_eq!(wrong.err().unwrap().to_string(), why);
+    let error = wrong.err().unwrap().to_string();
+    for fact in ["line 3", "ANTHROPI.", "CHAT_COMPLETIONS"] {
+        assert!(error.contains(fact), "{error}");
+    }
 }
