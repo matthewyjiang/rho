@@ -42,6 +42,11 @@ impl App {
     pub(super) fn handle_paste_burst_key_at(&mut self, key: KeyEvent, now: Instant) -> bool {
         let Some(burst_key) = self.paste_burst_key(key) else {
             self.flush_pending_paste_burst();
+            // A paste that comes as single keys has only characters and Tab in
+            // it, so an Enter after another key is typed.
+            if !matches!(key.code, KeyCode::Char(_) | KeyCode::Tab) {
+                self.input_ui.clear_paste_burst();
+            }
             return false;
         };
 
