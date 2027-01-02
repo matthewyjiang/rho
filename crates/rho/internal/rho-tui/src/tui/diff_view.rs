@@ -210,7 +210,11 @@ impl DiffView {
             DiffRead::Files(changes) => {
                 let before = self.selected_file().map(ChangedFile::id);
                 let files = changes.as_ref().map_or(&[][..], |status| &status.files);
-                let kept = before.and_then(|id| files.iter().position(|file| file.id() == id));
+                // Staging moves a file to another section.
+                let kept = before.and_then(|id| {
+                    let same = files.iter().position(|file| file.id() == id);
+                    same.or_else(|| files.iter().position(|file| file.path == id.1))
+                });
                 let selected = kept.unwrap_or(self.selected.min(files.len().saturating_sub(1)));
                 self.changes = Some(changes.map_err(|error| error.to_string()));
                 self.selected = selected;
@@ -298,7 +302,7 @@ impl DiffView {
                 }
                 Ok(rows) => patch_lines(&file.path, rows, width),
                 Err(error) => {
-                    let text = format!("Couldn't read patch: {error}");
+                    let text = format!("could not read patch: {error}");
                     indented_wrapped_lines(&text, /*indent*/ 1, width, Theme::error())
                 }
             };
@@ -368,7 +372,7 @@ impl Panel for DiffView {
         let files = match &self.changes {
             None => return pane.empty(frame, Line::styled(" Loading…", Theme::dim())),
             Some(Err(error)) => {
-                let text = format!("Couldn't read changes: {error}");
+                let text = format!("could not read changes: {error}");
                 let lines = indented_wrapped_lines(&text, /*indent*/ 1, width, Theme::error());
                 return pane.lines(frame, &lines);
             }

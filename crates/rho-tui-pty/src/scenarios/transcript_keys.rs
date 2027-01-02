@@ -175,12 +175,12 @@ pub(super) const SELECT_CARDS_SCENARIO: Scenario = Scenario::new(
         },
         Step::Key(Key::Alt('j')),
         Step::WaitText {
-            text: "Couldn't read changes",
+            text: "could not read changes",
             timeout: SETTLE,
         },
         Step::Key(Key::Char('q')),
         Step::WaitTextGone {
-            text: "Couldn't read changes",
+            text: "could not read changes",
             timeout: SETTLE,
         },
         Step::AssertText("> kept draft"),

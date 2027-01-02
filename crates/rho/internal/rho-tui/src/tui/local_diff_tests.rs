@@ -98,7 +98,11 @@ fn parse_status_groups_entries_by_section_in_git_order() {
             CONFLICT_STATUS,
             vec![changed(Unstaged, FileChange::Unmerged, "c.txt")],
         ),
-        ("clean worktree", b"".as_slice(), vec![]),
+        (
+            "clean worktree with a stash",
+            b"# stash 1\0".as_slice(),
+            vec![],
+        ),
     ];
 
     for (name, bytes, files) in cases {

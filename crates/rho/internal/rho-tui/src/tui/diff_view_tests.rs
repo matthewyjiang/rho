@@ -4,8 +4,12 @@ use super::*;
 use crate::tui::panels::tests::{assert_one_meaning_per_key, pressing};
 
 fn changes(paths: &[&str]) -> DiffRead {
+    changes_in(DiffSection::Unstaged, paths)
+}
+
+fn changes_in(section: DiffSection, paths: &[&str]) -> DiffRead {
     let file = |path: &&str| ChangedFile {
-        section: DiffSection::Unstaged,
+        section,
         change: FileChange::Modified,
         path: (*path).to_owned(),
         orig_path: None,
@@ -36,7 +40,7 @@ fn each_key_has_one_meaning_in_every_state() {
     assert!(!pressing(view, KeyCode::Esc).alone);
 }
 
-// Covers: a turn that edits files while one is being read moves the selection
+// Covers: a turn that edits or stages files while one is being read moves the selection
 // to another file, closes its patch, or shows another file's patch under it.
 // Owner: Diff panel; the PTY scenario can't time two reads against each other.
 #[test]
@@ -56,6 +60,9 @@ fn a_new_read_keeps_the_open_file_while_it_is_still_changed() {
         (path, view.alone, view.patch.is_some(), view.patch_stale)
     };
     assert_eq!(now(&view), (Some("c".into()), true, true, true));
+
+    view.take(changes_in(DiffSection::Staged, &["a", "b", "c"]));
+    assert_eq!(now(&view), (Some("c".into()), true, true, true), "staged");
 
     view.take(changes(&["a", "b"]));
     assert_eq!(now(&view), (Some("b".into()), false, false, true));

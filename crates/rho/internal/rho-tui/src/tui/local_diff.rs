@@ -185,6 +185,8 @@ fn parse_status(bytes: &[u8]) -> anyhow::Result<Vec<ChangedFile>> {
             bail!("unexpected git status record: {record:?}");
         };
         match kind {
+            // A header, as `status.showStash` adds one.
+            "#" => {}
             // `1 XY sub mH mI mW hH hI path`
             "1" => {
                 let (xy, path) = xy_and_path(rest, 8, &record)?;

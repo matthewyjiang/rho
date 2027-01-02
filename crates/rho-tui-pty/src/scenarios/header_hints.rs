@@ -92,7 +92,7 @@ fn toggle_hints_on(harness: &mut PtyHarness) -> Result<()> {
 // Sessions filter. A right panel widens in the opposite direction.
 fn resize_docks(harness: &mut PtyHarness) -> Result<()> {
     harness.resize_and_wait_repaint(37, 148)?;
-    for (toggle, title, direction) in [('n', "+ New", 1), ('b', "Couldn't read changes", -1)] {
+    for (toggle, title, direction) in [('n', "+ New", 1), ('b', "could not read changes", -1)] {
         harness.inject_key(&Key::Alt(toggle))?;
         harness.wait_for_text(title, SETTLE)?;
         let border = |screen: &crate::screen::ScreenModel| {
