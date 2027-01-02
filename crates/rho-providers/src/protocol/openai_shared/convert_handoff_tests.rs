@@ -95,6 +95,40 @@ fn chat_handoff_replays_reasoning_content_for_exact_model() {
     assert_eq!(tool_calls[0].function.name, "bash");
 }
 
+// Covers: a host that refuses `reasoning_content` gets it, or loses the answer
+// beside the thinking
+// Owner: openai chat completions history conversion
+#[test]
+fn chat_handoff_puts_past_thinking_into_the_content() {
+    let identity = ModelIdentity::new("mistral", "openai-chat-completions", "magistral");
+    let thinking = json!({"type": "thinking", "thinking": [{"type": "text", "text": "plan"}]});
+    for (content, expected) in [
+        (
+            vec![ContentBlock::Text("answer".into())],
+            json!([thinking, {"type": "text", "text": "answer"}]),
+        ),
+        (Vec::new(), json!([thinking])),
+    ] {
+        let message = Message::assistant(crate::model::AssistantMessage {
+            content,
+            provenance: Some(identity.clone()),
+            reasoning_summary: None,
+            provider_context: vec![crate::model::ProviderContextBlock {
+                identity: identity.clone(),
+                kind: OPENAI_CHAT_REASONING_CONTENT_KIND.into(),
+                position: Some(0),
+                data: json!("plan"),
+                replay: crate::model::ReplayScope::ExactModel,
+            }],
+        });
+        let sent = built_message(&message, Some(&identity), ChatReasoningReplay::ThinkingPart);
+        assert_eq!(
+            serde_json::to_value(sent.unwrap()).unwrap(),
+            json!({"role": "assistant", "content": expected})
+        );
+    }
+}
+
 // Covers: foreign targets must not receive raw reasoning_content
 // Owner: openai chat completions history conversion
 #[test]

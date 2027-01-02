@@ -173,14 +173,17 @@ pub(crate) enum ChatReasoningReplay {
     /// Always `reasoning_content`, the field built-in hosts have always been
     /// sent. DeepSeek V4 requires that name on tool-call turns.
     ReasoningContent,
+    /// No field: a `thinking` part that starts `content`.
+    ThinkingPart,
 }
 
 impl ChatReasoningReplay {
     /// The field reasoning that streamed in `streamed` is replayed under.
-    pub(crate) fn field(self, streamed: ChatReasoningField) -> ChatReasoningField {
+    pub(crate) fn field(self, streamed: ChatReasoningField) -> Option<ChatReasoningField> {
         match self {
-            Self::AsStreamed => streamed,
-            Self::ReasoningContent => ChatReasoningField::ReasoningContent,
+            Self::AsStreamed => Some(streamed),
+            Self::ReasoningContent => Some(ChatReasoningField::ReasoningContent),
+            Self::ThinkingPart => None,
         }
     }
 }

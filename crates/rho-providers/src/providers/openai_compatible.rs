@@ -14,7 +14,7 @@ use crate::{
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse, ModelUsage},
     protocol::openai_chat::{
         convert_openai_response, invalid_stream_utf8, response_without_stream_context,
-        to_openai_messages_for_target, to_openai_tool, ChatMessage, ChatRequest, ChatResponse,
+        to_openai_messages_for_target, to_openai_tool, ChatRequest, ChatResponse,
         ChatStreamAccumulator, ChatStreamOptions, HiddenReasoningRisk,
     },
     provider_backend::line_stream::collect_line_stream,
@@ -41,7 +41,7 @@ pub(crate) struct OpenAiCompatibleProvider {
     auth: CompatibleAuth,
     api_base: String,
     reasoning: reasoning::DialectReasoning,
-    session_headers: super::opencode::SessionHeaders,
+    session_headers: super::session_headers::SessionHeaders,
     compression: super::request_body::EndpointCompression,
 }
 
@@ -69,7 +69,7 @@ impl OpenAiCompatibleProvider {
             auth,
             api_base,
             reasoning,
-            session_headers: super::opencode::SessionHeaders::new(provider),
+            session_headers: super::session_headers::SessionHeaders::new(provider),
             compression: super::request_body::EndpointCompression::Verified,
         }
     }
@@ -144,17 +144,11 @@ impl OpenAiCompatibleProvider {
         stream: bool,
     ) -> Result<PreparedChatRequest<'a>, ModelError> {
         let target = self.model_identity();
-        let mut messages = to_openai_messages_for_target(
+        let messages = to_openai_messages_for_target(
             request.messages,
             Some(&target),
             self.dialect.reasoning_replay(),
         )?;
-        for message in &mut messages {
-            if let ChatMessage::Built(message) = message {
-                self.dialect
-                    .normalize_messages(std::slice::from_mut(message));
-            }
-        }
         let tools = request.tools.iter().map(to_openai_tool).collect::<Vec<_>>();
         let has_tools = !tools.is_empty();
         let decision = self.reasoning.resolve(request.reasoning_level);

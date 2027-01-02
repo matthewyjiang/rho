@@ -3,7 +3,8 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 use rho_script::{
     language::{
-        Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, Login, Provider, ToolCalls,
+        Account, ApiKey, BrowserKey, Effort, Format, Level, Limits, Login, PastThinking, Provider,
+        ToolCalls,
     },
     Call,
 };
@@ -16,7 +17,8 @@ use super::{
 };
 use crate::{
     auth::account_token::AccountSignIn, openai_compatible_dialect::OpenAiCompatibleDialect,
-    provider_limits::ProviderLimits, reasoning::ReasoningLevel, system_one::SystemOneLimits,
+    protocol::openai_chat::ChatReasoningReplay, provider_limits::ProviderLimits,
+    reasoning::ReasoningLevel, system_one::SystemOneLimits,
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -25,7 +27,9 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../providers/kimi-code.star"),
     ),
     ("minimax.star", include_str!("../providers/minimax.star")),
+    ("mistral.star", include_str!("../providers/mistral.star")),
     ("moonshot.star", include_str!("../providers/moonshot.star")),
+    ("opencode.star", include_str!("../providers/opencode.star")),
     (
         "openrouter.star",
         include_str!("../providers/openrouter.star"),
@@ -58,16 +62,65 @@ pub struct KeyPage {
     pub hint: Option<&'static str>,
 }
 
+fn declared(provider: &str) -> Option<&'static Declared> {
+    DECLARED.iter().find(|declared| declared.id == provider)
+}
+
 /// The key page that the file of `provider` names, for one declared in a file.
 pub fn key_page(provider: &str) -> Option<KeyPage> {
-    let declared = DECLARED.iter().find(|declared| declared.id == provider)?;
-    declared.logins.iter().find_map(|login| match login {
-        Login::ApiKey(ApiKey { page, hint, .. }) => Some(KeyPage {
-            url: page.as_deref()?,
-            hint: hint.as_deref(),
-        }),
-        Login::BrowserKey(_) | Login::Account(_) => None,
+    declared(provider)?
+        .logins
+        .iter()
+        .find_map(|login| match login {
+            Login::ApiKey(ApiKey { page, hint, .. }) => Some(KeyPage {
+                url: page.as_deref()?,
+                hint: hint.as_deref(),
+            }),
+            Login::BrowserKey(_) | Login::Account(_) => None,
+        })
+}
+
+/// The API keys that files declare, each with its provider's id.
+fn api_keys() -> impl Iterator<Item = (&'static str, &'static ApiKey)> {
+    DECLARED.iter().flat_map(|provider| {
+        provider.logins.iter().filter_map(|login| match login {
+            Login::ApiKey(key) => Some((provider.id.as_str(), key)),
+            Login::BrowserKey(_) | Login::Account(_) => None,
+        })
     })
+}
+
+fn api_key_auth(provider: &str) -> String {
+    format!("{provider}-api-key")
+}
+
+/// What a file calls the sign-in method `auth`, if it has its own words.
+pub(crate) fn login_method_name(auth: &str) -> Option<&'static str> {
+    let (_, key) = api_keys().find(|(provider, _)| api_key_auth(provider) == auth)?;
+    key.method.as_deref()
+}
+
+/// Other auth profiles whose API key also works for `auth`.
+///
+/// Login offers a sibling's stored key instead of asking for it again. Each
+/// profile still stores its own copy, so a provider's models appear only
+/// after the user logs in to that provider.
+pub(crate) fn shared_api_key_auths(auth: &str) -> impl Iterator<Item = String> + '_ {
+    api_keys()
+        .filter_map(|(provider, key)| Some((provider, key.shared_with.as_deref()?)))
+        .flat_map(|(one, other)| [(one, other), (other, one)])
+        .filter(move |(provider, _)| api_key_auth(provider) == auth)
+        .map(|(_, sibling)| api_key_auth(sibling))
+}
+
+/// The extension that declares `provider`, which names a shared `/login` entry.
+pub(crate) fn extension_name(provider: &str) -> Option<&'static str> {
+    Some(&declared(provider)?.extension)
+}
+
+/// The header in which `provider` wants the conversation's id.
+pub(crate) fn session_header(provider: &str) -> Option<&'static str> {
+    declared(provider)?.session_header.as_deref()
 }
 
 pub(crate) static LIMITS: LazyLock<Vec<ProviderLimits>> = LazyLock::new(|| {
@@ -90,8 +143,11 @@ fn read(name: &'static str, source: &'static str) -> anyhow::Result<Vec<Declared
         if let Some(Call(Limits { url, .. })) = &provider.limits {
             anyhow::ensure!(url.starts_with("https://"), "limits need an https address");
         }
+        if let Some(header) = &provider.session_header {
+            reqwest::header::HeaderName::from_bytes(header.as_bytes())?;
+        }
         Ok(Declared {
-            name: extension.name.clone(),
+            extension: extension.name.clone(),
             file: (name, source),
             levels: provider.thinking.as_ref().map(|levels| {
                 let level = |Call(level): &Call<Level>| (level.level.into(), level.request.clone());
@@ -124,7 +180,7 @@ pub(crate) enum DeclaredThinking {
 /// A provider with the names its descriptor needs.
 struct Declared {
     /// Its extension's name.
-    name: String,
+    extension: String,
     /// The name and text of its file.
     file: (&'static str, &'static str),
     /// [`Provider::thinking`] by level.
@@ -143,14 +199,14 @@ impl std::ops::Deref for Declared {
 impl Declared {
     /// Runs once per provider, so what it leaks stays small.
     fn descriptor(&'static self) -> ProviderDescriptor {
-        let (name, id) = (&self.name, &self.id);
+        let (name, id) = (self.name.as_ref().unwrap_or(&self.extension), &self.id);
         let auth_modes = self.logins.iter().map(|login| match login {
             Login::ApiKey(ApiKey { env, label, .. }) => {
                 let label = label
                     .as_deref()
                     .unwrap_or_else(|| format!("{name} API key").leak());
                 AuthMode {
-                    id: format!("{id}-api-key").leak(),
+                    id: api_key_auth(id).leak(),
                     login_label: label,
                     auth_kind: ProviderAuthKind::ApiKey {
                         env_var: env,
@@ -211,7 +267,11 @@ impl Declared {
         });
         let (model_refresh, openai_compatible_api) = match self.format {
             Format::ChatCompletions => (
-                Some(ProviderModelRefreshKind::OpenAiCompatible),
+                Some(if self.skip_free_models {
+                    ProviderModelRefreshKind::OpenAiCompatiblePaid
+                } else {
+                    ProviderModelRefreshKind::OpenAiCompatible
+                }),
                 OpenAiCompatibleApi::ChatCompletions,
             ),
             Format::Anthropic => (
@@ -238,9 +298,17 @@ impl Declared {
                 dialect: OpenAiCompatibleDialect::Declared {
                     lenient_tool_calls: self.tool_calls == ToolCalls::Lenient,
                     thinking,
+                    past_thinking: match self.past_thinking {
+                        PastThinking::ReasoningContent => ChatReasoningReplay::ReasoningContent,
+                        PastThinking::Content => ChatReasoningReplay::ThinkingPart,
+                    },
                 },
                 default_api_base: &self.url,
-                catalog_construction: CatalogConstruction::Runtime,
+                catalog_construction: if self.formats_by_model {
+                    CatalogConstruction::PreferModelsDevNpm
+                } else {
+                    CatalogConstruction::Runtime
+                },
             },
         };
         ProviderDescriptor {

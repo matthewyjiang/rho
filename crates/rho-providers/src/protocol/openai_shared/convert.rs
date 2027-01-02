@@ -606,13 +606,20 @@ fn openai_prepared_assistant(
     replay: ChatReasoningReplay,
     synthesize_tool_reasoning: bool,
 ) -> Result<OpenAiMessage, ModelError> {
-    let reasoning = chat_replay(prepared.replay_context)?
-        .reasoning
-        .map(|reasoning| ChatReasoning {
-            field: replay.field(reasoning.field),
-            text: reasoning.text,
-        });
-    let content = assistant_text(&prepared.content);
+    let text = assistant_text(&prepared.content);
+    let mut content = (!text.is_empty()).then(|| Value::String(text));
+    let mut reasoning = chat_replay(prepared.replay_context)?.reasoning;
+    if let Some(thought) = reasoning.take() {
+        match replay.field(thought.field) {
+            Some(field) => reasoning = Some(ChatReasoning { field, ..thought }),
+            None => {
+                let thinking = json!([{ "type": "text", "text": thought.text }]);
+                let answer = content.map(|text| json!({ "type": "text", "text": text }));
+                let parts = [json!({ "type": "thinking", "thinking": thinking })];
+                content = Some(parts.into_iter().chain(answer).collect());
+            }
+        }
+    }
     let tool_calls = prepared
         .content
         .iter()
@@ -623,7 +630,7 @@ fn openai_prepared_assistant(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(OpenAiMessage {
         role: "assistant".into(),
-        content: (!content.is_empty()).then(|| Value::String(content)),
+        content,
         reasoning: if synthesize_tool_reasoning && !tool_calls.is_empty() {
             Some(ChatReasoning {
                 field: ChatReasoningField::ReasoningContent,

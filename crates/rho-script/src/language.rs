@@ -35,6 +35,7 @@ pub(crate) static CHOICES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
         Choice::of::<ToolCalls>(),
         Choice::of::<ReasoningLevel>(),
         Choice::of::<EffortField>(),
+        Choice::of::<PastThinking>(),
     ]
 });
 
@@ -60,8 +61,13 @@ pub struct Extension {
 pub struct Provider {
     /// Short identifier used in commands like `/model poolside/...`; saved sessions store it, so don't rename it later.
     pub id: String,
+    /// Name people see; defaults to the extension's name.
+    pub name: Option<String>,
     /// API request format the provider expects.
     pub format: Format,
+    /// Set to `True` when models use different API formats; Rho checks models.dev per model and falls back to `format`.
+    #[serde(default)]
+    pub formats_by_model: bool,
     /// Base URL for API requests.
     pub url: String,
     /// Provider name on models.dev used to look up prices, context limits, and reasoning levels.
@@ -73,6 +79,9 @@ pub struct Provider {
     /// Set to `True` when model IDs include a vendor prefix like `maker/model`, as on OpenRouter.
     #[serde(default)]
     pub models_by_maker: bool,
+    /// Set to `True` to leave out models that models.dev lists as free.
+    #[serde(default)]
+    pub skip_free_models: bool,
     /// Model ID selected by default.
     pub default_model: Option<String>,
     /// Supported sign-in methods for this provider.
@@ -83,9 +92,14 @@ pub struct Provider {
     pub thinking: Option<Vec<Call<Level>>>,
     /// Where to place the reasoning level in requests when levels come from models.dev.
     pub effort: Option<Call<Effort>>,
+    /// Where requests include reasoning from earlier assistant messages.
+    #[serde(default)]
+    pub past_thinking: PastThinking,
     /// Whether the provider always sends complete tool-call fields or needs Rho to fill missing ones.
     #[serde(default)]
     pub tool_calls: ToolCalls,
+    /// Request header that carries an ID for the conversation, for providers that use it for routing and caching.
+    pub session_header: Option<String>,
     /// Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens.
     pub max_state_tokens: Option<u64>,
     /// Endpoint and parser for showing plan usage in `/limits`.
@@ -216,6 +230,18 @@ pub enum EffortField {
     ReasoningObject,
 }
 
+/// Where a request includes reasoning from earlier assistant messages.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub enum PastThinking {
+    /// In the message's `reasoning_content` field.
+    #[default]
+    #[serde(rename = "PastThinking.REASONING_CONTENT")]
+    ReasoningContent,
+    /// In a `thinking` part at the start of the message's `content`, as on Mistral.
+    #[serde(rename = "PastThinking.CONTENT")]
+    Content,
+}
+
 /// A way to sign in.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -236,6 +262,10 @@ pub struct ApiKey {
     pub env: String,
     /// Label shown for the key; defaults to the extension's name plus "API key".
     pub label: Option<String>,
+    /// Name of this sign-in method when a `/login` entry offers more than one; defaults to "API Key".
+    pub method: Option<String>,
+    /// Another provider's ID that accepts the same key, letting Rho reuse a key saved there.
+    pub shared_with: Option<String>,
     /// URL where users can create or find an API key.
     pub page: Option<String>,
     /// Short prompt shown before `page`; defaults to "Get a key at".

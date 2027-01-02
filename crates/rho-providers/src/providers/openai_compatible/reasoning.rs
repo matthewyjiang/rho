@@ -42,7 +42,7 @@ impl Default for ReasoningDecision {
 /// Construction is keyed by [`OpenAiCompatibleDialect`], so a provider can
 /// never hold a profile that does not match its dialect.
 pub(super) enum DialectReasoning {
-    /// Metadata-driven `reasoning_effort` for Ollama Cloud, Mistral, and other
+    /// Metadata-driven `reasoning_effort` for Ollama Cloud and other
     /// Standard dialect hosts. Ollama auto-enables thinking when the field is
     /// omitted, so Off must serialize as `"none"`.
     Standard(EffortProfile),
@@ -88,8 +88,7 @@ impl DialectReasoning {
             }
             OpenAiCompatibleDialect::Standard
             | OpenAiCompatibleDialect::Custom
-            | OpenAiCompatibleDialect::Declared { .. }
-            | OpenAiCompatibleDialect::Mistral => {
+            | OpenAiCompatibleDialect::Declared { .. } => {
                 Self::Standard(standard_effort_profile(provider, metadata()))
             }
         }

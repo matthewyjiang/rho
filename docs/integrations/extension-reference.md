@@ -85,14 +85,19 @@ A model provider with one base URL, model list, and pricing source.
 | `url` | text | Base URL for API requests. |
 | `catalog` | text | Provider name on models.dev used to look up prices, context limits, and reasoning levels. |
 | `logins` | list of [`api_key()`](#api_key), [`browser_key()`](#browser_key) or [`account()`](#account) | Supported sign-in methods for this provider. |
+| `name` | text, optional | Name people see; defaults to the extension's name. |
+| `formats_by_model` | True or False, optional | Set to `True` when models use different API formats; Rho checks models.dev per model and falls back to `format`. Default: `False`. |
 | `prices` | [`prices()`](#prices), optional | Pricing taken from another provider, for plans that don't list prices of their own. |
 | `model_prefix` | text, optional | Prefix added to model names in API requests and stripped everywhere else. |
 | `models_by_maker` | True or False, optional | Set to `True` when model IDs include a vendor prefix like `maker/model`, as on OpenRouter. Default: `False`. |
+| `skip_free_models` | True or False, optional | Set to `True` to leave out models that models.dev lists as free. Default: `False`. |
 | `default_model` | text, optional | Model ID selected by default. |
 | `login_entry` | text, optional | Another provider's ID whose `/login` entry also includes these sign-in methods. |
 | `thinking` | list of [`level()`](#level), optional | Supported reasoning levels and the extra request fields each sends; omit to use levels from models.dev. |
 | `effort` | [`effort()`](#effort), optional | Where to place the reasoning level in requests when levels come from models.dev. |
+| `past_thinking` | [`PastThinking`](#pastthinking), optional | Where requests include reasoning from earlier assistant messages. Default: `PastThinking.REASONING_CONTENT`. |
 | `tool_calls` | [`ToolCalls`](#toolcalls), optional | Whether the provider always sends complete tool-call fields or needs Rho to fill missing ones. Default: `ToolCalls.STRICT`. |
+| `session_header` | text, optional | Request header that carries an ID for the conversation, for providers that use it for routing and caching. |
 | `max_state_tokens` | whole number, optional | Maximum state size to send for `Format.SYSTEM_ONE`, measured in Rho's estimated tokens. |
 | `limits` | [`limits()`](#limits), optional | Endpoint and parser for showing plan usage in `/limits`. |
 | `gzip` | list of text, optional | URL paths under `url` that accept gzip-compressed request bodies. |
@@ -114,6 +119,8 @@ Sign-in using an API key pasted by the user or read from an environment variable
 | --- | --- | --- |
 | `env` | text | Environment variable Rho can read the API key from instead. |
 | `label` | text, optional | Label shown for the key; defaults to the extension's name plus "API key". |
+| `method` | text, optional | Name of this sign-in method when a `/login` entry offers more than one; defaults to "API Key". |
+| `shared_with` | text, optional | Another provider's ID that accepts the same key, letting Rho reuse a key saved there. |
 | `page` | text, optional | URL where users can create or find an API key. |
 | `hint` | text, optional | Short prompt shown before `page`; defaults to "Get a key at". |
 
@@ -223,5 +230,14 @@ JSON field used to send the reasoning level.
 | --- | --- |
 | `EffortField.REASONING_EFFORT` | Top-level `reasoning_effort` field, as in Chat Completions. |
 | `EffortField.REASONING_OBJECT` | Nested `reasoning.effort` field, as on OpenRouter. |
+
+### `PastThinking`
+
+Where a request includes reasoning from earlier assistant messages.
+
+| Value | Meaning |
+| --- | --- |
+| `PastThinking.REASONING_CONTENT` | In the message's `reasoning_content` field. |
+| `PastThinking.CONTENT` | In a `thinking` part at the start of the message's `content`, as on Mistral. |
 
 </div>

@@ -17,9 +17,6 @@ pub(crate) const OLLAMA_API_KEY_ACCOUNT: &str = "provider:ollama:api-key";
 pub(crate) const OLLAMA_CLOUD_API_KEY_ACCOUNT: &str = "provider:ollama-cloud:api-key";
 pub(crate) const META_API_KEY_ACCOUNT: &str = "provider:meta:api-key";
 pub(crate) const META_MUSE_TOKENS_ACCOUNT: &str = "provider:meta:muse";
-pub(crate) const OPENCODE_GO_API_KEY_ACCOUNT: &str = "provider:opencode-go:api-key";
-pub(crate) const OPENCODE_API_KEY_ACCOUNT: &str = "provider:opencode:api-key";
-pub(crate) const MISTRAL_API_KEY_ACCOUNT: &str = "provider:mistral:api-key";
 pub(crate) const AWS_BEDROCK_API_KEY_ACCOUNT: &str = "provider:aws-bedrock:api-key";
 
 /// Auth profile id meaning "this provider needs no credential".
@@ -29,15 +26,6 @@ pub(crate) const OLLAMA_API_BASE: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OLLAMA_CLOUD_API_BASE: &str = "https://ollama.com/v1";
 /// Meta Model API OpenAI-compatible base (Chat Completions and `/models`).
 pub(crate) const META_API_BASE: &str = "https://api.meta.ai/v1";
-/// OpenCode Go base (Chat Completions, Responses, Messages, Gemini
-/// `generateContent`, `/models`). The older `/zen/go/v1` base serves the first
-/// three but returns 404 for Gemini.
-pub(crate) const OPENCODE_GO_API_BASE: &str = "https://opencode.ai/inference/go/v1";
-/// OpenCode Zen pay-as-you-go base (Chat Completions, Responses, Messages,
-/// Gemini `generateContent`, `/models`).
-pub(crate) const OPENCODE_API_BASE: &str = "https://opencode.ai/zen/v1";
-/// Mistral La Plateforme base (Chat Completions and `/models`).
-pub(crate) const MISTRAL_API_BASE: &str = "https://api.mistral.ai/v1";
 /// Placeholder only. Config-defined hosts must take their API base from application config.
 pub(crate) const OPENAI_COMPATIBLE_API_BASE: &str = "http://127.0.0.1:0/v1";
 
@@ -150,23 +138,6 @@ impl ProviderRuntime {
 /// unnecessary.
 const AUTH_FAMILY_GROUPS: &[&[&str]] = &[&["openai", "openai-codex"]];
 
-/// API-key auth profiles that one key unlocks. OpenCode's console issues a
-/// single key for Zen and Go.
-///
-/// Login offers a sibling's stored key instead of asking for it again. Each
-/// profile still stores its own copy, so a provider's models appear only
-/// after the user logs in to that provider.
-const SHARED_API_KEY_AUTHS: &[&[&str]] = &[&["opencode-api-key", "opencode-go-api-key"]];
-
-/// Other auth profiles whose API key also works for `auth`.
-pub(crate) fn shared_api_key_auths(auth: &str) -> impl Iterator<Item = &'static str> + '_ {
-    SHARED_API_KEY_AUTHS
-        .iter()
-        .filter(move |group| group.contains(&auth))
-        .flat_map(|group| group.iter().copied())
-        .filter(move |sibling| *sibling != auth)
-}
-
 /// A sign-in page that hands this computer a lasting API key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrowserKeyLogin {
@@ -235,8 +206,7 @@ pub(crate) enum ProviderModelRefreshKind {
     GithubCopilot,
     OpenAiCompatible,
     /// [`Self::OpenAiCompatible`] minus models models.dev prices at $0 for
-    /// input and output. OpenCode Zen lists its free models to everyone but
-    /// serves them only to the OpenCode client (`403 FreeTierError`).
+    /// input and output.
     OpenAiCompatiblePaid,
     /// Anthropic `/models` against the descriptor's resolved API base.
     ///
@@ -648,7 +618,10 @@ pub use custom_openai_compatible::{
 };
 pub(crate) use provider_files::LIMITS;
 use provider_files::PROVIDERS;
-pub(crate) use provider_files::{accepts_gzip, DeclaredThinking, ThinkingLevels};
+pub(crate) use provider_files::{
+    accepts_gzip, extension_name, login_method_name, session_header, shared_api_key_auths,
+    DeclaredThinking, ThinkingLevels,
+};
 pub use provider_files::{key_page, KeyPage};
 
 /// Built-in provider table, excluding config-defined hosts.
