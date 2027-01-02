@@ -61,7 +61,7 @@ pub fn key_page(provider: &str) -> Option<KeyPage> {
             url: page.as_deref()?,
             hint: hint.as_deref(),
         }),
-        Login::BrowserKey { .. } => None,
+        Login::BrowserKey { .. } | Login::Account { .. } => None,
     })
 }
 
