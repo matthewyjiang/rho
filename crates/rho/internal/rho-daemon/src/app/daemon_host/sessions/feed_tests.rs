@@ -84,6 +84,21 @@ pub(super) fn shown(text: &str) -> wire::SessionEvent {
     }
 }
 
+/// `messages` saved as one turn, a display row each in the node `row`.
+pub(super) fn saved_messages(messages: &[Message]) -> SavedTurn {
+    let mut rows = saved_texts(&vec!["row"; messages.len()]);
+    for (index, (row, message)) in rows.iter_mut().zip(messages).enumerate() {
+        row.origin.as_mut().unwrap().row = index;
+        row.message = message.clone();
+    }
+    capture(rows)
+}
+
+/// What a client sends for the page of `max_bytes` through `through`.
+pub(super) fn asked(through: &wire::EntryId, max_bytes: u64) -> wire::SessionHistoryParams {
+    wire::SessionHistoryParams::new(wire::SessionId::new("s"), through.clone(), max_bytes)
+}
+
 /// The agent [`idle_feed`]'s session runs as.
 const AGENT: &str = "default";
 

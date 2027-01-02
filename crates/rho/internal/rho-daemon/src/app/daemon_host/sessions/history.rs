@@ -20,11 +20,7 @@ impl Sessions {
         self.refuse_when_stopping()?;
         let id = parse_session(&params.session)?;
         let page = match self.locate(&id).await {
-            Located::Loaded(session) => {
-                session
-                    .feed
-                    .history(&params.through, params.max_bytes, params.defer_tool_output)?
-            }
+            Located::Loaded(session) => session.feed.history(&params)?,
             // A run's stream keeps no saved entries to page through, so a
             // session a run writes is read from its file, once the run
             // lets it be.
@@ -38,9 +34,7 @@ impl Sessions {
                         ),
                         ));
                     }
-                    Unloaded::Saved { feed, .. } => {
-                        feed.history(&params.through, params.max_bytes, params.defer_tool_output)?
-                    }
+                    Unloaded::Saved { feed, .. } => feed.history(&params)?,
                 }
             }
         };

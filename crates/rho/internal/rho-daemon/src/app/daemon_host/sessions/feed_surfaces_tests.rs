@@ -7,7 +7,10 @@ use rho_sdk::model::{ContentBlock, Message, ToolCall, ToolResult};
 use serde_json::{json, Value};
 
 use super::{
-    super::{tests::idle_feed, Feed, ResumeFrom},
+    super::{
+        tests::{asked, idle_feed},
+        Feed, ResumeFrom,
+    },
     OwedSurfaces,
 };
 use rho_sessions::{
@@ -296,10 +299,7 @@ fn assert_every_part_stands_alone(name: &str, feed: &Feed) {
         let mut through = last.clone();
         let mut end = len;
         while let Some(entry) = through.take() {
-            let page = feed
-                .history(&entry, max_bytes, /*deferral*/ None)
-                .unwrap()
-                .render();
+            let page = feed.history(&asked(&entry, max_bytes)).unwrap().render();
             let events: Vec<_> = page.events.into_iter().map(|e| e.event).collect();
             assert!(!events.is_empty() || entry == first, "{name}: moved on");
             assert_stands_alone(
@@ -427,7 +427,9 @@ fn every_window_and_page_builds_the_surfaces_it_shows() {
         let deferral = wire::ToolOutputDeferral::new(1);
         let last = feed.state().transcript.final_entry();
         let page = |deferral| {
-            let page = feed.history(last.as_ref().unwrap(), 1, deferral).unwrap();
+            let mut params = asked(last.as_ref().unwrap(), 1);
+            params.defer_tool_output = deferral;
+            let page = feed.history(&params).unwrap();
             let events = page.render().events.into_iter();
             events.map(|sent| sent.event).collect::<Vec<_>>()
         };
